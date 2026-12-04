@@ -1,0 +1,824 @@
+{
+  "commands": [
+    {
+      "name": "/models",
+      "summary": "Switch the active model (context preserved)",
+      "usage": [
+        "/models"
+      ],
+      "examples": [
+        {
+          "command": "/models",
+          "description": "Open model selector modal"
+        }
+      ],
+      "intent_keywords": [
+        "model",
+        "llm",
+        "switch",
+        "provider",
+        "gpt",
+        "claude",
+        "gemini",
+        "deepseek",
+        "change-model"
+      ],
+      "category": "Model",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": []
+    },
+    {
+      "name": "/tools",
+      "summary": "Manage session tools (enable/disable)",
+      "usage": [
+        "/tools"
+      ],
+      "examples": [
+        {
+          "command": "/tools",
+          "description": "Open tool management overlay"
+        }
+      ],
+      "intent_keywords": [
+        "tools",
+        "tool",
+        "function",
+        "bash",
+        "toggle",
+        "disable",
+        "enable",
+        "mcp-tools"
+      ],
+      "category": "Tools",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": []
+    },
+    {
+      "name": "/compact",
+      "summary": "Compact older rounds into durable context memory",
+      "usage": [
+        "/compact"
+      ],
+      "examples": [
+        {
+          "command": "/compact",
+          "description": "Trigger immediate thread compaction"
+        }
+      ],
+      "intent_keywords": [
+        "compact",
+        "compress",
+        "summarize",
+        "prune",
+        "truncate",
+        "shrink",
+        "clean-context",
+        "context"
+      ],
+      "category": "Session",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": []
+    },
+    {
+      "name": "/language",
+      "summary": "Declare the language the agent answers in",
+      "usage": [
+        "/language",
+        "/language <tag>",
+        "/language off"
+      ],
+      "examples": [
+        {
+          "command": "/language zh-CN",
+          "description": "Answer in Simplified Chinese for the rest of the session"
+        },
+        {
+          "command": "/language",
+          "description": "Show the declared language"
+        },
+        {
+          "command": "/language off",
+          "description": "Stop declaring one; the model follows its own judgement"
+        }
+      ],
+      "intent_keywords": [
+        "language",
+        "locale",
+        "lingua",
+        "chinese",
+        "english",
+        "japanese",
+        "中文",
+        "回答语言",
+        "语言"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "mutation",
+      "subcommands": []
+    },
+    {
+      "name": "/permissions",
+      "summary": "Show or clear always-allowed tool rules",
+      "usage": [
+        "/permissions",
+        "/permissions clear"
+      ],
+      "examples": [
+        {
+          "command": "/permissions",
+          "description": "Show active permission rules"
+        },
+        {
+          "command": "/permissions clear",
+          "description": "Clear process-local auto-allow rules"
+        }
+      ],
+      "intent_keywords": [
+        "permission",
+        "allow",
+        "rule",
+        "policy",
+        "security",
+        "approve",
+        "always-allow",
+        "grant"
+      ],
+      "category": "Config",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": [
+        {
+          "name": "clear",
+          "summary": "Clear all always-allowed tool rules",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/auto-approve",
+      "summary": "Toggle auto-approve mode (skip interactive permission prompts)",
+      "usage": [
+        "/auto-approve",
+        "/auto-approve on",
+        "/auto-approve off"
+      ],
+      "examples": [
+        {
+          "command": "/auto-approve on",
+          "description": "Enable auto-approve mode"
+        },
+        {
+          "command": "/auto-approve off",
+          "description": "Return to interactive confirmation mode"
+        }
+      ],
+      "intent_keywords": [
+        "auto-approve",
+        "unattended",
+        "auto",
+        "autopilot",
+        "yolo",
+        "delegate",
+        "autonomous",
+        "headless",
+        "skip-confirm",
+        "bypass"
+      ],
+      "category": "Automation",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": [
+        {
+          "name": "on",
+          "summary": "Auto-approve tool permissions without prompting (not persisted to allowlist)",
+          "effect": "mutation"
+        },
+        {
+          "name": "off",
+          "summary": "Return to interactive confirmation mode",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/confinement",
+      "summary": "Toggle workspace filesystem confinement (confine file tools to workspace)",
+      "usage": [
+        "/confinement",
+        "/confinement on",
+        "/confinement off"
+      ],
+      "examples": [
+        {
+          "command": "/confinement on",
+          "description": "Enable workspace confinement (restrict file tools to workspace)"
+        },
+        {
+          "command": "/confinement off",
+          "description": "Disable workspace confinement (allow full host filesystem access)"
+        }
+      ],
+      "intent_keywords": [
+        "confinement",
+        "confined",
+        "unconfine",
+        "unconfined",
+        "jail",
+        "escape",
+        "sandbox"
+      ],
+      "category": "Automation",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": [
+        {
+          "name": "on",
+          "summary": "Enable workspace confinement (confine file tools to workspace)",
+          "effect": "mutation"
+        },
+        {
+          "name": "off",
+          "summary": "Disable confinement (allow full host filesystem access)",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/provider",
+      "summary": "Manage installed Provider Plugins and WASM admission",
+      "usage": [
+        "/provider",
+        "/provider list",
+        "/provider approve <id>",
+        "/provider revoke <id>",
+        "/provider reload"
+      ],
+      "examples": [
+        {
+          "command": "/provider list",
+          "description": "List built-in official providers and installed Provider Plugins"
+        },
+        {
+          "command": "/provider approve opencode-go",
+          "description": "Approve a Provider Plugin's current SHA-256 content digest"
+        }
+      ],
+      "intent_keywords": [
+        "provider",
+        "providers",
+        "plugin",
+        "wasm",
+        "approve",
+        "revoke",
+        "reload"
+      ],
+      "category": "Agent",
+      "effect": "reading",
+      "verb_effect": "mutation",
+      "subcommands": [
+        {
+          "name": "list",
+          "summary": "list built-in providers and installed Provider Plugins",
+          "effect": "reading"
+        },
+        {
+          "name": "approve",
+          "summary": "approve an installed Provider Plugin's content digest",
+          "effect": "mutation"
+        },
+        {
+          "name": "revoke",
+          "summary": "revoke admission for an installed Provider Plugin",
+          "effect": "mutation"
+        },
+        {
+          "name": "reload",
+          "summary": "re-scan $XDG_CONFIG_HOME/nuo/providers/ and sync plugin specs",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/role",
+      "summary": "Switch agent role in place (identity and capability)",
+      "usage": [
+        "/role",
+        "/role <id>",
+        "/role <id> --new",
+        "/role approve <id>",
+        "/role revoke <id>"
+      ],
+      "examples": [
+        {
+          "command": "/role developer",
+          "description": "Switch to the built-in developer role in place"
+        },
+        {
+          "command": "/role <plugin-id> --new",
+          "description": "Start a fresh thread with an installed role plugin"
+        }
+      ],
+      "intent_keywords": [
+        "role",
+        "preset",
+        "mode",
+        "identity",
+        "developer",
+        "plugin",
+        "switch",
+        "switch-role",
+        "approve",
+        "revoke"
+      ],
+      "category": "Agent",
+      "effect": "reading",
+      "verb_effect": "mutation",
+      "subcommands": [
+        {
+          "name": "developer",
+          "summary": "the default developer role (full native engineering capabilities)",
+          "effect": "mutation"
+        },
+        {
+          "name": "approve",
+          "summary": "approve an installed role plugin's content digest",
+          "effect": "mutation"
+        },
+        {
+          "name": "revoke",
+          "summary": "revoke admission for an installed role plugin",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/search",
+      "summary": "Semantic search over session history",
+      "usage": [
+        "/search <query>"
+      ],
+      "examples": [
+        {
+          "command": "/search auth token handling",
+          "description": "Find past discussions on authentication"
+        }
+      ],
+      "intent_keywords": [
+        "search",
+        "find",
+        "query",
+        "grep",
+        "history",
+        "lookup",
+        "recall",
+        "past-messages"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": []
+    },
+    {
+      "name": "/threads",
+      "summary": "Browse or resume past threads",
+      "usage": [
+        "/threads",
+        "/threads <id>"
+      ],
+      "examples": [
+        {
+          "command": "/threads",
+          "description": "Open interactive thread picker"
+        },
+        {
+          "command": "/threads 0195",
+          "description": "Resume thread matching prefix"
+        }
+      ],
+      "intent_keywords": [
+        "threads",
+        "thread",
+        "sessions",
+        "session",
+        "resume",
+        "continue",
+        "history",
+        "list",
+        "reopen",
+        "browse",
+        "switch-thread"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "session_control",
+      "subcommands": []
+    },
+    {
+      "name": "/title",
+      "summary": "Name this thread, or regenerate its title from the conversation",
+      "usage": [
+        "/title",
+        "/title <text>"
+      ],
+      "examples": [
+        {
+          "command": "/title",
+          "description": "Regenerate the title from what the thread became"
+        },
+        {
+          "command": "/title Auth retry loop",
+          "description": "Name the thread yourself"
+        }
+      ],
+      "intent_keywords": [
+        "title",
+        "rename",
+        "name",
+        "headline",
+        "retitle",
+        "summarize-thread",
+        "标题",
+        "改名"
+      ],
+      "category": "Session",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": []
+    },
+    {
+      "name": "/fork",
+      "summary": "Fork the active branch into a new cursor (round/turn granular)",
+      "usage": [
+        "/fork",
+        "/fork <round>",
+        "/fork <round>.<turn>"
+      ],
+      "examples": [
+        {
+          "command": "/fork",
+          "description": "Branch at head and switch the current view to it"
+        },
+        {
+          "command": "/fork 2",
+          "description": "Branch from the conclusion of Round 2"
+        },
+        {
+          "command": "/fork 2.1",
+          "description": "Branch after Turn 1 of Round 2"
+        }
+      ],
+      "intent_keywords": [
+        "fork",
+        "branch",
+        "clone",
+        "duplicate",
+        "split",
+        "copy-thread",
+        "aside",
+        "side",
+        "btw"
+      ],
+      "category": "Session",
+      "effect": "session_control",
+      "verb_effect": "session_control",
+      "subcommands": []
+    },
+    {
+      "name": "/tree",
+      "summary": "Visual DAG thread tree and branch navigation",
+      "usage": [
+        "/tree"
+      ],
+      "examples": [
+        {
+          "command": "/tree",
+          "description": "Open interactive DAG thread tree"
+        }
+      ],
+      "intent_keywords": [
+        "tree",
+        "dag",
+        "branch",
+        "branches",
+        "lineage",
+        "timeline",
+        "history-tree",
+        "checkout"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": []
+    },
+    {
+      "name": "/diff",
+      "summary": "View what this thread changed, grouped by reversibility",
+      "usage": [
+        "/diff"
+      ],
+      "examples": [
+        {
+          "command": "/diff",
+          "description": "Show reversible, irreversible, and unknown changes"
+        }
+      ],
+      "intent_keywords": [
+        "diff",
+        "changes",
+        "modified",
+        "patch",
+        "git-diff",
+        "review-changes"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": []
+    },
+    {
+      "name": "/undo",
+      "summary": "Undo the last round's reversible file changes",
+      "usage": [
+        "/undo"
+      ],
+      "examples": [
+        {
+          "command": "/undo",
+          "description": "Restore files to their pre-round content"
+        }
+      ],
+      "intent_keywords": [
+        "undo",
+        "revert",
+        "rollback",
+        "back",
+        "pop",
+        "discard-turn"
+      ],
+      "category": "Session",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": []
+    },
+    {
+      "name": "/stats",
+      "summary": "View context token accounting and thread stats",
+      "usage": [
+        "/stats"
+      ],
+      "examples": [
+        {
+          "command": "/stats",
+          "description": "Open thread stats overlay"
+        }
+      ],
+      "intent_keywords": [
+        "stats",
+        "tokens",
+        "context",
+        "thread-stats",
+        "tps",
+        "streaming-rate"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": []
+    },
+    {
+      "name": "/context",
+      "summary": "Show the measured context plan: every block, its cost, and prefix drift",
+      "usage": [
+        "/context",
+        "/context --json",
+        "/context rebase"
+      ],
+      "examples": [
+        {
+          "command": "/context",
+          "description": "Show the context plan table"
+        },
+        {
+          "command": "/context --json",
+          "description": "Emit the plan as JSON"
+        },
+        {
+          "command": "/context rebase",
+          "description": "Adopt the current workspace files as the thread's next frozen context epoch"
+        }
+      ],
+      "intent_keywords": [
+        "context",
+        "prompt",
+        "blocks",
+        "tokens",
+        "drift",
+        "cache",
+        "prefix",
+        "instructions",
+        "baseline",
+        "rebase"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": [
+        {
+          "name": "rebase",
+          "summary": "Adopt the current workspace files as the thread's next frozen context epoch",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/trace",
+      "summary": "Inspect session execution trace and latency waterfall",
+      "usage": [
+        "/trace"
+      ],
+      "examples": [
+        {
+          "command": "/trace",
+          "description": "Open session execution trace overlay"
+        }
+      ],
+      "intent_keywords": [
+        "trace",
+        "waterfall",
+        "latency",
+        "ttft",
+        "tps",
+        "profiler",
+        "execution"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": []
+    },
+    {
+      "name": "/jobs",
+      "summary": "Inspect and manage background processes and sub-subagents",
+      "usage": [
+        "/jobs",
+        "/jobs kill <id>",
+        "/jobs logs <id>"
+      ],
+      "examples": [
+        {
+          "command": "/jobs",
+          "description": "List all active and recent background jobs"
+        },
+        {
+          "command": "/jobs kill job_01a2b3c4",
+          "description": "Terminate a running background job"
+        },
+        {
+          "command": "/jobs logs job_01a2b3c4",
+          "description": "Show tail logs for a background job"
+        }
+      ],
+      "intent_keywords": [
+        "jobs",
+        "job",
+        "background",
+        "process",
+        "task",
+        "tasks",
+        "running",
+        "kill",
+        "ps",
+        "async"
+      ],
+      "category": "Automation",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": [
+        {
+          "name": "kill",
+          "summary": "Terminate an active background job",
+          "effect": "mutation"
+        },
+        {
+          "name": "logs",
+          "summary": "Show recent stdout/stderr output of a background job",
+          "effect": "reading"
+        }
+      ]
+    },
+    {
+      "name": "/export",
+      "summary": "Export thread to clipboard as Markdown",
+      "usage": [
+        "/export"
+      ],
+      "examples": [
+        {
+          "command": "/export",
+          "description": "Copy thread markdown to clipboard"
+        }
+      ],
+      "intent_keywords": [
+        "export",
+        "copy",
+        "share",
+        "clipboard",
+        "markdown",
+        "dump",
+        "save"
+      ],
+      "category": "Session",
+      "effect": "reading",
+      "verb_effect": "reading",
+      "subcommands": []
+    },
+    {
+      "name": "/retry",
+      "summary": "Retry last failed model request",
+      "usage": [
+        "/retry"
+      ],
+      "examples": [
+        {
+          "command": "/retry",
+          "description": "Retry last request"
+        }
+      ],
+      "intent_keywords": [
+        "retry",
+        "again",
+        "resend",
+        "redo",
+        "re-run"
+      ],
+      "category": "Session",
+      "effect": "mutation",
+      "verb_effect": "mutation",
+      "subcommands": []
+    }
+  ],
+  "aliases": [
+    {
+      "name": "/unattended",
+      "target": "/auto-approve"
+    },
+    {
+      "name": "/auto",
+      "target": "/auto-approve"
+    },
+    {
+      "name": "/delegate",
+      "target": "/auto-approve"
+    },
+    {
+      "name": "/autopilot",
+      "target": "/auto-approve"
+    },
+    {
+      "name": "/yolo",
+      "target": "/auto-approve"
+    },
+    {
+      "name": "/unconfine",
+      "target": "/confinement"
+    },
+    {
+      "name": "/unconfined",
+      "target": "/confinement"
+    },
+    {
+      "name": "/jail",
+      "target": "/confinement"
+    },
+    {
+      "name": "/escape",
+      "target": "/confinement"
+    }
+  ],
+  "suggestions": [
+    {
+      "trigger": "continue",
+      "target": "/threads",
+      "reason": "/threads picks the thread up where it left off"
+    },
+    {
+      "trigger": "btw",
+      "target": "/fork",
+      "reason": "Side inquiries are now first-class session forks: /fork branches at head"
+    },
+    {
+      "trigger": "aside",
+      "target": "/fork",
+      "reason": "/fork opens the old aside as a real, switchable session branch"
+    },
+    {
+      "trigger": "side",
+      "target": "/fork",
+      "reason": "/fork opens the old side view as a real, switchable session branch"
+    }
+  ]
+}

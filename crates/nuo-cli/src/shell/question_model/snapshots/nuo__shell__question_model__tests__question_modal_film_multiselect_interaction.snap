@@ -1,0 +1,133 @@
+---
+source: nuo-tui/src/question_model.rs
+expression: film
+---
+=== open ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Question
+
+   Which features?
+
+   [ ] a                                                              ▼
+
+   ↑↓ navigate  Enter submit  Esc cancel  F1 more
+
+=== down → highlight 'b' ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Question
+
+                                                                      ▲
+   [ ] a
+   [ ] b                                                              ▼
+
+   ↑↓ navigate  Enter submit  Esc cancel  F1 more
+
+=== space → toggle 'b' selected ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Question
+
+                                                                      ▲
+   [ ] a
+   [x] b                                                              ▼
+
+   ↑↓ navigate  Enter submit  Esc cancel  F1 more
+
+=== '1' → select 'a' ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Question
+
+   Which features?
+
+   [x] a                                                              ▼
+
+   ↑↓ navigate  Enter submit  Esc cancel  F1 more
+
+=== '4' + 'custom' → focus 'Other', type ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Question
+
+   [ ] c                                                              ▲
+   [x] Other
+   › cust
+
+   ↑↓ navigate  Enter submit  Esc cancel  F1 more
