@@ -1,0 +1,147 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.157"
+semver = "1.0"
+toml = "1"
+futures = "0.3"
+tokio = { version = "1", default-features = false }
+tokio-util = { version = "0.7", features = ["codec"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+fastrand = "2"
+jiff = { version = "1.0", features = ["serde"] }
+sha2 = "0.10"
+tracing = "0.1"
+netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.4" }
+
+# TUI stack
+graticule = "0.0.2"
+graticule-canvas = "0.0.2"
+unicode-width = "0.2"
+unicode-segmentation = "1.12"
+similar = { version = "2", features = ["unicode"] }
+
+# Diagnostics & testing
+insta = "1.48"
+mockito = "1"
+tempfile = "3"
+
+# Client workspace crates (zero nuo-server / nuo-agent / nuo-persistence / nuo-tool-sdk dependencies)
+nuo-view = { version = "0.0.1", path = "crates/nuo-view" }
+nuo-ui-primitives = { version = "0.0.1", path = "crates/nuo-ui-primitives" }
+nuo-host = { version = "0.0.1", path = "../nuo-lib/crates/nuo-host" }
+nuo-protocol = { version = "0.0.1", path = "../nuo-lib/crates/nuo-protocol" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+print_stdout = "allow"
+print_stderr = "allow"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+invalid_html_tags = "deny"
+
+[profile.dev]
+debug = 1
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.test]
+debug = 1
+split-debuginfo = "unpacked"
+
+[profile.test.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
+
+[package]
+name = "nuo-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "nuo"
+path = "src/main.rs"
+
+[lib]
+name = "nuo"
+path = "src/lib.rs"
+
+[[example]]
+name = "scene_gallery"
+path = "examples/scene_gallery/main.rs"
+required-features = ["interactive"]
+
+[dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+nuo-protocol = { workspace = true, features = ["wire"] }
+nuo-host = { workspace = true, features = ["websocket"] }
+nuo-ui-primitives = { workspace = true, optional = true }
+nuo-view = { workspace = true, optional = true }
+graticule = { workspace = true, optional = true }
+unicode-width = { workspace = true, optional = true }
+unicode-segmentation = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true }
+netune = { workspace = true }
+fastrand = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+toml = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+jiff = { workspace = true }
+semver = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+tempfile = { workspace = true }
+mockito = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+nuo-host = { workspace = true, features = ["test-path-override"] }
+
+[features]
+default = ["interactive"]
+interactive = [
+    "nuo-host/clipboard",
+    "nuo-host/image",
+    "dep:nuo-ui-primitives",
+    "dep:nuo-view",
+    "dep:graticule",
+    "dep:unicode-width",
+    "dep:unicode-segmentation",
+]
+
+[lints]
+workspace = true

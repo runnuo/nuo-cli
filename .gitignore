@@ -1,0 +1,19 @@
+/target
+/dist
+/node_modules
+*.log
+.DS_Store
+.env
+/.nuo
+/.cargo/*
+!/.cargo/config.toml.example
+!/.cargo/local-siblings.toml
+
+# Databases & runtime session artifacts
+*.db
+*.db-shm
+*.db-wal
+*.owner.lock
+**/sessions/
+
+.commandcode/

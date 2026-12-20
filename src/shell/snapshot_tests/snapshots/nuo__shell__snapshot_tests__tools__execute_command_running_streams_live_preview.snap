@@ -1,0 +1,9 @@
+---
+source: crates/nuo-tui/src/snapshot_tests.rs
+expression: "render_grid(&m, 80, 24)"
+---
++ Run cargo (running)
+
+backgrounds:
+A=#070808  .=reset
+0: A80
