@@ -45,10 +45,10 @@ mod dialogs;
 pub use dialogs::{
     ConnectionDetailDialog, ConnectionsDialog, ContextPlanDialog, DialogOutcome, DialogRenderCtx,
     DialogView, Dialogs, HelpDialog, HistoryPreviewState, HistorySearchDialog, McpDialog,
-    ModelsDialog, NoticesDialog, PaletteDialog, PermissionsDialog, PortShareDialog, QueueDialog,
-    QuotasDialog, SessionTraceDialog, SessionTreeDialog, SessionsDialog, SkillsDialog,
-    ThreadStatsDialog, ThreadsDialog, ToolsDialog, TraceAttemptKey, TraceView, UsageStatsDialog,
-    WorkspaceTrustDialog,
+    ModelsDialog, NoticesDialog, NoticesFilter, NoticesViewMode, PaletteDialog, PermissionsDialog,
+    PortShareDialog, QueueDialog, QuotasDialog, SessionTraceDialog, SessionTreeDialog,
+    SessionsDialog, SkillsDialog, ThreadStatsDialog, ThreadsDialog, ToolsDialog, TraceAttemptKey,
+    TraceView, UsageStatsDialog, WorkspaceTrustDialog,
 };
 
 pub use nuo_view::view_header::{ClientTab, SceneKind, TabKind};

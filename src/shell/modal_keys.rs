@@ -235,8 +235,20 @@ pub(crate) fn resolve_modal_key(
                 KeyCode::Char('y') | KeyCode::Char('c') | KeyCode::Char('C') => {
                     return Some(InputAction::NoticesCopy);
                 }
-                KeyCode::Char('x') | KeyCode::Char('d') | KeyCode::Char('D') => {
+                KeyCode::Char('d') | KeyCode::Backspace | KeyCode::Delete => {
+                    return Some(InputAction::NoticesDismiss);
+                }
+                KeyCode::Char('x') => {
                     return Some(InputAction::NoticesClear);
+                }
+                KeyCode::Tab | KeyCode::Char('f') => {
+                    return Some(InputAction::NoticesCycleFilter);
+                }
+                KeyCode::Char('g') => {
+                    return Some(InputAction::NoticesGoToOrigin);
+                }
+                KeyCode::Char('h') => {
+                    return Some(InputAction::NoticesToggleHistory);
                 }
                 KeyCode::Char(' ') => return Some(InputAction::NoticesToggleDetail),
                 KeyCode::Enter => return Some(InputAction::NoticesToggleDetail),

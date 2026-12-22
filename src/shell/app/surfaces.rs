@@ -933,15 +933,65 @@ impl App {
                 })
             }
             DialogKind::SessionTree => Some(AgentRequest::QueryThreadTree),
-            // The plan is live process state, so it is fetched on every open
-            // rather than cached: a plan measured before the last request would
-            // answer a question about a prompt that no longer exists.
+            // The plan is live process state, so it is re-queried on every open,
+            // while keeping the previously measured plan visible (SWR) until
+            // the fresh reply lands so reopening never blanks the modal.
             DialogKind::ContextPlan => {
-                self.threads.context_plan = None;
                 self.threads.context_plan_loaded = false;
                 Some(AgentRequest::QueryContextPlan)
             }
             _ => None,
+        }
+    }
+
+    /// Whether the active dialog currently paints a live spinner, animated
+    /// loading dots, or marquee reveal — single source of truth for the event
+    /// loop's animation heartbeat so idle dialogs cost zero repaints and
+    /// in-flight spinners never freeze.
+    pub(crate) fn active_dialog_animating(&self) -> bool {
+        use crate::shell::surfaces::{
+            ConnectionDetailDialog, ConnectionsDialog, DialogKind, ModelsDialog, PortShareDialog,
+            ThreadsDialog,
+        };
+        let Some(kind) = self.active_dialog() else {
+            return false;
+        };
+        match kind {
+            DialogKind::Models => {
+                let d = self.surfaces.surfaces.dlg::<ModelsDialog>();
+                d.refreshing || d.reveal_active
+            }
+            DialogKind::Connections => {
+                let d = self.surfaces.surfaces.dlg::<ConnectionsDialog>();
+                let detail_loading = d.info_detail
+                    && (d.detail.is_none()
+                        || matches!(
+                            d.detail.as_ref().map(|x| &x.usage),
+                            Some(nuo_protocol::ConnectionUsageState::Fetching)
+                        ));
+                d.refreshing || detail_loading
+            }
+            DialogKind::ConnectionDetail => {
+                let d = self.surfaces.surfaces.dlg::<ConnectionDetailDialog>();
+                d.detail.is_none()
+                    || matches!(
+                        d.detail.as_ref().map(|x| &x.usage),
+                        Some(nuo_protocol::ConnectionUsageState::Fetching)
+                    )
+            }
+            DialogKind::ContextPlan => self.context_plan_pending(),
+            DialogKind::PortShare => self.surfaces.surfaces.dlg::<PortShareDialog>().loading,
+            DialogKind::UsageStats => self.telemetry.usage_loading,
+            DialogKind::Quotas => self.telemetry.provider_quotas.as_ref().is_some_and(|s| {
+                s.entries
+                    .iter()
+                    .any(|e| matches!(e.state, nuo_protocol::ConnectionUsageState::Fetching))
+            }),
+            DialogKind::Threads => {
+                let d = self.surfaces.surfaces.dlg::<ThreadsDialog>();
+                d.loading || (d.info_detail && self.session.session_detail.is_none())
+            }
+            _ => false,
         }
     }
 
@@ -1173,19 +1223,13 @@ impl App {
                 .info_scroll = 0;
         }
         if id == DialogKind::Threads {
-            self.surfaces
+            let threads_dlg = self
                 .surfaces
-                .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-                .loading = false;
-            self.surfaces
                 .surfaces
-                .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-                .info_detail = false;
+                .dlg_mut::<crate::shell::surfaces::ThreadsDialog>();
+            threads_dlg.loading = false;
+            threads_dlg.close_detail();
             self.session.session_detail = None;
-            self.surfaces
-                .surfaces
-                .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-                .info_scroll = 0;
         }
         if id == DialogKind::Models {
             self.surfaces
@@ -1467,12 +1511,8 @@ impl App {
                     self.surfaces
                         .surfaces
                         .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-                        .info_detail = false;
+                        .close_detail();
                     self.session.session_detail = None;
-                    self.surfaces
-                        .surfaces
-                        .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-                        .info_scroll = 0;
                     return true;
                 }
                 DialogKind::Tools

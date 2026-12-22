@@ -369,6 +369,8 @@ impl HistorySearchDialog {
 dialog_entity!(ThreadsDialog, Threads, {
     /// `true` while the session-info sub-view is open.
     info_detail: bool = false,
+    /// The thread id the info sub-view is inspecting.
+    detail_target: String = String::new(),
     /// Body scroll offset of the session-info sub-view.
     info_scroll: usize = 0,
     /// Whether the sessions list round-trip is in flight.
@@ -376,6 +378,22 @@ dialog_entity!(ThreadsDialog, Threads, {
     /// Expanded trunk session ids in the hierarchical picker.
     expanded: HashSet<String> = HashSet::new(),
 });
+
+impl ThreadsDialog {
+    /// Open the thread-info drill-in for `id`.
+    pub fn open_detail(&mut self, id: &str) {
+        self.info_detail = true;
+        self.detail_target = id.to_string();
+        self.info_scroll = 0;
+    }
+
+    /// Back out of the thread-info drill-in to the list.
+    pub fn close_detail(&mut self) {
+        self.info_detail = false;
+        self.detail_target.clear();
+        self.info_scroll = 0;
+    }
+}
 
 /// Backward-compatible alias for [`ThreadsDialog`].
 pub type SessionsDialog = ThreadsDialog;
@@ -404,6 +422,7 @@ dialog_entity!(PortShareDialog, PortShare, {
     local_path: String = String::new(),
     notice: Option<String> = None,
     loading: bool = false,
+    loaded: bool = false,
 });
 
 impl PortShareDialog {
@@ -414,9 +433,57 @@ impl PortShareDialog {
 
 dialog_entity!(HelpDialog, Help, {});
 
+/// Scope filter active inside [`NoticesDialog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NoticesFilter {
+    #[default]
+    All,
+    Faults,
+    CurrentThread,
+}
+
+impl NoticesFilter {
+    /// Advance to the next filter in the cycle. Skips `CurrentThread` when no
+    /// thread is active.
+    pub fn next(self, has_thread: bool) -> Self {
+        match self {
+            Self::All => Self::Faults,
+            Self::Faults if has_thread => Self::CurrentThread,
+            Self::Faults | Self::CurrentThread => Self::All,
+        }
+    }
+
+    /// Short lowercase label for the modal header.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Faults => "faults",
+            Self::CurrentThread => "this thread",
+        }
+    }
+}
+
+/// Whether [`NoticesDialog`] is viewing the live in-memory inbox or the
+/// read-only durable JSONL journal loaded from disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NoticesViewMode {
+    #[default]
+    Inbox,
+    Journal,
+}
+
 dialog_entity!(NoticesDialog, Notices, {
-    /// Whether the focused notice's detail view is expanded.
+    /// Whether the focused notice's Level 2 detail view is open.
     detail: bool = false,
-    /// Body height of the modal list.
+    /// Scroll offset inside the Level 2 detail view.
+    detail_scroll: usize = 0,
+    /// Active filter over the client-global notice inbox or journal.
+    filter: NoticesFilter = NoticesFilter::All,
+    /// Live inbox vs read-only durable journal view.
+    mode: NoticesViewMode = NoticesViewMode::Inbox,
+    /// Snapshot of recent durable journal entries loaded when entering
+    /// [`NoticesViewMode::Journal`] so rendering stays pure (no disk I/O).
+    journal_cache: Vec<nuo_view::model::log::SurfaceLine> = Vec::new(),
+    /// Body height of the modal list or detail viewport.
     body_height: u16 = 0,
 });

@@ -38,15 +38,15 @@ While parked, a thread dialog holds nothing, and a restored dialog re-fetches it
 
 ### 1.2 Layer frame signatures
 
-`draw_active_overlay` hands each overlay renderer a theme carrying its scope's `ModalTier`, so `modal_frame` draws the layer's signature and no dialog styles its own scope (`[INV-SURFACE-18]`):
+`draw_active_overlay` hands each overlay renderer a theme carrying its scope's `ModalTier`, so `modal_frame` and `Theme::panel()` express the layer's surface elevation and no dialog styles its own scope (`[INV-SURFACE-18]`):
 
 | Tier | Chromatic | Hybrid / Structured | Header cue (muted, right-aligned) |
 | :--- | :--- | :--- | :--- |
-| `App` | `brand` rule along the top edge | double border (`╔═╗`; ASCII `+=+`) | none |
-| `Thread` | `brand` bar down the left edge | plain border | the thread's tab title |
-| `Scene` | bare panel | plain border, muted tone | `<tab title> › <scene>` (truncated from the head, so the scene stays) |
+| `App` | borderless panel, highest surface lift (`+7.5%` dark / `+6.5%` light toward `text`) | double border (`╔═╗`; ASCII `+=+`) | none |
+| `Thread` | borderless panel, mid surface lift (`+3.5%` dark / `+3.0%` light toward `text`) | plain border | the thread's tab title |
+| `Scene` | borderless panel, base `panel_bg` | plain border, muted tone | `<tab title> › <scene>` (truncated from the head, so the scene stays) |
 
-Both Chromatic marks sit in the panel padding, so no content moves. Double rather than heavy borders keep the app frame inside the CP437 repertoire of Linux VT console fonts. The header cue (`elevation::modal_context_label`) only uses the columns the dialog's own header left free and is omitted when fewer than six remain. The provider-delete confirm takes the `App` tier; the composer-slot interaction sheets use `ModalTier::Neutral`, the untiered frame. The scene gallery's `modal-tiers` scene shows every tier in every archetype.
+Under Chromatic, tiers separate purely by stepped background luminance without edge rules or guide lines, matching the `tabbar_bg` / `scenebar_bg` chrome ladder. Double rather than heavy borders keep the app frame inside the CP437 repertoire of Linux VT console fonts. The header cue (`elevation::modal_context_label`) only uses the columns the dialog's own header left free and is omitted when fewer than six remain. The provider-delete confirm takes the `App` tier; the composer-slot interaction sheets use `ModalTier::Neutral`, the untiered frame. The scene gallery's `modal-tiers` scene shows every tier in every archetype.
 
 The Connections drill-in and the standalone Connection Details dialog each own their `ConnectionDetail` projection; an answer reaches only the dialog whose target it names (`App::deliver_connection_detail`).
 

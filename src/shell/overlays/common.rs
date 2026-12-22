@@ -1,13 +1,66 @@
 //! Shared helpers used across multiple overlay renderers.
 
 use graticule::{
-    {Color, Style}, {Line, Span},
+    Frame, Rect, {Color, Style}, {Line, Span},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::shell::render::Theme;
-use nuo_ui_primitives::primitives::contrast_fg;
+use nuo_ui_primitives::elevation::HeaderPart;
+use nuo_ui_primitives::primitives::{contrast_fg, modal_header, modal_header_parts};
+
+/// Paint a modal header with an optional non-blocking `⠋ refreshing…` suffix
+/// when a background revalidation is in flight over already-visible content.
+pub(crate) fn modal_header_refreshing(
+    frame: &mut Frame,
+    area: Option<Rect>,
+    title: &str,
+    refreshing: bool,
+    spinner_phase: usize,
+    theme: &Theme,
+) {
+    if refreshing {
+        let spin = theme.glyphs.spinner_frame(spinner_phase);
+        let parts = [
+            HeaderPart::title(title),
+            HeaderPart::Text {
+                text: "  ",
+                accent: false,
+            },
+            HeaderPart::running(spin),
+            HeaderPart::Text {
+                text: " refreshing…",
+                accent: false,
+            },
+        ];
+        modal_header_parts(frame, area, &parts, theme);
+    } else {
+        modal_header(frame, area, title, theme);
+    }
+}
+
+/// Append a non-blocking `⠋ refreshing…` suffix to existing header parts
+/// (e.g. breadcrumbs) when a background revalidation is in flight.
+pub(crate) fn append_refreshing_header_parts<'a>(
+    parts: &mut Vec<HeaderPart<'a>>,
+    refreshing: bool,
+    spinner_phase: usize,
+    theme: &Theme,
+) {
+    if refreshing {
+        let spin = theme.glyphs.spinner_frame(spinner_phase);
+        parts.push(HeaderPart::Text {
+            text: "  ",
+            accent: false,
+        });
+        parts.push(HeaderPart::running(spin));
+        parts.push(HeaderPart::Text {
+            text: " refreshing…",
+            accent: false,
+        });
+    }
+}
 /// Compact relative time for space-constrained surfaces (e.g. the sessions
 /// picker's meta column): `now` / `3m` / `2h` / `5d` / `3w` — no "ago" suffix.
 /// Takes a caller-supplied `now` (seconds since the epoch) so a renderer can

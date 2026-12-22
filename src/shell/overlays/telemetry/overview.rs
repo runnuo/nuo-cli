@@ -12,6 +12,7 @@ pub(crate) fn build_overview_body(
     report: &TokenSourceReport,
     rounds: &[TelemetryRound],
     context: ContextUsageProps,
+    loading: bool,
     _width: usize,
     theme: &Theme,
 ) -> Vec<SelectableRow> {
@@ -88,6 +89,14 @@ pub(crate) fn build_overview_body(
 
     // 2. Thread Token Totals
     layout = layout.section("Thread Token Totals");
+
+    if loading {
+        layout = layout.raw_row(SelectableRow::styled(
+            "Loading token totals from server…",
+            Style::default().fg(theme.muted()),
+        ));
+        return layout.build();
+    }
 
     let total_prompt = report.grand_total.prompt_tokens as u64;
     let total_completion = report.grand_total.completion_tokens as u64;

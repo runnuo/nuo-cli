@@ -1267,3 +1267,60 @@ fn test_resolve_with_profile_adapts_defaults() {
         Theme::resolve_with_profile("nord", &ColorSchemeConfig::default(), &[], &vt100_prof);
     assert_ne!(theme_nord.text, Color::Reset);
 }
+
+#[test]
+fn modal_tier_panel_surfaces_preserve_contrast_and_separation() {
+    use crate::elevation::ModalTier;
+
+    let custom = ColorSchemeConfig::default();
+    for scheme in Theme::available_color_schemes() {
+        let base = Theme::from_color_scheme(&scheme.id, &custom);
+        for tier in [
+            ModalTier::App,
+            ModalTier::Thread,
+            ModalTier::Scene,
+            ModalTier::Neutral,
+        ] {
+            let tiered = base.with_modal_tier(tier);
+            let bg = tiered.panel();
+            // `surfaces().modal.surface` must agree with `panel()` for every tier.
+            assert_eq!(
+                tiered.surfaces().modal.surface,
+                bg,
+                "{}: {tier:?} surfaces().modal.surface must match panel()",
+                scheme.id
+            );
+
+            if base.elevation != ElevationArchetype::Chromatic {
+                assert_eq!(
+                    bg, base.panel_bg,
+                    "{}: non-Chromatic {tier:?} must not fabricate RGB steps",
+                    scheme.id
+                );
+                continue;
+            }
+
+            // Primary body text must stay WCAG AA legible on every lifted tier.
+            let ratio = wcag_contrast_ratio(tiered.fg(), bg);
+            assert!(
+                ratio >= 4.5,
+                "{}: {tier:?} text contrast {ratio:.2} < 4.5",
+                scheme.id
+            );
+
+            // Selection band must remain visibly distinct from the tier's panel.
+            assert_ne!(
+                bg,
+                tiered.selected(),
+                "{}: {tier:?} panel must not collide with selected_bg",
+                scheme.id
+            );
+            let lum_gap = (luminance(bg) - luminance(tiered.selected())).abs();
+            assert!(
+                lum_gap >= 10.0,
+                "{}: {tier:?} panel/selected luminance gap {lum_gap:.1} < 10.0",
+                scheme.id
+            );
+        }
+    }
+}

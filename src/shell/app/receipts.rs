@@ -33,7 +33,7 @@
 //! for "what did this client tell me while I was not looking".
 
 use nuo_view::model::document::NoticeSeverity;
-use nuo_view::model::log::{LineStatus, SurfaceId, SurfaceLine, SurfaceLog};
+use nuo_view::model::log::{LineStatus, NoticeOrigin, SurfaceId, SurfaceLine, SurfaceLog};
 
 use crate::shell::app::App;
 
@@ -44,16 +44,54 @@ use crate::shell::app::App;
 /// scrolls, so the cap bounds memory, not comprehension.
 pub(crate) const CAPACITY: usize = 128;
 
-/// Record one disclosure and return the retained line.
+/// Record one disclosure plus its structured detail and optional origin.
 ///
-/// Empty messages are dropped at the door: a blank row in the viewer is a row
-/// the user cannot act on.
-/// Record one disclosure plus its structured detail.
-///
-/// `detail` is rendered by the viewer's expanded row. It exists because the
-/// summary that fits one row is not always the whole message — a retry receipt's
-/// provider body, a diagnostic's context — and content that must remain
-/// pasteable cannot be reduced to a truncated line.
+/// Consecutive unresolved `retry` notices from the same thread coalesce into
+/// the existing inbox entry so a retry sequence does not flood the inbox.
+pub(crate) fn record_with_origin(
+    log: &mut SurfaceLog,
+    severity: NoticeSeverity,
+    topic: impl Into<String>,
+    message: impl Into<String>,
+    detail: Option<String>,
+    origin: Option<NoticeOrigin>,
+    at_ms: u64,
+) -> Option<&SurfaceLine> {
+    let message = message.into();
+    if message.trim().is_empty() {
+        return None;
+    }
+    let topic = topic.into();
+    let mut line =
+        SurfaceLine::disclosure(LineStatus::from_notice_severity(severity), message, at_ms)
+            .with_label(topic.clone());
+    if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
+        line = line.with_detail(detail);
+    }
+    let thread_id = origin.as_ref().and_then(|o| o.thread_id.clone());
+    if let Some(origin) = origin {
+        line = line.with_origin(origin);
+    }
+    if topic == "retry" {
+        log.coalesce_or_push(
+            |existing| {
+                existing.label.as_deref() == Some("retry")
+                    && existing
+                        .origin
+                        .as_ref()
+                        .and_then(|o| o.thread_id.as_deref())
+                        == thread_id.as_deref()
+            },
+            line,
+        );
+    } else {
+        log.push(line);
+    }
+    log.lines().back()
+}
+
+/// Record one disclosure without origin attribution (convenience wrapper).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn record(
     log: &mut SurfaceLog,
     severity: NoticeSeverity,
@@ -62,18 +100,7 @@ pub(crate) fn record(
     detail: Option<String>,
     at_ms: u64,
 ) -> Option<&SurfaceLine> {
-    let message = message.into();
-    if message.trim().is_empty() {
-        return None;
-    }
-    let mut line =
-        SurfaceLine::disclosure(LineStatus::from_notice_severity(severity), message, at_ms)
-            .with_label(topic);
-    if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
-        line = line.with_detail(detail);
-    }
-    log.push(line);
-    log.lines().back()
+    record_with_origin(log, severity, topic, message, detail, None, at_ms)
 }
 
 /// The retained notices as one paste-ready block.
@@ -83,41 +110,105 @@ pub(crate) fn record(
 /// verbatim, one per line, severity-tagged and time-stamped. A user pasting this
 /// into a report has the sequence — including errors that never had a transcript
 /// row at all.
-pub(crate) fn render(
-    log: &SurfaceLog,
+pub(crate) fn render_lines(
+    lines: &[SurfaceLine],
     thread_id: Option<&str>,
     log_path: Option<&str>,
+    journal_path: Option<&str>,
     time_format: &nuo_ui_primitives::time::TimeFormat,
 ) -> Option<String> {
-    if log.is_empty() {
+    if lines.is_empty() {
         return None;
     }
     let mut header = String::from("[nuo diagnostic] kind=notices");
     if let Some(thread) = thread_id.filter(|t| !t.is_empty()) {
         header.push_str(&format!(" thread={thread}"));
     }
-    header.push_str(&format!(" count={}", log.len()));
+    header.push_str(&format!(" count={}", lines.len()));
     if let Some(log) = log_path.filter(|p| !p.is_empty()) {
         header.push_str(&format!(" log=\"{log}\""));
     }
+    if let Some(journal) = journal_path.filter(|p| !p.is_empty()) {
+        header.push_str(&format!(" journal=\"{journal}\""));
+    }
     let mut body = String::new();
-    for line in log.lines() {
+    for line in lines {
         if !body.is_empty() {
             body.push('\n');
         }
-        let tag = match line.status {
-            LineStatus::Failed => "error",
-            LineStatus::Warn => "warning",
-            LineStatus::Ok => "ok",
-            LineStatus::Info => "info",
-        };
+        let tag = severity_tag(line.status);
         let time = time_format.label(line.at_ms);
+        let origin_suffix = line
+            .origin
+            .as_ref()
+            .map(|o| format!(" ({})", o.label))
+            .unwrap_or_default();
         match line.label.as_deref() {
-            Some(topic) => body.push_str(&format!("[{tag}] {time} {topic}: {}", line.text)),
-            None => body.push_str(&format!("[{tag}] {time} {}", line.text)),
+            Some(topic) => body.push_str(&format!(
+                "[{tag}] {time} {topic}{origin_suffix}: {}",
+                line.text
+            )),
+            None => body.push_str(&format!("[{tag}] {time}{origin_suffix} {}", line.text)),
         }
     }
     Some(format!("{header}\n\n{body}"))
+}
+
+/// Render a single focused notice (including its full technical `detail` body)
+/// as a paste-ready diagnostic block.
+pub(crate) fn render_single(
+    line: &SurfaceLine,
+    log_path: Option<&str>,
+    journal_path: Option<&str>,
+    time_format: &nuo_ui_primitives::time::TimeFormat,
+) -> String {
+    let tag = severity_tag(line.status);
+    let topic = line.label.as_deref().unwrap_or("system");
+    let time = time_format.label(line.at_ms);
+    let mut header =
+        format!("[nuo diagnostic] kind=notice severity={tag} topic={topic} time={time}");
+    if let Some(ref origin) = line.origin {
+        if let Some(ref tid) = origin.thread_id {
+            header.push_str(&format!(" thread={tid}"));
+        }
+        header.push_str(&format!(" origin=\"{}\"", origin.label));
+    }
+    if line.count > 1 {
+        header.push_str(&format!(" count={}", line.count));
+    }
+    if line.resolved {
+        header.push_str(" resolved=true");
+    }
+    if let Some(log) = log_path.filter(|p| !p.is_empty()) {
+        header.push_str(&format!(" log=\"{log}\""));
+    }
+    if let Some(journal) = journal_path.filter(|p| !p.is_empty()) {
+        header.push_str(&format!(" journal=\"{journal}\""));
+    }
+    match line.detail.as_deref().filter(|d| !d.trim().is_empty()) {
+        Some(detail) => format!("{header}\n\n{}\n\n{detail}", line.text),
+        None => format!("{header}\n\n{}", line.text),
+    }
+}
+
+fn severity_tag(status: LineStatus) -> &'static str {
+    match status {
+        LineStatus::Failed => "error",
+        LineStatus::Warn => "warning",
+        LineStatus::Ok => "ok",
+        LineStatus::Info => "info",
+    }
+}
+
+#[cfg(test)]
+fn render(
+    log: &SurfaceLog,
+    thread_id: Option<&str>,
+    log_path: Option<&str>,
+    time_format: &nuo_ui_primitives::time::TimeFormat,
+) -> Option<String> {
+    let slice: Vec<SurfaceLine> = log.lines().iter().cloned().collect();
+    render_lines(&slice, thread_id, log_path, None, time_format)
 }
 
 impl App {
@@ -192,7 +283,40 @@ impl App {
         self.viewport.logs.entry(Self::notice_surface()).mark_read();
     }
 
-    /// Forget every retained notice (the viewer's clear verb).
+    /// Dismiss a single notice by its append-order index (`0` = oldest).
+    ///
+    /// Only removes from the in-memory inbox; the durable JSONL journal is
+    /// immutable.
+    pub(crate) fn dismiss_notice_at(&mut self, log_index: usize) -> bool {
+        let Some(log) = self.viewport.logs.get_mut(Self::notice_surface()) else {
+            return false;
+        };
+        log.remove(log_index).is_some()
+    }
+
+    /// Mark active retry notices for `thread_id` as resolved once the thread's
+    /// round settles cleanly.
+    pub(crate) fn resolve_thread_retry_notices(&mut self, thread_id: &str) -> usize {
+        let Some(log) = self.viewport.logs.get_mut(Self::notice_surface()) else {
+            return 0;
+        };
+        log.resolve_matching(|line| {
+            line.label.as_deref() == Some("retry")
+                && line.origin.as_ref().and_then(|o| o.thread_id.as_deref()) == Some(thread_id)
+        })
+    }
+
+    /// Mark active server-link faults as resolved once the wire link is
+    /// re-established.
+    pub(crate) fn resolve_link_notices(&mut self) -> usize {
+        let Some(log) = self.viewport.logs.get_mut(Self::notice_surface()) else {
+            return 0;
+        };
+        log.resolve_matching(|line| line.label.as_deref() == Some("link") && line.status.is_fault())
+    }
+
+    /// Forget every retained notice in the in-memory inbox (the viewer's clear
+    /// verb). The durable JSONL journal is untouched.
     pub(crate) fn clear_notices(&mut self) {
         self.viewport.logs.entry(Self::notice_surface()).clear();
         *self
@@ -204,8 +328,29 @@ impl App {
     /// The retained notices as a paste-ready diagnostic block.
     pub(crate) fn render_notices(&self, thread_id: Option<&str>) -> Option<String> {
         let log_path = crate::shell::copy::client_log_path_for_report();
+        let journal_path = crate::shell::app::notice_journal::journal_path_for_report();
         let log = self.viewport.logs.get(Self::notice_surface())?;
-        render(log, thread_id, log_path.as_deref(), &self.time_format)
+        let slice: Vec<SurfaceLine> = log.lines().iter().cloned().collect();
+        render_lines(
+            &slice,
+            thread_id,
+            log_path.as_deref(),
+            journal_path.as_deref(),
+            &self.time_format,
+        )
+    }
+
+    /// Render a single notice (including its full `detail` body) for Level 2
+    /// detail-view copy.
+    pub(crate) fn render_single_notice(&self, line: &SurfaceLine) -> String {
+        let log_path = crate::shell::copy::client_log_path_for_report();
+        let journal_path = crate::shell::app::notice_journal::journal_path_for_report();
+        render_single(
+            line,
+            log_path.as_deref(),
+            journal_path.as_deref(),
+            &self.time_format,
+        )
     }
 }
 
@@ -341,5 +486,117 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn consecutive_retries_on_same_thread_coalesce_while_distinct_threads_stay_separate() {
+        let mut log = log();
+        let origin_a = NoticeOrigin::thread("sess-a", "fix-auth");
+        let origin_b = NoticeOrigin::thread("sess-b", "refactor");
+
+        record_with_origin(
+            &mut log,
+            NoticeSeverity::Warning,
+            "retry",
+            "retry 1 of 3 — timeout",
+            Some("err 1".into()),
+            Some(origin_a.clone()),
+            1000,
+        );
+        record_with_origin(
+            &mut log,
+            NoticeSeverity::Warning,
+            "retry",
+            "retry 1 of 3 — 503",
+            Some("err b".into()),
+            Some(origin_b),
+            1500,
+        );
+        record_with_origin(
+            &mut log,
+            NoticeSeverity::Warning,
+            "retry",
+            "retry 2 of 3 — timeout",
+            Some("err 2".into()),
+            Some(origin_a),
+            2000,
+        );
+
+        assert_eq!(
+            log.len(),
+            2,
+            "retries on sess-a coalesce into one inbox row"
+        );
+        let newest = log.lines().back().expect("newest");
+        assert_eq!(newest.text, "retry 2 of 3 — timeout");
+        assert_eq!(newest.count, 2);
+        assert_eq!(
+            newest.origin.as_ref().and_then(|o| o.thread_id.as_deref()),
+            Some("sess-a")
+        );
+    }
+
+    #[test]
+    fn resolving_a_fault_stops_counting_it_as_active_and_dismiss_removes_one_row() {
+        let mut log = log();
+        record_with_origin(
+            &mut log,
+            NoticeSeverity::Warning,
+            "retry",
+            "retry 1 of 3",
+            None,
+            Some(NoticeOrigin::thread("sess-a", "fix-auth")),
+            1000,
+        );
+        record_with_origin(
+            &mut log,
+            NoticeSeverity::Error,
+            "link",
+            "link down",
+            None,
+            None,
+            2000,
+        );
+        assert!(log.has_fault());
+
+        let resolved = log.resolve_matching(|l| {
+            l.label.as_deref() == Some("retry")
+                && l.origin.as_ref().and_then(|o| o.thread_id.as_deref()) == Some("sess-a")
+        });
+        assert_eq!(resolved, 1);
+        assert!(log.lines()[0].resolved);
+        assert!(!log.lines()[0].is_active_fault());
+        assert!(log.has_fault(), "unresolved link fault still active");
+
+        // Dismiss the link fault (index 1); only the resolved retry remains.
+        assert!(log.remove(1).is_some());
+        assert_eq!(log.len(), 1);
+        assert!(!log.has_fault(), "no active faults remain after dismiss");
+    }
+
+    #[test]
+    fn render_single_includes_origin_and_full_detail_body() {
+        let line = SurfaceLine::disclosure(
+            LineStatus::Failed,
+            "retry 2 of 3 — cc-main/deepseek: connect failed",
+            1_700_000_000_000,
+        )
+        .with_label("retry")
+        .with_origin(NoticeOrigin::thread("sess-42", "fix-auth"))
+        .with_detail("Network is unreachable (os error 101)\nfull stack trace");
+
+        let rendered = render_single(
+            &line,
+            Some("/state/log/client.log*"),
+            Some("/state/log/notices.jsonl"),
+            &nuo_ui_primitives::time::TimeFormat::utc(),
+        );
+        assert!(rendered.contains("kind=notice"));
+        assert!(rendered.contains("topic=retry"));
+        assert!(rendered.contains("thread=sess-42"));
+        assert!(rendered.contains("origin=\"fix-auth\""));
+        assert!(rendered.contains("journal=\"/state/log/notices.jsonl\""));
+        assert!(rendered.contains("retry 2 of 3 — cc-main/deepseek: connect failed"));
+        assert!(rendered.contains("Network is unreachable (os error 101)\nfull stack trace"));
     }
 }

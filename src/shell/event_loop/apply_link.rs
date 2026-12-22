@@ -191,6 +191,8 @@ pub(super) fn apply_server_phase(app: &mut App, phase: nuo_protocol::ServerPhase
 pub(super) fn apply_link_established(
     app: &mut App,
     server_id: String,
+    server_version: String,
+    server_protocol: u32,
     server_phase: nuo_protocol::ServerPhase,
     persistence_health: Option<nuo_protocol::monitor::PersistenceHealth>,
     req_tx: mpsc::Sender<crate::shell::client::ClientOutbound>,
@@ -203,6 +205,8 @@ pub(super) fn apply_link_established(
     app.link.tx = req_tx;
     app.link.link_down = false;
     app.link.relink_requested = false;
+    app.resolve_link_notices();
+    maybe_notify_server_update(app, &server_id, &server_version, server_protocol);
     app.link.known_server_id = Some(server_id.clone());
     app.link.phase = ClientLinkPhase::Connected { server_id };
     app.link.phase_since = std::time::Instant::now();
@@ -234,6 +238,10 @@ pub(super) fn apply_link_established(
 
     if restarted {
         tracing::info!("reconnected to a restarted Nuo server; reconciling open tabs");
+        // Invalidate server-instance SWR caches so stale endpoints or
+        // connection snapshots from the previous server never leak across boots.
+        app.link.server_endpoints = None;
+        app.telemetry.connection_details.clear();
     }
     reconcile_subscriptions(app);
     true
@@ -273,7 +281,8 @@ pub(super) fn apply_subscribe_refused(
                 app.session.live_session_id.clear();
             }
         }
-        app.record_client_notice(
+        app.record_thread_notice(
+            &gone_id,
             crate::shell::app::notice_catalog::ClientNotice::AttachSessionGone {
                 detail: error.message,
             },
@@ -291,7 +300,9 @@ pub(super) fn apply_subscribe_refused(
         return true;
     }
     if error.is_session_unresumable() {
-        app.record_client_notice(
+        let tid = app.session.current_session_id.clone();
+        app.record_thread_notice(
+            &tid,
             crate::shell::app::notice_catalog::ClientNotice::AttachSessionUnresumable {
                 detail: error.message,
             },
@@ -308,7 +319,9 @@ pub(super) fn apply_subscribe_refused(
         }
         return true;
     }
-    app.record_client_notice(
+    let tid = app.session.current_session_id.clone();
+    app.record_thread_notice(
+        &tid,
         crate::shell::app::notice_catalog::ClientNotice::SessionPrepFailed {
             detail: error.message,
         },
@@ -332,4 +345,41 @@ pub(super) fn apply_pick_required(
         project,
     );
     true
+}
+
+/// Surface a one-time notice per server boot instance when the connected
+/// `nuo-server` is behind the cached latest release. The server itself never
+/// phones home; the CLI reuses its rate-limited daily check cache.
+fn maybe_notify_server_update(
+    app: &mut App,
+    server_id: &str,
+    server_version: &str,
+    server_protocol: u32,
+) {
+    if server_version.is_empty() {
+        return;
+    }
+    if app.link.server_update_notified_id.as_deref() == Some(server_id) {
+        return;
+    }
+    let Some(record) = app.link.update_check.as_ref() else {
+        return;
+    };
+    if !record.is_older_than_latest(server_version) {
+        return;
+    }
+    let proto_note = if record.protocol_changed(server_protocol) {
+        format!("; Wire protocol {} -> {}", server_protocol, record.protocol)
+    } else {
+        String::new()
+    };
+    let message = format!(
+        "nuo-server {} is available (connected: {}{}). Run `nuo-server update` on the server host.",
+        record.latest, server_version, proto_note
+    );
+    app.link.server_update_notified_id = Some(server_id.to_string());
+    app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LocalAck {
+        topic: crate::shell::app::notice_catalog::ClientTopic::Client,
+        message,
+    });
 }

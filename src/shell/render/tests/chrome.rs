@@ -133,6 +133,7 @@ fn redesigned_components_render_without_panicking() {
                 search: false,
                 show_caret: true,
                 connection_info_detail: false,
+                connection_detail_target: "",
                 connection_detail: None,
                 connection_info_scroll: &mut 0,
                 spinner_phase: 0,

@@ -9,8 +9,8 @@ use crate::shell::render::Theme;
 use nuo_ui_primitives::components::options::{ChoiceStyle, ChoiceTone, choice_style};
 use nuo_ui_primitives::primitives::{
     FixedModalSpec, FooterHint, FooterHintWithBand, SCROLL_EDGE_MARGIN, breadcrumb_parts,
-    draw_scrollbar, keyvocab, modal_area, modal_frame, modal_header, modal_header_parts,
-    render_centered_body, render_modal_footer, render_modal_footer_with_extra, resolve_scroll,
+    draw_scrollbar, keyvocab, modal_area, modal_frame, modal_header_parts, render_centered_body,
+    render_modal_footer, render_modal_footer_with_extra, resolve_scroll,
 };
 
 /// Format an epoch-seconds timestamp as a local absolute date-time
@@ -374,17 +374,25 @@ pub fn draw_sessions_modal(
             "list",
         )];
         let body = match session_detail {
-            None => {
-                let spin = theme.glyphs.spinner_frame(spinner_phase);
-                vec![
-                    Line::from(""),
-                    Line::from(vec![
-                        Span::styled(format!("{spin} "), Style::default().fg(theme.running())),
-                        Span::styled("Loading thread detail…", Style::default().fg(theme.muted())),
-                    ]),
-                ]
-            }
             Some(detail) => detail_body(detail, theme, time_format),
+            None => {
+                let projected = project_session_rows(sessions, expanded_sessions);
+                if let Some(item) = projected.get(selected) {
+                    detail_preview_body(item.session(), spinner_phase, theme, time_format)
+                } else {
+                    let spin = theme.glyphs.spinner_frame(spinner_phase);
+                    vec![
+                        Line::from(""),
+                        Line::from(vec![
+                            Span::styled(format!("{spin} "), Style::default().fg(theme.running())),
+                            Span::styled(
+                                "Loading thread detail…",
+                                Style::default().fg(theme.muted()),
+                            ),
+                        ]),
+                    ]
+                }
+            }
         };
         // Selectable document: the detail read-out (session id, title,
         // timestamps, last prompt) is exactly the text a user would want to
@@ -409,11 +417,17 @@ pub fn draw_sessions_modal(
         return area;
     }
 
-    modal_header(frame, f.header, "Threads", theme);
-
     let body_width = f.body.width as usize;
 
     let projected = project_session_rows(sessions, expanded_sessions);
+    super::common::modal_header_refreshing(
+        frame,
+        f.header,
+        "Threads",
+        sessions_loading && !projected.is_empty(),
+        spinner_phase,
+        theme,
+    );
 
     if projected.is_empty() {
         let body = if sessions_loading {
@@ -578,11 +592,18 @@ fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
-/// Build the session-info sub-view body: a label/value read-out (id, title,
-/// created/last-active timestamps, message count) followed by the full last
-/// effective user prompt, wrapped to the modal width.
-fn detail_body(
-    detail: &nuo_protocol::ThreadDetail,
+/// Shared metadata rows for a thread info view, usable from both the full
+/// [`nuo_protocol::ThreadDetail`] and the locally available
+/// [`nuo_protocol::ThreadOverview`].
+#[allow(clippy::too_many_arguments)]
+fn detail_metadata_lines(
+    id: &str,
+    title: Option<&str>,
+    digest: Option<&nuo_protocol::cognitive::ThreadDigest>,
+    created_at: u64,
+    updated_at: u64,
+    message_count: usize,
+    active: bool,
     theme: &Theme,
     time_format: &nuo_ui_primitives::time::TimeFormat,
 ) -> Vec<Line<'static>> {
@@ -595,14 +616,14 @@ fn detail_body(
         ])
     };
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(kv("ID", detail.id.clone()));
-    if let Some(title) = &detail.title {
-        lines.push(kv("Title", title.clone()));
+    lines.push(kv("ID", id.to_string()));
+    if let Some(title) = title {
+        lines.push(kv("Title", title.to_string()));
     }
     // The Chronicler's digest ( evolution): the resume-time
     // working-memory projection. Intent in one line; the history checklist
     // as terse bullets — enough to reorient without opening the transcript.
-    if let Some(digest) = &detail.digest {
+    if let Some(digest) = digest {
         lines.push(kv("Intent", one_line(&digest.intent)));
         if !digest.history.is_empty() {
             lines.push(Line::from(""));
@@ -615,14 +636,14 @@ fn detail_body(
             }
         }
     }
-    lines.push(kv("Created", absolute_time(detail.created_at, time_format)));
+    lines.push(kv("Created", absolute_time(created_at, time_format)));
     lines.push(kv(
         "Last active",
         format!(
             "{} ({})",
-            absolute_time(detail.updated_at, time_format),
+            absolute_time(updated_at, time_format),
             relative_time_at(
-                detail.updated_at,
+                updated_at,
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
@@ -630,13 +651,68 @@ fn detail_body(
             )
         ),
     ));
-    lines.push(kv("Messages", detail.message_count.to_string()));
-    if detail.active {
+    lines.push(kv("Messages", message_count.to_string()));
+    if active {
         lines.push(Line::from(vec![
             Span::styled("State: ", label),
             Span::styled("active (this session)", value),
         ]));
     }
+    lines
+}
+
+/// Progressive cold-open body for a thread info drill-in: renders all locally
+/// known [`nuo_protocol::ThreadOverview`] metadata immediately and scopes the
+/// loading indicator strictly to the `Last prompt` section awaiting the server.
+fn detail_preview_body(
+    overview: &nuo_protocol::ThreadOverview,
+    spinner_phase: usize,
+    theme: &Theme,
+    time_format: &nuo_ui_primitives::time::TimeFormat,
+) -> Vec<Line<'static>> {
+    let label = Style::default().fg(theme.dim());
+    let mut lines = detail_metadata_lines(
+        &overview.id,
+        overview.title.as_deref(),
+        overview.digest.as_ref(),
+        overview.created_at,
+        overview.updated_at,
+        overview.message_count,
+        overview.active,
+        theme,
+        time_format,
+    );
+    let spin = theme.glyphs.spinner_frame(spinner_phase);
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("Last prompt", label)));
+    lines.push(Line::from(vec![
+        Span::styled(format!("{spin} "), Style::default().fg(theme.running())),
+        Span::styled("Loading last prompt…", Style::default().fg(theme.muted())),
+    ]));
+    lines
+}
+
+/// Build the session-info sub-view body: a label/value read-out (id, title,
+/// created/last-active timestamps, message count) followed by the full last
+/// effective user prompt, wrapped to the modal width.
+fn detail_body(
+    detail: &nuo_protocol::ThreadDetail,
+    theme: &Theme,
+    time_format: &nuo_ui_primitives::time::TimeFormat,
+) -> Vec<Line<'static>> {
+    let label = Style::default().fg(theme.dim());
+    let value = Style::default().fg(theme.fg());
+    let mut lines = detail_metadata_lines(
+        &detail.id,
+        detail.title.as_deref(),
+        detail.digest.as_ref(),
+        detail.created_at,
+        detail.updated_at,
+        detail.message_count,
+        detail.active,
+        theme,
+        time_format,
+    );
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled("Last prompt", label)));

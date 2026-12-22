@@ -261,3 +261,44 @@ fn every_disclosed_loss_lands_in_the_notice_section() {
     assert!(text.contains("Loss disclosed"), "{text}");
     assert!(text.contains("1204 tokens elided"), "{text}");
 }
+
+#[test]
+fn context_plan_keeps_previous_plan_visible_while_refreshing() {
+    let plan = plan(vec![block("system.identity", Stability::Frozen, 320)]);
+    let theme = theme();
+    let mut term = graticule::TestTerminal::new(100, 28);
+    let mut scroll = 0usize;
+    let mut block_rows = Vec::new();
+    let selection = nuo_view::model::selection::SelectionState::None;
+    let mut layout_map = nuo_view::model::layout::LayoutMap::new();
+
+    term.draw(|f| {
+        let _ = draw_context_plan_modal(
+            f,
+            Some(&plan),
+            true,
+            0,
+            0,
+            false,
+            &mut scroll,
+            &mut block_rows,
+            &theme,
+            &selection,
+            &mut layout_map,
+        );
+    });
+
+    let text = crate::shell::grid_rows(term.buffer()).join("\n");
+    assert!(
+        text.contains("refreshing…"),
+        "header should show non-blocking refreshing indicator:\n{text}"
+    );
+    assert!(
+        text.contains("system.identity"),
+        "previously measured blocks must stay visible:\n{text}"
+    );
+    assert!(
+        !text.contains("Querying the measured context plan…"),
+        "must not blank the modal when a prior plan exists:\n{text}"
+    );
+}

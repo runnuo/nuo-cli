@@ -524,6 +524,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             live_session_id: boot.live_session_init.clone(),
             tui_config: (*boot.tui_config).clone(),
             session_detail: None,
+            session_details: HashMap::new(),
             current_session_id: boot.live_session_init.clone(),
             // Only set when the user explicitly switches/resumes another thread;
             // initial thread readiness is projected directly from `session_phase`
@@ -766,6 +767,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             usage_scroll: 0,
             provider_quotas: None,
             connection_usages: std::collections::HashMap::new(),
+            connection_details: std::collections::HashMap::new(),
             context_tokens_by_session: HashMap::new(),
         },
         link: LinkState {
@@ -773,11 +775,14 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             should_quit: boot.should_quit,
             open_sessions_signal: false,
             open_tree_signal: false,
+            server_endpoints: None,
             last_key_press: std::time::Instant::now(),
             link_down: false,
             relink_requested: false,
             restart_requested: false,
             update_task: None,
+            update_check: None,
+            server_update_notified_id: None,
             phase: crate::shell::app::state::ClientLinkPhase::Connected {
                 server_id: String::new(),
             },
@@ -1169,16 +1174,28 @@ pub(crate) async fn run_supervised_tui(
     // this call reads).
     if let Some(record) = crate::update::check::spawn(
         &nuo_host::paths::for_app(nuo_host::paths::CLI_APP_NAME).update_check_file(),
-    ) && record.update_available()
-    {
-        app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LocalAck {
-            topic: crate::shell::app::notice_catalog::ClientTopic::Client,
-            message: format!(
-                "nuo {} is available (installed: {}). Press `/update` to install it.",
-                record.latest,
-                env!("CARGO_PKG_VERSION")
-            ),
-        });
+    ) {
+        if record.update_available() {
+            let proto_note = if record.protocol_changed(nuo_protocol::PROTOCOL_VERSION) {
+                format!(
+                    " (Wire protocol {} -> {}; update `nuo-server` together)",
+                    nuo_protocol::PROTOCOL_VERSION,
+                    record.protocol
+                )
+            } else {
+                String::new()
+            };
+            app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LocalAck {
+                topic: crate::shell::app::notice_catalog::ClientTopic::Client,
+                message: format!(
+                    "nuo {} is available (installed: {}){}. Press `/update` to install it.",
+                    record.latest,
+                    env!("CARGO_PKG_VERSION"),
+                    proto_note
+                ),
+            });
+        }
+        app.link.update_check = Some(record);
     }
 
     // The supervisor dials and hands each established connection's inbound

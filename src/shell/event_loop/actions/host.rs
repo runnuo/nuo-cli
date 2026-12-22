@@ -593,8 +593,15 @@ pub(super) fn toggle_endpoints(app: &mut App, runtime: &UiRuntime) {
         app.dismiss_surface();
         return;
     }
+    let cached = app.link.server_endpoints.clone();
     let dialog = app.surfaces.surfaces.dlg_mut::<PortShareDialog>();
     dialog.begin();
+    if let Some(report) = cached {
+        dialog.port = report.tcp_port;
+        dialog.active = report.tcp_active;
+        dialog.local_path = report.local_endpoint.unwrap_or_default();
+        dialog.loaded = true;
+    }
     dialog.loading = true;
     app.open_dialog(DialogKind::PortShare);
     let tx = app.link.tx.clone();

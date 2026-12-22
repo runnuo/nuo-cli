@@ -174,7 +174,8 @@ pub(crate) fn draw_tool_result(
                 if let nuo_ui_view::UiNode::Terminal { command, .. } = &mut view.root
                     && command.is_empty()
                 {
-                    *command = crate::tools::shell_output::command_invocation(structured, arguments);
+                    *command =
+                        crate::tools::shell_output::command_invocation(structured, arguments);
                 }
                 ui_view::draw_ui_view_content(
                     ctx, mi, message_id, block_idx, &view, diff_cache, selection, indent, inner_w,
@@ -182,7 +183,8 @@ pub(crate) fn draw_tool_result(
                 );
             } else {
                 let command = crate::tools::shell_output::command_invocation(structured, arguments);
-                let shell_view = crate::tools::shell_output::ShellOutput::derive(output, structured);
+                let shell_view =
+                    crate::tools::shell_output::ShellOutput::derive(output, structured);
                 draw_command_content(
                     ctx,
                     mi,

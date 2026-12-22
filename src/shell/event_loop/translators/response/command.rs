@@ -63,7 +63,8 @@ impl TranslatorState {
                             body: result.to_text(),
                             failed: is_failure,
                         }
-                        .render(),
+                        .render()
+                        .with_thread_id(session_id.clone()),
                     ));
                 } else {
                     let fallback = TranscriptMessage::command_result(

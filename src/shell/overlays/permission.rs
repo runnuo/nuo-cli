@@ -992,10 +992,11 @@ pub fn draw_permission_sheet(
     let body_lines =
         build_permission_body_lines(request, confirm_always, show_details, queue_depth, theme);
 
+    let border_inset: u16 = if theme.elevation.is_chromatic() { 0 } else { 1 };
     let fixed = PERMISSION_TOP_PADDING + PERMISSION_BODY_FOOTER_GAP + PERMISSION_FOOTER_HEIGHT;
     let content_w = input_rect
         .width
-        .saturating_sub(1 + 2 * PERMISSION_H_PADDING)
+        .saturating_sub(2 * border_inset + 2 * PERMISSION_H_PADDING)
         .max(1);
     let body_total_rows: usize = body_lines
         .iter()
@@ -1032,7 +1033,7 @@ pub fn draw_permission_sheet(
     frame.render_widget(&mut graticule::Clear::default(), area);
     frame.render_widget(&mut panel_block(theme, theme.warn(), theme.panel()), area);
 
-    let content_x = area.x + 1 + PERMISSION_H_PADDING;
+    let content_x = area.x + border_inset + PERMISSION_H_PADDING;
     let body_area = Rect::new(
         content_x,
         area.y + PERMISSION_TOP_PADDING,
@@ -1064,9 +1065,9 @@ pub fn draw_permission_sheet(
         .saturating_add(sheet_h)
         .saturating_sub(PERMISSION_FOOTER_HEIGHT);
     let footer_band = Rect::new(
-        area.x + 1,
+        area.x + border_inset,
         footer_y,
-        area.width.saturating_sub(1),
+        area.width.saturating_sub(2 * border_inset),
         PERMISSION_FOOTER_HEIGHT,
     );
     frame.render_widget(
@@ -1190,9 +1191,7 @@ pub fn draw_permission_sheet(
 /// an interactive `bash` command needs operator input. A one-line prompt
 /// (the command + what to enter) above an input line that mirrors the
 /// composer. When `secret` is set the typed text is masked as `•` so a
-/// password/passphrase isn't shown in the clear. The panel is a left-bar
-/// panel (`panel_block`) so it reads as the same surface language as the
-/// permission sheet. Returns the rect it drew into.
+/// password/passphrase isn't shown in the clear. Returns the rect it drew into.
 pub fn draw_input_injection(
     frame: &mut Frame,
     request: &nuo_protocol::StdinRequest,

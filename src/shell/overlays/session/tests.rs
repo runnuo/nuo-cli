@@ -345,7 +345,7 @@ fn siblings_are_ordered_newest_creation_first() {
 
 #[test]
 fn sessions_modal_renders_trunk_badges_and_expanded_branches() {
-    use nuo_protocol::{ThreadOrigin, ThreadOverview};
+    use nuo_protocol::ThreadOverview;
     let theme = Theme::default();
     let selection = nuo_view::model::selection::SelectionState::None;
     let mut layout_map = nuo_view::model::layout::LayoutMap::default();
@@ -361,7 +361,7 @@ fn sessions_modal_renders_trunk_badges_and_expanded_branches() {
         message_count: 5,
         active: false,
         parent_id: None,
-        origin: ThreadOrigin::Trunk,
+        origin: nuo_protocol::ThreadOrigin::Trunk,
         digest: None,
     };
     let s2 = ThreadOverview {
@@ -373,7 +373,7 @@ fn sessions_modal_renders_trunk_badges_and_expanded_branches() {
         message_count: 2,
         active: false,
         parent_id: Some("s1".into()),
-        origin: ThreadOrigin::Trunk,
+        origin: nuo_protocol::ThreadOrigin::Trunk,
         // A real branch records where it diverged; the picker paints that
         // address rather than inventing a name for it.
         digest: None,
@@ -526,4 +526,67 @@ fn sessions_modal_renders_running_indicator_for_active_threads() {
         }
     }
     assert!(found_running_hue, "expected RUNNING cells on rendered grid");
+}
+
+#[test]
+fn thread_detail_drill_in_renders_local_overview_while_last_prompt_loads() {
+    let theme = Theme::default();
+    let mut scroll = 0usize;
+    let mut info_scroll = 0usize;
+    let selection = nuo_view::model::selection::SelectionState::None;
+    let mut layout_map = nuo_view::model::layout::LayoutMap::new();
+    let sessions = vec![nuo_protocol::ThreadOverview {
+        id: "thread-abc12345".into(),
+        title: Some("Refactor Connection Dialog".into()),
+        overview: "Refactor Connection Dialog".into(),
+        created_at: 1_700_000_000,
+        updated_at: 1_700_000_100,
+        message_count: 12,
+        active: true,
+        parent_id: None,
+        origin: nuo_protocol::ThreadOrigin::Trunk,
+        digest: None,
+    }];
+
+    let mut term = TestTerminal::new(90, 26);
+    term.draw(|frame| {
+        draw_sessions_modal(
+            frame,
+            SessionsModalProps {
+                sessions: &sessions,
+                expanded_sessions: None,
+                selected: 0,
+                scroll: &mut scroll,
+                follow: false,
+                startup_picker: false,
+                spinner_phase: 0,
+                session_info_detail: true,
+                session_detail: None,
+                session_info_scroll: &mut info_scroll,
+                sessions_loading: false,
+                running_sessions: None,
+                now_secs: 1_700_000_200,
+            },
+            &theme,
+            &nuo_ui_primitives::time::TimeFormat::utc(),
+            &selection,
+            &mut layout_map,
+        );
+    });
+
+    let output = crate::shell::grid_rows(term.buffer()).join("\n");
+    assert!(output.contains("thread-abc12345"), "missing ID:\n{output}");
+    assert!(
+        output.contains("Refactor Connection Dialog"),
+        "missing Title:\n{output}"
+    );
+    assert!(output.contains("12"), "missing Messages:\n{output}");
+    assert!(
+        output.contains("Loading last prompt…"),
+        "loading should be scoped to Last prompt:\n{output}"
+    );
+    assert!(
+        !output.contains("Loading thread detail…"),
+        "must not blank the whole detail view:\n{output}"
+    );
 }

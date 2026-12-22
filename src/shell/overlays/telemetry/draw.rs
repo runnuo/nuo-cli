@@ -47,45 +47,9 @@ pub fn draw_thread_stats_modal(
         .saturating_sub(2 * MODAL_INNER_H_PADDING as usize)
         .max(1);
 
-    if loading {
-        let area = content_modal_area(frame, geometry, 7);
-        let modal = modal_frame(frame, area, theme, true, true);
-        modal_header_parts(
-            frame,
-            modal.header,
-            &[HeaderPart::title("Thread Stats")],
-            theme,
-        );
-        let body = vec![placeholder(
-            "Loading thread stats from server…",
-            true,
-            theme.muted(),
-        )];
-        render_body(
-            frame,
-            modal.body,
-            body,
-            scroll,
-            BodyRenderOptions::follow(None),
-            theme,
-        );
-        if let Some(footer_area) = modal.footer {
-            render_modal_footer(
-                frame,
-                footer_area,
-                &[FooterHint::always(
-                    crate::shell::keymap::Key::ESC.display(),
-                    "close",
-                )],
-                theme,
-            );
-        }
-        return area;
-    }
-
     let rounds = extract_telemetry_rounds(report);
     let header = vec![HeaderPart::title("Thread Stats")];
-    let rows = build_overview_body(report, &rounds, context, body_width, theme);
+    let rows = build_overview_body(report, &rounds, context, loading, body_width, theme);
     let footer = [
         FooterHint::always(keyvocab::ARROWS_UD, "scroll"),
         FooterHint::always(crate::shell::keymap::Key::plain('t').display(), "trace"),

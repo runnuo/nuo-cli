@@ -11,7 +11,6 @@ license = "MIT"
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.157"
-semver = "1.0"
 toml = "1"
 futures = "0.3"
 tokio = { version = "1", default-features = false }
@@ -38,9 +37,9 @@ tempfile = "3"
 # Client workspace crates (zero nuo-server / nuo-agent / nuo-persistence / nuo-tool-sdk dependencies)
 nuo-view = { version = "0.0.1", path = "crates/nuo-view" }
 nuo-ui-primitives = { version = "0.0.1", path = "crates/nuo-ui-primitives" }
-nuo-host = { version = "0.0.1", path = "../nuo-lib/crates/nuo-host" }
-nuo-protocol = { version = "0.0.1", path = "../nuo-lib/crates/nuo-protocol" }
-nuo-ui-view = { version = "0.0.1", path = "../nuo-lib/crates/nuo-ui-view" }
+nuo-host = { version = "0.0.1", git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.1" }
+nuo-protocol = { version = "0.0.1", git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.1" }
+nuo-ui-view = { version = "0.0.1", git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.1" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -124,7 +123,7 @@ required-features = ["interactive"]
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 nuo-protocol = { workspace = true, features = ["wire"] }
-nuo-host = { workspace = true, features = ["websocket"] }
+nuo-host = { workspace = true, features = ["websocket", "update"] }
 nuo-ui-primitives = { workspace = true, optional = true }
 nuo-view = { workspace = true, optional = true }
 graticule = { workspace = true, optional = true }
@@ -142,7 +141,6 @@ toml = { workspace = true }
 uuid = { workspace = true }
 tracing = { workspace = true }
 jiff = { workspace = true }
-semver = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }

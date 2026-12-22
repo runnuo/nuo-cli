@@ -29,6 +29,7 @@ fn connections_modal_empty_state_centered_copy_and_footer() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: false,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: None,
                 connection_info_scroll: &mut 0,
@@ -68,6 +69,7 @@ fn connections_modal_search_empty_state() {
                 follow_selection: false,
                 search: true,
                 connection_info_detail: false,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: None,
                 connection_info_scroll: &mut 0,
@@ -148,6 +150,7 @@ fn connections_modal_detail_view_renders_info_and_usage() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut 0,
@@ -189,6 +192,7 @@ fn connections_modal_detail_view_renders_info_and_usage() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut 8,
@@ -285,6 +289,7 @@ fn connections_modal_detail_view_renders_periodic_quota_with_progress_bar() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut 8,
@@ -354,6 +359,7 @@ fn connections_modal_detail_view_renders_initial_loading_state_when_detail_is_no
                     follow_selection: false,
                     search: false,
                     connection_info_detail: true,
+                    connection_detail_target: "",
                     show_caret: true,
                     connection_detail: None,
                     connection_info_scroll: &mut 0,
@@ -444,6 +450,7 @@ fn connections_modal_detail_view_renders_fetching_state() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut 0,
@@ -483,6 +490,7 @@ fn connections_modal_detail_view_renders_fetching_state() {
                     follow_selection: false,
                     search: false,
                     connection_info_detail: true,
+                    connection_detail_target: "",
                     show_caret: true,
                     connection_detail: Some(&detail),
                     connection_info_scroll: &mut 6,
@@ -676,6 +684,7 @@ fn connections_modal_detail_view_renders_grouped_periodic_quota_and_effort() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut 0,
@@ -714,6 +723,7 @@ fn connections_modal_detail_view_renders_grouped_periodic_quota_and_effort() {
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut info_scroll,
@@ -787,6 +797,7 @@ fn connections_modal_standalone_detail_renders_single_level_header() {
             &mut lm,
             crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
                 detail: Some(&detail),
+                preview: None,
                 scroll: &mut 0,
                 spinner_phase: 0,
             },
@@ -859,6 +870,7 @@ fn connections_modal_commandcode_details_has_clean_headers_and_left_aligned_usag
             &mut lm,
             crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
                 detail: Some(&detail),
+                preview: None,
                 scroll: &mut info_scroll,
                 spinner_phase: 0,
             },
@@ -890,6 +902,7 @@ fn connections_modal_commandcode_details_has_clean_headers_and_left_aligned_usag
                 follow_selection: false,
                 search: false,
                 connection_info_detail: true,
+                connection_detail_target: "",
                 show_caret: true,
                 connection_detail: Some(&detail),
                 connection_info_scroll: &mut info_scroll,
@@ -971,6 +984,7 @@ fn connections_modal_detail_wraps_second_column_with_indent() {
             &mut lm,
             crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
                 detail: Some(&detail),
+                preview: None,
                 scroll: &mut 0,
                 spinner_phase: 0,
             },
@@ -1033,6 +1047,7 @@ fn connections_modal_detail_served_models_collapsed_by_default_and_expands() {
             &mut lm,
             crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
                 detail: Some(&detail),
+                preview: None,
                 scroll: &mut 0,
                 spinner_phase: 0,
             },
@@ -1109,6 +1124,7 @@ fn connections_modal_quota_bucket_used_percentage_and_separate_reset_line() {
             &mut lm,
             crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
                 detail: Some(&detail),
+                preview: None,
                 scroll: &mut 0,
                 spinner_phase: 0,
             },
@@ -1837,4 +1853,73 @@ fn connections_never_overflow_when_the_balance_badge_yields() {
             "body {body_width}: the name is never the casualty: {first:?}"
         );
     }
+}
+
+#[test]
+fn connection_detail_cold_open_renders_progressive_preview_without_blocking_dialog() {
+    let theme = Theme::default();
+    let mut terminal = graticule::TestTerminal::new(90, 32);
+    let mut rp = ranked_connection("anthropic-prod", "Anthropic Prod", "anthropic");
+    rp.provider_type = Some("Anthropic".to_string());
+    rp.model = "claude-sonnet-4".to_string();
+    rp.models = vec!["claude-sonnet-4".to_string(), "claude-opus-4".to_string()];
+    let cached_usage =
+        nuo_protocol::ConnectionUsageState::Available(Box::new(nuo_protocol::ProviderUsage {
+            primary_balance: Some("$42.00".to_string()),
+            ..Default::default()
+        }));
+    let preview =
+        crate::shell::overlays::provider::connections::ConnectionDetailPreview::from_ranked(
+            &rp,
+            Some(&cached_usage),
+        );
+
+    terminal.draw(|f| {
+        let mut lm = nuo_view::model::layout::LayoutMap::new();
+        let mut scroll = 0;
+        let selection = nuo_view::model::selection::SelectionState::None;
+        crate::shell::overlays::provider::connections::draw_connection_detail_modal(
+            f,
+            &mut lm,
+            crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
+                detail: None,
+                preview: Some(preview),
+                scroll: &mut scroll,
+                spinner_phase: 0,
+            },
+            &theme,
+            &selection,
+        );
+    });
+
+    let text = buffer_text(&terminal);
+    // Known local sections render immediately instead of blanking the dialog.
+    assert!(
+        text.contains("Configuration"),
+        "missing Configuration:\n{text}"
+    );
+    assert!(
+        text.contains("Anthropic Prod"),
+        "missing connection name:\n{text}"
+    );
+    assert!(
+        text.contains("Loading."),
+        "missing inline config loading:\n{text}"
+    );
+    assert!(
+        text.contains("claude-sonnet-4"),
+        "missing default model:\n{text}"
+    );
+    assert!(
+        text.contains("2 discovered"),
+        "missing served models count:\n{text}"
+    );
+    assert!(
+        text.contains("$42.00"),
+        "missing cached ambient usage:\n{text}"
+    );
+    assert!(
+        text.contains("browse models"),
+        "missing [m] footer hint:\n{text}"
+    );
 }

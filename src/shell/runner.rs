@@ -304,26 +304,76 @@ pub(crate) fn relink_max_attempts(target_server: &client::ClientTarget) -> (bool
     (is_remote, limit)
 }
 
-fn print_detach_epilogue(target_server: &client::ClientTarget) {
-    match target_server {
-        client::ClientTarget::Local(info) => {
-            let endpoint = info
-                .local_endpoint
-                .clone()
-                .map(|endpoint| endpoint.to_string())
-                .unwrap_or_else(|| format!("port {}", info.port));
-            eprintln!(
-                "nuo: detached from hosted server (PID {}, {}).\n  • Reconnect:   nuo\n  • Terminate:   stop the nuo-server supervisor unit",
-                info.pid, endpoint
-            );
+/// Render the two-line `nuo` wordmark in the Nuo-mask mineral triad
+/// (cinnabar `n`, ochre gold `u`, malachite green `o`), degrading cleanly
+/// across terminal color capabilities.
+fn epilogue_logo(color: graticule::ColorStandard) -> String {
+    const RESET: &str = "\x1b[0m";
+    let (cinnabar, ochre, malachite) = match color {
+        graticule::ColorStandard::DirectColor => (
+            "\x1b[38;2;196;92;76m",
+            "\x1b[38;2;181;149;93m",
+            "\x1b[38;2;106;153;120m",
+        ),
+        graticule::ColorStandard::Indexed256 => {
+            ("\x1b[38;5;167m", "\x1b[38;5;179m", "\x1b[38;5;108m")
         }
-        client::ClientTarget::Remote(rem) => {
-            eprintln!(
-                "nuo: detached from remote server ({}).\n  • Reconnect:   nuo --remote {} --token <token>",
-                rem.endpoint_display(),
-                rem.endpoint_display()
-            );
+        graticule::ColorStandard::Ansi16 => ("\x1b[31m", "\x1b[33m", "\x1b[32m"),
+        graticule::ColorStandard::Monochrome => {
+            return String::from("╭─╮ ╷ ╷ ╭─╮\n╵ ╵ ╰─╯ ╰─╯");
         }
+    };
+    format!(
+        "{cinnabar}╭─╮{RESET} {ochre}╷ ╷{RESET} {malachite}╭─╮{RESET}\n\
+         {cinnabar}╵ ╵{RESET} {ochre}╰─╯{RESET} {malachite}╰─╯{RESET}"
+    )
+}
+
+fn detach_epilogue(
+    tabs: &[crate::shell::surfaces::ClientTab],
+    remote: Option<&str>,
+    color: graticule::ColorStandard,
+) -> String {
+    use nuo_view::disclosure::renderers::base::truncate_to_width;
+    use std::fmt::Write;
+
+    let mut output = epilogue_logo(color);
+    let mut command = String::from("nuo");
+    if let Some(endpoint) = remote {
+        let _ = write!(command, " --remote {}", shell_argument(endpoint));
+    }
+    for tab in tabs {
+        let Some(id) = tab.thread_id().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let title = tab.label().replace(char::is_control, " ");
+        let title = truncate_to_width(title.trim(), 72);
+        let flag = if id.starts_with('-') {
+            "--thread="
+        } else {
+            "-t "
+        };
+        let _ = write!(
+            output,
+            "\n- {title}\n  {command} {flag}{}",
+            shell_argument(id)
+        );
+    }
+    output
+}
+
+// Keep ordinary IDs unquoted and prevent shell expansion in copied commands.
+fn shell_argument(value: &str) -> String {
+    if value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-:/".contains(&b))
+    {
+        value.to_owned()
+    } else {
+        format!(
+            "'{}'",
+            value.replace(char::is_control, " ").replace('\'', "'\\''")
+        )
     }
 }
 
@@ -571,7 +621,7 @@ pub async fn run_attached(
     if !outcome.active_session_id.is_empty()
         && let Some(exit_tx) = outcome.exit_tx
         && let Err(error) = exit_tx.try_send(client::ClientOutbound::Request {
-            thread_id: Some(outcome.active_session_id),
+            thread_id: Some(outcome.active_session_id.clone()),
             request: nuo_protocol::AgentRequest::RecordInputHistory {
                 entries: outcome.history,
                 dedup: history_dedup,
@@ -591,8 +641,23 @@ pub async fn run_attached(
         return restart_in_place(restart_signature);
     }
 
-    if let Some(target_server) = resolved_target {
-        print_detach_epilogue(&target_server);
+    if let Some(target) = resolved_target {
+        use std::io::IsTerminal;
+        if std::io::stderr().is_terminal() {
+            let remote = match target {
+                client::ClientTarget::Remote(server) => Some(server.endpoint_display()),
+                client::ClientTarget::Local(_) => None,
+            };
+            let tabs = outcome.tabs.as_deref().unwrap_or_default();
+            let color = if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+                graticule::ColorStandard::Monochrome
+            } else {
+                profile.color_standard
+            };
+            eprintln!("{}", detach_epilogue(tabs, remote.as_deref(), color));
+        } else {
+            eprintln!("nuo: detached");
+        }
     }
     Ok(())
 }
@@ -667,6 +732,60 @@ fn tabs_signature(outcome: &crate::shell::TuiOutcome) -> (Vec<String>, Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detach_lists_only_open_threads_in_tab_order() {
+        use crate::shell::surfaces::ClientTab;
+        let tabs = [
+            ClientTab::dashboard(),
+            ClientTab::thread("abc-123", Some("退出提示")),
+            ClientTab::settings(),
+            ClientTab::thread("def-456", Some("Review\nchanges")),
+        ];
+        let logo = "╭─╮ ╷ ╷ ╭─╮\n╵ ╵ ╰─╯ ╰─╯";
+        assert_eq!(
+            detach_epilogue(&tabs[..1], None, graticule::ColorStandard::Monochrome),
+            logo
+        );
+        assert_eq!(
+            detach_epilogue(&tabs, None, graticule::ColorStandard::Monochrome),
+            format!("{logo}\n- 退出提示\n  nuo -t abc-123\n- Review changes\n  nuo -t def-456")
+        );
+    }
+
+    #[test]
+    fn detach_preserves_remote_endpoint_and_quotes_shell_arguments() {
+        use crate::shell::surfaces::ClientTab;
+        let tabs = [ClientTab::thread("a$b", None::<String>)];
+        let output = detach_epilogue(
+            &tabs,
+            Some("wss://example.org/ws"),
+            graticule::ColorStandard::Monochrome,
+        );
+        assert!(output.ends_with("\n- thread\n  nuo --remote wss://example.org/ws -t 'a$b'"));
+    }
+
+    #[test]
+    fn epilogue_logo_applies_nuo_mineral_palette_per_color_standard() {
+        let plain = epilogue_logo(graticule::ColorStandard::Monochrome);
+        assert_eq!(plain, "╭─╮ ╷ ╷ ╭─╮\n╵ ╵ ╰─╯ ╰─╯");
+        assert!(!plain.contains('\x1b'));
+
+        let direct = epilogue_logo(graticule::ColorStandard::DirectColor);
+        assert!(direct.contains("\x1b[38;2;196;92;76m╭─╮\x1b[0m"));
+        assert!(direct.contains("\x1b[38;2;181;149;93m╷ ╷\x1b[0m"));
+        assert!(direct.contains("\x1b[38;2;106;153;120m╭─╮\x1b[0m"));
+
+        let indexed = epilogue_logo(graticule::ColorStandard::Indexed256);
+        assert!(indexed.contains("\x1b[38;5;167m"));
+        assert!(indexed.contains("\x1b[38;5;179m"));
+        assert!(indexed.contains("\x1b[38;5;108m"));
+
+        let ansi16 = epilogue_logo(graticule::ColorStandard::Ansi16);
+        assert!(ansi16.contains("\x1b[31m"));
+        assert!(ansi16.contains("\x1b[33m"));
+        assert!(ansi16.contains("\x1b[32m"));
+    }
 
     #[test]
     fn relink_backoff_separates_local_and_remote_policies() {

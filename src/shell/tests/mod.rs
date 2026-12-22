@@ -314,6 +314,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             queue_exit_session: None,
             subscribed_threads: std::collections::HashSet::from(["test-session".to_string()]),
             session_detail: None,
+            session_details: HashMap::new(),
             current_session_id: "test-session".to_string(),
             persistence_health: None,
             server_phase: nuo_protocol::ServerPhase::Ready,
@@ -521,6 +522,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             usage_scroll: 0,
             provider_quotas: None,
             connection_usages: std::collections::HashMap::new(),
+            connection_details: std::collections::HashMap::new(),
             context_tokens_by_session: HashMap::new(),
         },
         link: LinkState {
@@ -532,6 +534,8 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             relink_requested: false,
             restart_requested: false,
             update_task: None,
+            update_check: None,
+            server_update_notified_id: None,
             phase: crate::shell::app::state::ClientLinkPhase::Connected {
                 server_id: "srv-test".to_string(),
             },
@@ -542,6 +546,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             supervisor_reconnect_notify: None,
             open_sessions_signal: false,
             open_tree_signal: false,
+            server_endpoints: None,
         },
         // UTC, so a test that asserts a painted clock asserts this
         // repository's behaviour rather than the CI machine's time zone.

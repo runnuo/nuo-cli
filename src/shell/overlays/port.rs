@@ -5,8 +5,8 @@
 use crate::shell::render::Theme;
 use graticule::{Frame, Line, Rect, Span, Style};
 use nuo_ui_primitives::primitives::{
-    ContentModalSpec, FooterHint, content_modal_area, modal_chrome_rows, modal_frame, modal_header,
-    render_body, render_modal_footer,
+    ContentModalSpec, FooterHint, content_modal_area, modal_chrome_rows, modal_frame, render_body,
+    render_modal_footer,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -18,6 +18,8 @@ pub fn draw_port_modal(
     local_path: &str,
     notice: Option<&str>,
     loading: bool,
+    loaded: bool,
+    spinner_phase: usize,
     theme: &Theme,
 ) -> Rect {
     let geometry = ContentModalSpec::TOOLS;
@@ -25,12 +27,19 @@ pub fn draw_port_modal(
     let area = content_modal_area(frame, geometry, desired);
     let f = modal_frame(frame, area, theme, true, true);
 
-    modal_header(frame, f.header, "Port & Remote Sharing", theme);
+    crate::shell::overlays::common::modal_header_refreshing(
+        frame,
+        f.header,
+        "Port & Remote Sharing",
+        loading && loaded,
+        spinner_phase,
+        theme,
+    );
 
     let mut body: Vec<Line> = Vec::new();
     body.push(Line::from(""));
 
-    if loading {
+    if loading && !loaded {
         body.push(Line::from(vec![
             Span::styled("  Status:       ", Style::default().fg(theme.muted())),
             Span::styled(
@@ -109,7 +118,7 @@ pub fn draw_port_modal(
 
     if let Some(fo) = f.footer {
         let mut hints = Vec::new();
-        if active && !remote && !loading {
+        if active && !remote && (!loading || loaded) {
             hints.push(FooterHint::secondary("y", "copy connect cmd"));
         }
         hints.push(FooterHint::always(

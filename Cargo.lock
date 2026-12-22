@@ -1309,7 +1309,6 @@ dependencies = [
  "nuo-protocol",
  "nuo-ui-primitives",
  "nuo-view",
- "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -1328,6 +1327,7 @@ dependencies = [
 [[package]]
 name = "nuo-host"
 version = "0.0.1"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.1#60752d7d30cf90997a2753ccf451772e00926b1e"
 dependencies = [
  "arboard",
  "base64",
@@ -1348,6 +1348,7 @@ dependencies = [
 [[package]]
 name = "nuo-protocol"
 version = "0.0.1"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.1#60752d7d30cf90997a2753ccf451772e00926b1e"
 dependencies = [
  "async-trait",
  "base64",
@@ -1382,6 +1383,7 @@ dependencies = [
 [[package]]
 name = "nuo-ui-view"
 version = "0.0.1"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.1#60752d7d30cf90997a2753ccf451772e00926b1e"
 dependencies = [
  "serde",
 ]
@@ -1860,12 +1862,6 @@ dependencies = [
  "core-foundation-sys",
  "libc",
 ]
-
-[[package]]
-name = "semver"
-version = "1.0.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"

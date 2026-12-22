@@ -42,6 +42,8 @@ pub fn draw_usage_stats_modal(
     frame: &mut Frame,
     report: &UsageStatsReport,
     loading: bool,
+    refreshing: bool,
+    spinner_phase: usize,
     scroll: &mut usize,
     theme: &Theme,
     time_format: &nuo_ui_primitives::time::TimeFormat,
@@ -68,8 +70,15 @@ pub fn draw_usage_stats_modal(
             )],
         )
     } else {
+        let mut header = vec![HeaderPart::title("Usage Statistics")];
+        super::common::append_refreshing_header_parts(
+            &mut header,
+            refreshing,
+            spinner_phase,
+            theme,
+        );
         (
-            vec![HeaderPart::title("Usage Statistics")],
+            header,
             usage_body(report, body_width, theme, time_format),
             vec![FooterHint::always(keyvocab::ARROWS_UD, "scroll")],
         )

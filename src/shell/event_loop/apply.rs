@@ -388,12 +388,16 @@ pub(crate) fn apply(app: &mut App, mutation: AppMutation) -> bool {
         }
         AppMutation::LinkEstablished {
             server_id,
+            server_version,
+            server_protocol,
             server_phase,
             persistence_health,
             req_tx,
         } => super::apply_link::apply_link_established(
             app,
             server_id,
+            server_version,
+            server_protocol,
             server_phase,
             persistence_health,
             req_tx,
@@ -462,6 +466,9 @@ fn apply_chrome_mutation(app: &mut App, thread_id: Option<&str>, edit: ChromeEdi
     let prev_outcome = app.session.unseen_outcomes.get(&resolved_id).copied();
     let is_viewed_tab = is_viewed_thread_tab(app, &resolved_id, is_fg);
     if !resolved_id.is_empty() {
+        if is_round_completed {
+            app.resolve_thread_retry_notices(&resolved_id);
+        }
         if is_round_started {
             app.session.unseen_outcomes.remove(&resolved_id);
         } else if !is_viewed_tab {
@@ -597,9 +604,10 @@ fn apply_session_phase(
         });
     }
     if let Some(message) = failed {
-        // A post-Welcome failure is a disclosure, not a death
-        // .
-        app.record_client_notice(
+        // A post-Welcome failure is a disclosure, not a death.
+        let tid = app.session.current_session_id.clone();
+        app.record_thread_notice(
+            &tid,
             crate::shell::app::notice_catalog::ClientNotice::SessionPrepFailed { detail: message },
         );
         app.session.switching_session = None;
@@ -716,12 +724,14 @@ fn apply_steer_missed(app: &mut App, session_id: String, input_id: String) -> bo
                 // Through the catalog funnel ([INV-NOTICE-08]), so the
                 // ack is retained in the notice log rather than flashed
                 // from a raw field write and lost.
-                app.record_client_notice(
+                app.record_thread_notice(
+                    &session_id,
                     crate::shell::app::notice_catalog::ClientNotice::SteerMissedRoundRestored,
                 );
             }
             None => {
-                app.record_client_notice(
+                app.record_thread_notice(
+                    &session_id,
                     crate::shell::app::notice_catalog::ClientNotice::SteerContentLost,
                 );
             }
@@ -759,7 +769,8 @@ fn apply_steer_cancelled_restored(app: &mut App, session_id: String, input_id: S
             // deletion is different: `suppress` is set, and consuming
             // the content is exactly what was asked for.)
             None => {
-                app.record_client_notice(
+                app.record_thread_notice(
+                    &session_id,
                     crate::shell::app::notice_catalog::ClientNotice::SteerContentLost,
                 );
             }
@@ -801,7 +812,10 @@ fn apply_steer_cancel_failed_cleared(app: &mut App, session_id: String, input_id
         // Through the catalog funnel ( / [INV-NOTICE-05]), so
         // the disclosure is *retained* in the notice log rather than
         // flashed and lost, and its wording/topic live in one place.
-        app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::SteerCancelRaced);
+        app.record_thread_notice(
+            &session_id,
+            crate::shell::app::notice_catalog::ClientNotice::SteerCancelRaced,
+        );
     }
     true
 }
@@ -935,6 +949,14 @@ fn apply_route_settings(
 }
 
 fn apply_provider_picker(app: &mut App, snapshot: nuo_protocol::ProviderPickerSnapshot) -> bool {
+    let live_ids: std::collections::HashSet<&str> =
+        snapshot.rows.iter().map(|r| r.id.as_str()).collect();
+    app.telemetry
+        .connection_details
+        .retain(|id, _| live_ids.contains(id.as_str()));
+    app.telemetry
+        .connection_usages
+        .retain(|id, _| live_ids.contains(id.as_str()));
     app.surfaces.connection_templates = snapshot
         .templates
         .iter()
@@ -978,6 +1000,11 @@ fn apply_sessions_overview(app: &mut App, sessions: Vec<nuo_protocol::ThreadOver
         .surfaces
         .modal_index
         .min(sessions.len().saturating_sub(1));
+    let live_ids: std::collections::HashSet<&str> =
+        sessions.iter().map(|s| s.id.as_str()).collect();
+    app.session
+        .session_details
+        .retain(|id, _| live_ids.contains(id.as_str()));
     app.session.sessions_overview = sessions;
     app.surfaces
         .surfaces
@@ -993,6 +1020,20 @@ fn apply_session_detail(app: &mut App, detail: nuo_protocol::ThreadDetail) -> bo
             app.surfaces.surfaces.update_tab_title(&detail.id, trimmed);
         }
     }
+    app.session
+        .session_details
+        .insert(detail.id.clone(), detail.clone());
+    // Guard against stale/stray replies: only update the foreground detail slot
+    // when the Threads info sub-view is inspecting this thread (or untargeted).
+    let dlg = app
+        .surfaces
+        .surfaces
+        .dlg::<crate::shell::surfaces::SessionsDialog>();
+    let target_matches =
+        dlg.info_detail && (dlg.detail_target.is_empty() || dlg.detail_target == detail.id);
+    if !target_matches {
+        return false;
+    }
     let same_id = app.session.session_detail.as_ref().map(|s| &s.id) == Some(&detail.id);
     app.session.session_detail = Some(detail);
     if !same_id {
@@ -1005,6 +1046,16 @@ fn apply_session_detail(app: &mut App, detail: nuo_protocol::ThreadDetail) -> bo
 }
 
 fn apply_connection_detail(app: &mut App, detail: nuo_protocol::ConnectionDetail) -> bool {
+    // Keep the SWR cache warm so reopening the same connection renders
+    // immediately without waiting on another client↔server round-trip.
+    if !matches!(detail.usage, nuo_protocol::ConnectionUsageState::Fetching) {
+        app.telemetry
+            .connection_usages
+            .insert(detail.name.clone(), detail.usage.clone());
+    }
+    app.telemetry
+        .connection_details
+        .insert(detail.name.clone(), detail.clone());
     // An answer goes to the dialog(s) inspecting that connection only; a late
     // answer for a connection no longer on screen is dropped. The
     // body scroll belongs to the reader and is never touched by an update.
@@ -1075,6 +1126,9 @@ fn apply_server_endpoints(
     app: &mut App,
     report: Result<nuo_protocol::ServerEndpointsReport, String>,
 ) -> bool {
+    if let Ok(ref ok) = report {
+        app.link.server_endpoints = Some(ok.clone());
+    }
     let d = app
         .surfaces
         .surfaces
@@ -1085,6 +1139,7 @@ fn apply_server_endpoints(
             d.active = report.tcp_active;
             d.local_path = report.local_endpoint.unwrap_or_default();
             d.notice = None;
+            d.loaded = true;
         }
         Err(error) => {
             d.active = false;

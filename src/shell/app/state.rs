@@ -73,6 +73,8 @@ pub struct SessionState {
     pub(crate) queue_exit_session: Option<(String, QueuePauseOrigin)>,
     /// Full detail for the thread under the info sub-view cursor.
     pub session_detail: Option<nuo_protocol::ThreadDetail>,
+    /// Client-side SWR cache of thread details keyed by thread id.
+    pub session_details: std::collections::HashMap<String, nuo_protocol::ThreadDetail>,
     /// The effective TUI config.
     pub tui_config: nuo_view::tui_config::TuiConfig,
 }
@@ -831,6 +833,8 @@ pub struct TelemetryState {
     pub provider_quotas: Option<nuo_protocol::ProviderQuotaSnapshot>,
     /// Cached connection usage states for ambient indicators.
     pub connection_usages: std::collections::HashMap<String, nuo_protocol::ConnectionUsageState>,
+    /// Client-side SWR cache of connection inspection details keyed by connection name.
+    pub connection_details: std::collections::HashMap<String, nuo_protocol::ConnectionDetail>,
 }
 
 /// Client-side transport connection lifecycle ( `[INV-SRVPHASE-05]`).
@@ -875,6 +879,12 @@ pub struct LinkState {
     /// The receiver is polled once per frame so the outcome lands in the notice
     /// log; `None` means no update is running.
     pub update_task: Option<tokio::sync::oneshot::Receiver<Result<String, String>>>,
+    /// Cached outcome of the rate-limited background release check, shared so
+    /// the client can also notice when a connected `nuo-server` is behind.
+    pub update_check: Option<crate::update::check::CheckRecord>,
+    /// `server_id` for which a server-update notice has already been emitted,
+    /// avoiding duplicate notices on reconnect to the same server boot.
+    pub server_update_notified_id: Option<String>,
     /// Client transport connection phase projected above `ServerPhase` and
     /// `ThreadPhase` ( `[INV-SRVPHASE-05]`).
     pub phase: ClientLinkPhase,
@@ -896,4 +906,6 @@ pub struct LinkState {
     /// them; the loop consumes and clears when it mounts the surface.
     pub open_sessions_signal: bool,
     pub open_tree_signal: bool,
+    /// Client-side SWR cache of the server's endpoint status report (`/port`).
+    pub server_endpoints: Option<nuo_protocol::ServerEndpointsReport>,
 }

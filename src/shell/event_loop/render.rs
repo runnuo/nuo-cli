@@ -1361,8 +1361,9 @@ fn draw_recessed_surface(
 ///
 /// The overlay's scope decides its frame: the renderer is handed a
 /// theme carrying the scope's [`ModalTier`](nuo_ui_primitives::elevation::ModalTier),
-/// so `modal_frame` paints the layer's edge signature, and a thread or scene
-/// surface is labelled with the context it is about. No dialog styles itself.
+/// so `modal_frame` and `Theme::panel()` express the layer's surface elevation,
+/// and a thread or scene surface is labelled with the context it is about. No
+/// dialog styles itself.
 #[allow(clippy::too_many_arguments)]
 fn draw_active_overlay(
     app: &mut App,

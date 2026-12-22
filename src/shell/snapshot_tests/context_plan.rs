@@ -130,6 +130,7 @@ fn render(plan: Option<&ContextPlanView>, selected: usize, body_open: bool, heig
             f,
             plan,
             false,
+            0,
             selected,
             body_open,
             &mut scroll,

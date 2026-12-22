@@ -489,6 +489,7 @@ fn test_build_overview_and_sticky_table_headers() {
             draft_content_tokens: 50,
             draft_tokens: 60,
         },
+        false,
         80,
         &theme,
     );
@@ -619,7 +620,14 @@ fn test_telemetry_burst_arrival_defensible_tps_fallback() {
     assert!(rounds[0].stream_tps().is_none());
 
     let report = TokenSourceReport::default();
-    let overview = build_overview_body(&report, &rounds, ContextUsageProps::default(), 80, &theme);
+    let overview = build_overview_body(
+        &report,
+        &rounds,
+        ContextUsageProps::default(),
+        false,
+        80,
+        &theme,
+    );
     let ov_text = overview
         .iter()
         .map(|r| {
@@ -1025,5 +1033,58 @@ fn test_subagent_and_root_attempts_do_not_collide_in_trace() {
     assert!(
         sub_body.contains("Actor:   subagent:call-explore-1"),
         "must disclose subagent actor, got:\n{sub_body}"
+    );
+}
+
+#[test]
+fn thread_stats_renders_local_context_window_while_token_totals_load() {
+    let theme = Theme::default();
+    let report = TokenSourceReport::default();
+    let mut term = graticule::TestTerminal::new(90, 24);
+    let mut scroll = 0usize;
+    let selection = nuo_view::model::selection::SelectionState::None;
+    let mut layout_map = nuo_view::model::layout::LayoutMap::new();
+
+    term.draw(|f| {
+        let _ = crate::shell::overlays::telemetry::draw_thread_stats_modal(
+            f,
+            &report,
+            ContextUsageProps {
+                snapshot: Some(nuo_protocol::ContextTokenSnapshot {
+                    tokens: 16_000,
+                    source: nuo_protocol::ContextTokenSource::Api,
+                    overhead_tokens: None,
+                    history_tokens: None,
+                    instructions_tokens: None,
+                    tool_schema_tokens: None,
+                }),
+                window_tokens: Some(128_000),
+                draft_content_tokens: 0,
+                draft_tokens: 0,
+            },
+            true,
+            &mut scroll,
+            &theme,
+            &selection,
+            &mut layout_map,
+        );
+    });
+
+    let text = crate::shell::grid_rows(term.buffer()).join("\n");
+    assert!(
+        text.contains("Context Window"),
+        "local context window must render immediately:\n{text}"
+    );
+    assert!(
+        text.contains("16,000 tokens"),
+        "local token count must render immediately:\n{text}"
+    );
+    assert!(
+        text.contains("Loading token totals from server…"),
+        "only token totals section should show loading:\n{text}"
+    );
+    assert!(
+        text.contains("trace"),
+        "footer actions must stay available while loading:\n{text}"
     );
 }

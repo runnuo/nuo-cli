@@ -206,9 +206,14 @@ pub(super) async fn dispatch_action<W: std::io::Write>(
         ActionFamily::Clipboard => {
             handle_clipboard_export_action(app, viewed_session_id, copy_tx, copy_pending, action)
         }
-        ActionFamily::Notices => {
-            handle_notice_action(app, viewed_session_id, copy_tx, copy_pending, action)
-        }
+        ActionFamily::Notices => handle_notice_action(
+            app,
+            runtime,
+            viewed_session_id,
+            copy_tx,
+            copy_pending,
+            action,
+        ),
         ActionFamily::Queue => {
             handle_queue_dispatch_action(app, runtime, viewed_session_id, action)
         }
@@ -461,6 +466,10 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::NoticesSelect { .. }
         | input::InputAction::NoticesPage { .. }
         | input::InputAction::NoticesToggleDetail
+        | input::InputAction::NoticesDismiss
+        | input::InputAction::NoticesCycleFilter
+        | input::InputAction::NoticesGoToOrigin
+        | input::InputAction::NoticesToggleHistory
         | input::InputAction::NoticesClear
         | input::InputAction::NoticesCopy => ActionFamily::Notices,
         input::InputAction::ToggleSendMode
@@ -913,10 +922,13 @@ fn handle_provider_config_action(
                 providers.get(app.active_index().min(providers.len().saturating_sub(1)))
             {
                 let id = ranked.id.clone();
-                app.surfaces
+                let cached = app.telemetry.connection_details.get(&id).cloned();
+                let dlg = app
                     .surfaces
-                    .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>()
-                    .open_detail(&id);
+                    .surfaces
+                    .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>();
+                dlg.open_detail(&id);
+                dlg.detail = cached;
                 app.send_intent(AgentRequest::QueryConnectionDetail {
                     id: ranked.id.clone(),
                     force_refresh: false,
@@ -930,15 +942,34 @@ fn handle_provider_config_action(
             open_active_connection_detail(app, runtime, viewed_session_id);
         }
         input::InputAction::BrowseConnectionModels => {
-            let detail = app.inspected_connection().and_then(|(_, d)| d.cloned());
-            if let Some(detail) = &detail {
-                let filter = if !detail.provider_label.is_empty() {
-                    detail.provider_label.clone()
-                } else if !detail.name.is_empty() {
-                    detail.name.clone()
+            let filter = if let Some((target, detail)) = app.inspected_connection() {
+                if let Some(detail) = detail {
+                    if !detail.provider_label.is_empty() {
+                        Some(detail.provider_label.clone())
+                    } else if !detail.name.is_empty() {
+                        Some(detail.name.clone())
+                    } else {
+                        Some(detail.provider.clone())
+                    }
                 } else {
-                    detail.provider.clone()
-                };
+                    let target = target.to_string();
+                    app.providers_filtered()
+                        .into_iter()
+                        .find(|p| p.id == target && !p.models.is_empty())
+                        .map(|p| {
+                            p.provider_type.filter(|s| !s.is_empty()).unwrap_or(
+                                if !p.label.is_empty() {
+                                    p.label
+                                } else {
+                                    p.provider
+                                },
+                            )
+                        })
+                }
+            } else {
+                None
+            };
+            if let Some(filter) = filter {
                 app.open_dialog(DialogKind::Models);
                 let models_dlg = app
                     .surfaces
@@ -1738,74 +1769,295 @@ fn handle_clipboard_export_action(
 
 fn handle_notice_action(
     app: &mut App,
+    runtime: &UiRuntime,
     viewed_session_id: &str,
     copy_tx: &mpsc::UnboundedSender<Result<clipboard::CopyOutcome, String>>,
     copy_pending: &Arc<AtomicUsize>,
     action: input::InputAction,
 ) -> ActionFlow {
+    let active_lines = |app: &App| -> Vec<nuo_view::model::log::SurfaceLine> {
+        let dlg = app
+            .surfaces
+            .surfaces
+            .dlg::<crate::shell::surfaces::NoticesDialog>();
+        match dlg.mode {
+            crate::shell::surfaces::NoticesViewMode::Inbox => {
+                app.notice_lines().iter().cloned().collect()
+            }
+            crate::shell::surfaces::NoticesViewMode::Journal => dlg.journal_cache.clone(),
+        }
+    };
+
     match action {
         input::InputAction::OpenNotices => {
-            // Ctrl-o / `/notices`: the notice log viewer. Opening marks the
+            // Alt-o / `/notices`: the notice log viewer. Opening marks the
             // log read, so the badge stops claiming there is something unseen
             // the moment the user is actually looking at it.
             app.toggle_notice_viewer();
         }
         input::InputAction::NoticesSelect { forward } => {
-            let count = app.notice_count();
-            if count > 0 && app.notice_viewer_open() {
-                let dlg = app
-                    .surfaces
-                    .surfaces
-                    .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
-                if forward {
-                    dlg.index = (dlg.index + 1).min(count - 1);
+            if app.notice_viewer_open() {
+                let (in_detail, filter) = {
+                    let dlg = app
+                        .surfaces
+                        .surfaces
+                        .dlg::<crate::shell::surfaces::NoticesDialog>();
+                    (dlg.detail, dlg.filter)
+                };
+                if in_detail {
+                    let dlg = app
+                        .surfaces
+                        .surfaces
+                        .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
+                    dlg.detail_scroll = if forward {
+                        dlg.detail_scroll.saturating_add(1)
+                    } else {
+                        dlg.detail_scroll.saturating_sub(1)
+                    };
                 } else {
-                    dlg.index = dlg.index.saturating_sub(1);
+                    let source = active_lines(app);
+                    let visible = crate::shell::overlays::notices::visible_notice_indices(
+                        source.iter(),
+                        filter,
+                        Some(viewed_session_id),
+                    );
+                    if !visible.is_empty() {
+                        let dlg = app
+                            .surfaces
+                            .surfaces
+                            .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
+                        if forward {
+                            dlg.index = (dlg.index + 1).min(visible.len() - 1);
+                        } else {
+                            dlg.index = dlg.index.saturating_sub(1);
+                        }
+                        dlg.follow = true;
+                    }
                 }
-                dlg.follow = false;
-                dlg.detail = false;
             }
         }
         input::InputAction::NoticesPage { forward } => {
             if app.notice_viewer_open() {
-                let page = app
-                    .surfaces
-                    .surfaces
-                    .dlg::<crate::shell::surfaces::NoticesDialog>()
-                    .body_height
-                    .max(1) as usize;
+                let (page, in_detail) = {
+                    let dlg = app
+                        .surfaces
+                        .surfaces
+                        .dlg::<crate::shell::surfaces::NoticesDialog>();
+                    (dlg.body_height.max(1) as usize, dlg.detail)
+                };
                 let dlg = app
                     .surfaces
                     .surfaces
                     .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
-                dlg.scroll = if forward {
-                    dlg.scroll.saturating_add(page)
+                if in_detail {
+                    dlg.detail_scroll = if forward {
+                        dlg.detail_scroll.saturating_add(page)
+                    } else {
+                        dlg.detail_scroll.saturating_sub(page)
+                    };
                 } else {
-                    dlg.scroll.saturating_sub(page)
-                };
-                dlg.follow = false;
+                    dlg.scroll = if forward {
+                        dlg.scroll.saturating_add(page)
+                    } else {
+                        dlg.scroll.saturating_sub(page)
+                    };
+                    dlg.follow = false;
+                }
             }
         }
         input::InputAction::NoticesToggleDetail => {
-            let count = app.notice_count();
-            if count > 0 && app.notice_viewer_open() {
+            if app.notice_viewer_open() {
+                let filter = app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::NoticesDialog>()
+                    .filter;
+                let source = active_lines(app);
+                let visible = crate::shell::overlays::notices::visible_notice_indices(
+                    source.iter(),
+                    filter,
+                    Some(viewed_session_id),
+                );
+                if !visible.is_empty() {
+                    let dlg = app
+                        .surfaces
+                        .surfaces
+                        .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
+                    dlg.detail = !dlg.detail;
+                    dlg.detail_scroll = 0;
+                }
+            }
+        }
+        input::InputAction::NoticesDismiss => {
+            if app.notice_viewer_open() {
+                let (index, filter, mode) = {
+                    let dlg = app
+                        .surfaces
+                        .surfaces
+                        .dlg::<crate::shell::surfaces::NoticesDialog>();
+                    (dlg.index, dlg.filter, dlg.mode)
+                };
+                // Durable journal is immutable; dismiss only acts on the live inbox.
+                if mode == crate::shell::surfaces::NoticesViewMode::Inbox {
+                    let visible = crate::shell::overlays::notices::visible_notice_indices(
+                        app.notice_lines(),
+                        filter,
+                        Some(viewed_session_id),
+                    );
+                    if let Some(&log_idx) = visible.get(index)
+                        && app.dismiss_notice_at(log_idx)
+                    {
+                        let remaining = visible.len().saturating_sub(1);
+                        let dlg = app
+                            .surfaces
+                            .surfaces
+                            .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
+                        dlg.index = index.min(remaining.saturating_sub(1));
+                        dlg.detail = false;
+                        dlg.detail_scroll = 0;
+                    }
+                }
+            }
+        }
+        input::InputAction::NoticesCycleFilter => {
+            if app.notice_viewer_open() {
+                let has_thread = !viewed_session_id.is_empty();
                 let dlg = app
                     .surfaces
                     .surfaces
                     .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
-                dlg.detail = !dlg.detail;
+                dlg.filter = dlg.filter.next(has_thread);
+                dlg.index = 0;
+                dlg.scroll = 0;
+                dlg.detail = false;
+                dlg.detail_scroll = 0;
+            }
+        }
+        input::InputAction::NoticesGoToOrigin => {
+            if app.notice_viewer_open() {
+                let (index, filter) = {
+                    let dlg = app
+                        .surfaces
+                        .surfaces
+                        .dlg::<crate::shell::surfaces::NoticesDialog>();
+                    (dlg.index, dlg.filter)
+                };
+                let source = active_lines(app);
+                let visible = crate::shell::overlays::notices::visible_notice_indices(
+                    source.iter(),
+                    filter,
+                    Some(viewed_session_id),
+                );
+                if let Some(&log_idx) = visible.get(index)
+                    && let Some(tid) = source
+                        .get(log_idx)
+                        .and_then(|line| line.origin.as_ref())
+                        .and_then(|o| o.thread_id.as_deref())
+                    && let Some(tab_pos) = app
+                        .surfaces
+                        .surfaces
+                        .tabs()
+                        .iter()
+                        .position(|t| t.thread_id() == Some(tid))
+                {
+                    app.close_notice_viewer();
+                    tabs::activate_tab_at_index(app, tab_pos, runtime, viewed_session_id);
+                }
+            }
+        }
+        input::InputAction::NoticesToggleHistory => {
+            if app.notice_viewer_open() {
+                let current_mode = app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::NoticesDialog>()
+                    .mode;
+                let next_mode = match current_mode {
+                    crate::shell::surfaces::NoticesViewMode::Inbox => {
+                        crate::shell::surfaces::NoticesViewMode::Journal
+                    }
+                    crate::shell::surfaces::NoticesViewMode::Journal => {
+                        crate::shell::surfaces::NoticesViewMode::Inbox
+                    }
+                };
+                let loaded = if next_mode == crate::shell::surfaces::NoticesViewMode::Journal {
+                    crate::shell::app::notice_journal::read_recent(
+                        crate::shell::app::notice_journal::HISTORY_VIEW_LIMIT,
+                    )
+                } else {
+                    Vec::new()
+                };
+                let dlg = app
+                    .surfaces
+                    .surfaces
+                    .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
+                dlg.mode = next_mode;
+                dlg.journal_cache = loaded;
+                dlg.index = 0;
+                dlg.scroll = 0;
+                dlg.detail = false;
+                dlg.detail_scroll = 0;
             }
         }
         input::InputAction::NoticesClear => {
-            app.clear_notices();
-        }
-        input::InputAction::NoticesCopy => match app.render_notices(Some(viewed_session_id)) {
-            Some(text) => {
-                clipboard_ops::spawn_clipboard_copy(copy_tx, copy_pending.clone(), text);
-                clipboard_ops::show_copy_receipt(app, "notices copied");
+            let mode = app
+                .surfaces
+                .surfaces
+                .dlg::<crate::shell::surfaces::NoticesDialog>()
+                .mode;
+            if mode == crate::shell::surfaces::NoticesViewMode::Inbox {
+                app.clear_notices();
             }
-            None => clipboard_ops::show_copy_failure(app, "no notices retained yet"),
-        },
+        }
+        input::InputAction::NoticesCopy => {
+            let (in_detail, index, filter, mode) = {
+                let dlg = app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::NoticesDialog>();
+                (dlg.detail, dlg.index, dlg.filter, dlg.mode)
+            };
+            let source = active_lines(app);
+            if in_detail {
+                let visible = crate::shell::overlays::notices::visible_notice_indices(
+                    source.iter(),
+                    filter,
+                    Some(viewed_session_id),
+                );
+                if let Some(&log_idx) = visible.get(index)
+                    && let Some(line) = source.get(log_idx)
+                {
+                    let text = app.render_single_notice(line);
+                    clipboard_ops::spawn_clipboard_copy(copy_tx, copy_pending.clone(), text);
+                    clipboard_ops::show_copy_receipt(app, "notice copied");
+                }
+            } else {
+                let rendered = match mode {
+                    crate::shell::surfaces::NoticesViewMode::Inbox => {
+                        app.render_notices(Some(viewed_session_id))
+                    }
+                    crate::shell::surfaces::NoticesViewMode::Journal => {
+                        let log_path = crate::shell::copy::client_log_path_for_report();
+                        let journal_path =
+                            crate::shell::app::notice_journal::journal_path_for_report();
+                        crate::shell::app::receipts::render_lines(
+                            &source,
+                            Some(viewed_session_id),
+                            log_path.as_deref(),
+                            journal_path.as_deref(),
+                            &app.time_format,
+                        )
+                    }
+                };
+                match rendered {
+                    Some(text) => {
+                        clipboard_ops::spawn_clipboard_copy(copy_tx, copy_pending.clone(), text);
+                        clipboard_ops::show_copy_receipt(app, "notices copied");
+                    }
+                    None => clipboard_ops::show_copy_failure(app, "no notices retained yet"),
+                }
+            }
+        }
         _ => {}
     }
     ActionFlow::Handled

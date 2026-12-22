@@ -50,6 +50,9 @@ pub struct ConnectionsModalProps<'a> {
     /// arbiter decides that, and this flag is its verdict threaded down.
     pub show_caret: bool,
     pub connection_info_detail: bool,
+    /// The connection id currently targeted by the drill-in (used to resolve
+    /// the local preview reliably even if `providers` reorders in the background).
+    pub connection_detail_target: &'a str,
     pub connection_detail: Option<&'a nuo_protocol::ConnectionDetail>,
     pub connection_info_scroll: &'a mut usize,
     pub spinner_phase: usize,
@@ -59,10 +62,42 @@ pub struct ConnectionsModalProps<'a> {
         Option<&'a std::collections::HashMap<String, nuo_protocol::ConnectionUsageState>>,
 }
 
+/// Locally known connection metadata used to paint the Connection Details
+/// modal immediately on a cold open while `QueryConnectionDetail` is in flight.
+pub struct ConnectionDetailPreview<'a> {
+    pub name: &'a str,
+    pub provider: &'a str,
+    pub provider_label: Option<&'a str>,
+    pub active_model: Option<&'a str>,
+    pub models: &'a [String],
+    pub usage: Option<&'a nuo_protocol::ConnectionUsageState>,
+}
+
+impl<'a> ConnectionDetailPreview<'a> {
+    pub fn from_ranked(
+        rp: &'a RankedProvider,
+        usage: Option<&'a nuo_protocol::ConnectionUsageState>,
+    ) -> Self {
+        Self {
+            name: if !rp.label.is_empty() {
+                rp.label.as_str()
+            } else {
+                rp.id.as_str()
+            },
+            provider: rp.provider.as_str(),
+            provider_label: rp.provider_type.as_deref().filter(|s| !s.is_empty()),
+            active_model: (!rp.model.is_empty()).then_some(rp.model.as_str()),
+            models: rp.models.as_slice(),
+            usage,
+        }
+    }
+}
+
 /// Properties for the standalone **Connection Details** dialog: the active
 /// thread's connection, opened from the ModelBar.
 pub struct ConnectionDetailModalProps<'a> {
     pub detail: Option<&'a nuo_protocol::ConnectionDetail>,
+    pub preview: Option<ConnectionDetailPreview<'a>>,
     pub scroll: &'a mut usize,
     pub spinner_phase: usize,
 }
@@ -85,6 +120,7 @@ pub fn draw_connection_detail_modal(
         &f,
         ConnectionDetailBody {
             detail: props.detail,
+            preview: props.preview,
             scroll: props.scroll,
             spinner_phase: props.spinner_phase,
             back: FooterHint::always(crate::shell::keymap::Key::ESC.display(), "close"),
@@ -100,6 +136,7 @@ pub fn draw_connection_detail_modal(
 /// the standalone dialog; only the header and the `Esc` verb differ.
 struct ConnectionDetailBody<'a> {
     detail: Option<&'a nuo_protocol::ConnectionDetail>,
+    preview: Option<ConnectionDetailPreview<'a>>,
     scroll: &'a mut usize,
     spinner_phase: usize,
     back: FooterHint,
@@ -115,6 +152,7 @@ fn draw_connection_detail_body(
 ) {
     let ConnectionDetailBody {
         detail,
+        preview,
         scroll,
         spinner_phase,
         back,
@@ -124,18 +162,21 @@ fn draw_connection_detail_body(
         FooterHint::secondary("r", "refresh"),
         FooterHint::secondary("e", "edit"),
     ];
-    if detail.is_some_and(|d| !d.models.is_empty()) {
+    let has_models = detail.is_some_and(|d| !d.models.is_empty())
+        || preview.as_ref().is_some_and(|p| !p.models.is_empty());
+    if has_models {
         footer.push(FooterHint::primary("m", "browse models"));
     }
-    let rows = match detail {
-        None => vec![
+    let rows = match (detail, preview.as_ref()) {
+        (Some(detail), _) => connection_detail_body(detail, spinner_phase, theme),
+        (None, Some(preview)) => connection_detail_preview_body(preview, spinner_phase, theme),
+        (None, None) => vec![
             SelectableRow::empty(),
             SelectableRow::styled(
                 format_loading_dots(spinner_phase),
                 Style::default().fg(theme.muted()),
             ),
         ],
-        Some(detail) => connection_detail_body(detail, spinner_phase, theme),
     };
     render_selectable_body(
         frame, f.body, &rows, scroll, None, theme, selection, layout_map,
@@ -163,6 +204,7 @@ pub fn draw_connections_modal(
         search,
         show_caret,
         connection_info_detail,
+        connection_detail_target,
         connection_detail,
         connection_info_scroll,
         spinner_phase,
@@ -207,8 +249,20 @@ pub fn draw_connections_modal(
     };
 
     if connection_info_detail {
+        let preview_row = if !connection_detail_target.is_empty() {
+            providers
+                .iter()
+                .find(|rp| rp.id == connection_detail_target)
+        } else {
+            providers.get(modal_index)
+        };
+        let preview = preview_row.map(|rp| {
+            let usage = connection_usages.and_then(|u| u.get(&rp.id));
+            ConnectionDetailPreview::from_ranked(rp, usage)
+        });
         let child_title = connection_detail
             .map(|d| d.name.as_str())
+            .or_else(|| preview.as_ref().map(|p| p.name))
             .unwrap_or("Details");
         let header = breadcrumb_parts("Connections", child_title);
         modal_header_parts(frame, f.header, &header, theme);
@@ -217,6 +271,7 @@ pub fn draw_connections_modal(
             &f,
             ConnectionDetailBody {
                 detail: connection_detail,
+                preview,
                 scroll: connection_info_scroll,
                 spinner_phase,
                 back: FooterHint::always(crate::shell::keymap::Key::ESC.display(), "list"),
@@ -228,24 +283,14 @@ pub fn draw_connections_modal(
         return area;
     }
 
-    if refreshing {
-        let spin = theme.glyphs.spinner_frame(spinner_phase);
-        let header = [
-            nuo_ui_primitives::elevation::HeaderPart::title("Connections"),
-            nuo_ui_primitives::elevation::HeaderPart::Text {
-                text: "  ",
-                accent: false,
-            },
-            nuo_ui_primitives::elevation::HeaderPart::running(spin),
-            nuo_ui_primitives::elevation::HeaderPart::Text {
-                text: " refreshing…",
-                accent: false,
-            },
-        ];
-        modal_header_parts(frame, header_rect, &header, theme);
-    } else {
-        modal_header(frame, header_rect, "Connections", theme);
-    }
+    crate::shell::overlays::common::modal_header_refreshing(
+        frame,
+        header_rect,
+        "Connections",
+        refreshing,
+        spinner_phase,
+        theme,
+    );
 
     let (search_rect, body_rect) = split_search_body(f.body, search);
     if let Some(search_rect) = search_rect {
@@ -662,19 +707,129 @@ pub(crate) fn connection_detail_body(
     }
 
     // Provider Usage & Quota
+    layout = render_connection_usage_section(
+        layout,
+        &detail.usage,
+        &detail.name,
+        &detail.provider,
+        &detail.provider_label,
+        spinner_phase,
+        theme,
+    );
+
+    let mut rows = layout.build();
+
+    // Active Model Pricing & Rates (if recognized)
+    if let Some(active) = &detail.active_model
+        && let Some(pricing_rows) = render_pricing_detail_rows(
+            &detail.provider,
+            active,
+            Some(active.as_str()),
+            "Model Pricing & Rates",
+            theme,
+        )
+    {
+        rows.extend(pricing_rows);
+    }
+
+    rows
+}
+
+/// Progressive cold-open body built from locally known [`RankedProvider`] and
+/// ambient usage state while `QueryConnectionDetail` is still in flight.
+/// Only the server-only configuration fields (and uncached usage) show loading;
+/// everything already known renders immediately.
+pub(crate) fn connection_detail_preview_body(
+    preview: &ConnectionDetailPreview<'_>,
+    spinner_phase: usize,
+    theme: &Theme,
+) -> Vec<SelectableRow> {
+    let muted = Style::default().fg(theme.muted());
+    let highlight = Style::default().fg(theme.primary);
+    let provider_display = preview.provider_label.unwrap_or(preview.provider);
+
+    let mut layout = DetailLayout::new(theme)
+        .section("Configuration")
+        .kv("Name", preview.name)
+        .kv("Provider", provider_display)
+        .kv_styled("Details", format_loading_dots(spinner_phase), muted);
+
+    if let Some(active) = preview.active_model {
+        layout = layout.section("Transport").kv("Default Model", active);
+    }
+
+    let models_title = if preview.models.is_empty() {
+        "Served Models".to_string()
+    } else {
+        format!("Served Models ({})", preview.models.len())
+    };
+    layout = layout.section(&models_title);
+    if preview.models.is_empty() {
+        layout = layout.raw_row(SelectableRow::styled("(no models configured)", muted));
+    } else {
+        layout = layout
+            .kv("Catalog", format!("{} discovered", preview.models.len()))
+            .kv_segments(
+                "Action",
+                vec![
+                    RowSegment::styled("[ m ] ", highlight.add_modifier(Modifier::BOLD)),
+                    RowSegment::styled("Browse & filter in /models", muted),
+                ],
+            );
+    }
+
+    let fallback_usage = nuo_protocol::ConnectionUsageState::Fetching;
+    let usage = preview.usage.unwrap_or(&fallback_usage);
+    layout = render_connection_usage_section(
+        layout,
+        usage,
+        preview.name,
+        preview.provider,
+        preview.provider_label.unwrap_or(""),
+        spinner_phase,
+        theme,
+    );
+
+    let mut rows = layout.build();
+
+    if let Some(active) = preview.active_model
+        && let Some(pricing_rows) = render_pricing_detail_rows(
+            preview.provider,
+            active,
+            Some(active),
+            "Model Pricing & Rates",
+            theme,
+        )
+    {
+        rows.extend(pricing_rows);
+    }
+
+    rows
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_connection_usage_section<'a>(
+    mut layout: DetailLayout<'a>,
+    usage_state: &nuo_protocol::ConnectionUsageState,
+    name: &str,
+    provider: &str,
+    provider_label: &str,
+    spinner_phase: usize,
+    theme: &'a Theme,
+) -> DetailLayout<'a> {
+    let value = Style::default().fg(theme.fg());
+    let muted = Style::default().fg(theme.muted());
+    let highlight = Style::default().fg(theme.primary);
+    let warning = Style::default().fg(theme.warning);
+
     layout = layout.section("Provider Usage & Quota");
 
-    match &detail.usage {
+    match usage_state {
         nuo_protocol::ConnectionUsageState::Available(usage) => {
             if let Some(plan) = &usage.plan
                 && plan.len() <= 40
                 && !plan.contains('\n')
-                && !is_redundant_plan_label(
-                    plan,
-                    &detail.name,
-                    &detail.provider,
-                    &detail.provider_label,
-                )
+                && !is_redundant_plan_label(plan, name, provider, provider_label)
             {
                 layout = layout.kv("Plan", plan);
             }
@@ -772,22 +927,7 @@ pub(crate) fn connection_detail_body(
         }
     }
 
-    let mut rows = layout.build();
-
-    // Active Model Pricing & Rates (if recognized)
-    if let Some(active) = &detail.active_model
-        && let Some(pricing_rows) = render_pricing_detail_rows(
-            &detail.provider,
-            active,
-            Some(active.as_str()),
-            "Model Pricing & Rates",
-            theme,
-        )
-    {
-        rows.extend(pricing_rows);
-    }
-
-    rows
+    layout
 }
 
 pub(crate) fn render_balance_quota_block<'a>(

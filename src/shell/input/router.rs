@@ -489,8 +489,9 @@ fn route_key_event(router: &mut MotionRouter<'_>, key: KeyEvent) -> InputAction 
     route_key_fallback(router, key)
 }
 
-/// The notice viewer's private key map; it is not an `OverlaySurface`, so the
-/// router has to arbitrate its keys explicitly.
+/// The notice viewer's private key map; it owns its keys while open so
+/// plain letters (`d`, `x`, `y`, `c`, `f`, `j`, `k`) never leak to the
+/// composer beneath.
 fn notice_viewer_action(physical_key: crate::shell::keymap::Key) -> InputAction {
     match physical_key {
         crate::shell::keymap::Key::ESC => InputAction::CloseModal,
@@ -498,21 +499,30 @@ fn notice_viewer_action(physical_key: crate::shell::keymap::Key) -> InputAction 
         crate::shell::keymap::Key::UP => InputAction::NoticesSelect { forward: false },
         crate::shell::keymap::Key::DOWN => InputAction::NoticesSelect { forward: true },
         crate::shell::keymap::Key::ENTER => InputAction::NoticesToggleDetail,
+        crate::shell::keymap::Key::TAB => InputAction::NoticesCycleFilter,
         crate::shell::keymap::Key::PAGE_UP => InputAction::NoticesPage { forward: false },
         crate::shell::keymap::Key::PAGE_DOWN => InputAction::NoticesPage { forward: true },
-        key => {
-            // `x` clears the log; `y` copies it. Plain letters, so
-            // they are matched by character rather than chord.
-            match key.code {
-                crate::shell::keymap::KeyCode::Char('x') if key.modifiers.is_empty() => {
-                    InputAction::NoticesClear
-                }
-                crate::shell::keymap::KeyCode::Char('y') if key.modifiers.is_empty() => {
-                    InputAction::NoticesCopy
-                }
-                _ => InputAction::None,
+        key if key.modifiers.is_empty() => match key.code {
+            crate::shell::keymap::KeyCode::Char('d')
+            | crate::shell::keymap::KeyCode::Backspace
+            | crate::shell::keymap::KeyCode::Delete => InputAction::NoticesDismiss,
+            crate::shell::keymap::KeyCode::Char('x') => InputAction::NoticesClear,
+            crate::shell::keymap::KeyCode::Char('y') | crate::shell::keymap::KeyCode::Char('c') => {
+                InputAction::NoticesCopy
             }
-        }
+            crate::shell::keymap::KeyCode::Char('f') => InputAction::NoticesCycleFilter,
+            crate::shell::keymap::KeyCode::Char('g') => InputAction::NoticesGoToOrigin,
+            crate::shell::keymap::KeyCode::Char('h') => InputAction::NoticesToggleHistory,
+            crate::shell::keymap::KeyCode::Char(' ') => InputAction::NoticesToggleDetail,
+            crate::shell::keymap::KeyCode::Char('k') => {
+                InputAction::NoticesSelect { forward: false }
+            }
+            crate::shell::keymap::KeyCode::Char('j') => {
+                InputAction::NoticesSelect { forward: true }
+            }
+            _ => InputAction::None,
+        },
+        _ => InputAction::None,
     }
 }
 

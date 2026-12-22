@@ -150,6 +150,8 @@ pub(crate) fn spawn_connection_supervisor(config: SupervisorConfig) -> tokio::ta
                         link_lost,
                     } = link;
                     let server_id = hello.server_id.clone();
+                    let server_version = hello.version.clone();
+                    let server_protocol = hello.protocol;
                     let server_phase = hello.phase.clone();
                     let persistence_health = hello.persistence_health.clone();
 
@@ -163,6 +165,8 @@ pub(crate) fn spawn_connection_supervisor(config: SupervisorConfig) -> tokio::ta
                         &runtime,
                         AppMutation::LinkEstablished {
                             server_id,
+                            server_version,
+                            server_protocol,
                             server_phase,
                             persistence_health,
                             req_tx,

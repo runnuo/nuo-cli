@@ -112,19 +112,14 @@ pub(super) async fn handle_session_action(
                 ),
             );
             if let Some(item) = rows.get(app.active_index().min(rows.len().saturating_sub(1))) {
-                let session = item.session();
+                let session_id = item.session().id.clone();
+                let cached = app.session.session_details.get(&session_id).cloned();
                 app.surfaces
                     .surfaces
                     .dlg_mut::<crate::shell::surfaces::SessionsDialog>()
-                    .info_detail = true;
-                app.session.session_detail = None;
-                app.surfaces
-                    .surfaces
-                    .dlg_mut::<crate::shell::surfaces::SessionsDialog>()
-                    .info_scroll = 0;
-                app.send_intent(AgentRequest::QueryThreadDetail {
-                    id: session.id.clone(),
-                });
+                    .open_detail(&session_id);
+                app.session.session_detail = cached;
+                app.send_intent(AgentRequest::QueryThreadDetail { id: session_id });
             }
             Some(ActionFlow::Handled)
         }

@@ -54,7 +54,7 @@
 //! few seconds of a corner bubble, while erring short costs them the message.
 
 use nuo_view::model::document::NoticeSeverity;
-use nuo_view::model::log::{LineStatus, SurfaceLine};
+use nuo_view::model::log::{LineStatus, NoticeOrigin, SurfaceLine};
 
 use crate::shell::app::App;
 use crate::shell::app::notice_catalog::{ClientNotice, ClientTopic, RenderedNotice};
@@ -117,16 +117,70 @@ impl App {
 
     fn retain_notice_line(&mut self, rendered: RenderedNotice) -> Option<SurfaceLine> {
         let at_ms = crate::shell::event_loop::now_epoch_ms();
+        let origin = rendered
+            .thread_id()
+            .map(|tid| self.resolve_notice_origin(tid));
+        crate::shell::app::notice_journal::append(
+            at_ms,
+            rendered.severity(),
+            rendered.topic(),
+            origin.as_ref(),
+            rendered.title(),
+            rendered.detail(),
+        );
         let log = self.notice_log();
-        crate::shell::app::receipts::record(
+        crate::shell::app::receipts::record_with_origin(
             log,
             rendered.severity(),
             rendered.topic(),
             rendered.title().to_string(),
             rendered.detail().map(str::to_string),
+            origin,
             at_ms,
         )
         .cloned()
+    }
+
+    /// Resolve a human-readable origin label for `thread_id` from the open tab
+    /// strip, host session list, or session detail snapshot, falling back to a
+    /// short thread-id prefix.
+    pub(crate) fn resolve_notice_origin(&self, thread_id: &str) -> NoticeOrigin {
+        if let Some(tab) = self
+            .surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .find(|t| t.thread_id() == Some(thread_id))
+            && let Some(title) = tab.display_title()
+        {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                return NoticeOrigin::thread(thread_id, trimmed);
+            }
+        }
+        if let Some(row) = self
+            .session
+            .host_sessions
+            .iter()
+            .find(|r| r.id == thread_id)
+            && let Some(ref title) = row.title
+        {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                return NoticeOrigin::thread(thread_id, trimmed);
+            }
+        }
+        if let Some(ref detail) = self.session.session_detail
+            && detail.id == thread_id
+            && let Some(ref title) = detail.title
+        {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                return NoticeOrigin::thread(thread_id, trimmed);
+            }
+        }
+        let short: String = thread_id.chars().take(8).collect();
+        NoticeOrigin::thread(thread_id, short)
     }
 
     /// Record a catalog kind — the ergonomic producer entry point.
@@ -136,6 +190,12 @@ impl App {
     /// the wire projection) calls into.
     pub(crate) fn record_client_notice(&mut self, kind: ClientNotice) -> bool {
         self.record_notice(kind.render())
+    }
+
+    /// Record a thread-scoped catalog kind, attaching `thread_id` so the
+    /// notice center attributes it to its originating tab/thread.
+    pub(crate) fn record_thread_notice(&mut self, thread_id: &str, kind: ClientNotice) -> bool {
+        self.record_notice(kind.render().with_thread_id(thread_id))
     }
 
     /// Retain a local acknowledgement in the notice log without touching the
@@ -212,21 +272,25 @@ impl App {
         self.active_dialog() == Some(crate::shell::surfaces::DialogKind::Notices)
     }
 
-    /// Open the notice viewer at the newest notice and acknowledge the log.
+    /// Open the notice viewer at the newest notice (index `0`, newest-first)
+    /// and acknowledge the log.
     ///
     /// Opening is what marks the log read: the badge counts *unseen* notices,
     /// and a viewer that is on screen is by definition seen. Marking on close
     /// instead would leave the badge lit for as long as the viewer is open,
     /// which is a lie the user can see.
     pub(crate) fn open_notice_viewer(&mut self) {
-        let count = self.notice_count();
         self.open_dialog(crate::shell::surfaces::DialogKind::Notices);
         let notices_dlg = self
             .surfaces
             .surfaces
             .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
-        notices_dlg.index = count.saturating_sub(1);
+        notices_dlg.index = 0;
+        notices_dlg.scroll = 0;
         notices_dlg.detail = false;
+        notices_dlg.detail_scroll = 0;
+        notices_dlg.mode = crate::shell::surfaces::NoticesViewMode::Inbox;
+        notices_dlg.journal_cache.clear();
         self.mark_notices_read();
     }
 

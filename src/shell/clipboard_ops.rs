@@ -202,9 +202,13 @@ fn apply_composer_paste(app: &mut App, read: ClipboardRead) {
             // accepts images is exactly the kind of fact most of them do not
             // publish, so the client must not guess it on their behalf.
             if active_route_vision_declaration(app) == Some(false) {
-                app.record_client_notice(ClientNotice::ImagePasteRejected {
-                    model: app.threads.current_model.clone(),
-                });
+                let tid = app.session.current_session_id.clone();
+                app.record_thread_notice(
+                    &tid,
+                    ClientNotice::ImagePasteRejected {
+                        model: app.threads.current_model.clone(),
+                    },
+                );
                 return;
             }
             let raw_size = data.len();
@@ -316,11 +320,15 @@ fn apply_composer_files_paste(app: &mut App, paths: Vec<std::path::PathBuf>) {
         attached = Some(n);
     }
 
+    let tid = app.session.current_session_id.clone();
     match (attached, skipped, vision_blocked) {
         (_, _, true) => {
-            app.record_client_notice(ClientNotice::ImagePasteRejected {
-                model: app.threads.current_model.clone(),
-            });
+            app.record_thread_notice(
+                &tid,
+                ClientNotice::ImagePasteRejected {
+                    model: app.threads.current_model.clone(),
+                },
+            );
         }
         (Some(_), 0, false) => {
             let n = app.composer.pending_images.len();
@@ -336,16 +344,22 @@ fn apply_composer_files_paste(app: &mut App, paths: Vec<std::path::PathBuf>) {
             );
         }
         (Some(_), skipped, false) => {
-            app.record_client_notice(ClientNotice::NonImageFilesSkipped {
-                attached: app.composer.pending_images.len(),
-                skipped,
-            });
+            app.record_thread_notice(
+                &tid,
+                ClientNotice::NonImageFilesSkipped {
+                    attached: app.composer.pending_images.len(),
+                    skipped,
+                },
+            );
         }
         (None, skipped, false) => {
-            app.record_client_notice(ClientNotice::NonImageFilesSkipped {
-                attached: 0,
-                skipped,
-            });
+            app.record_thread_notice(
+                &tid,
+                ClientNotice::NonImageFilesSkipped {
+                    attached: 0,
+                    skipped,
+                },
+            );
         }
     }
 }

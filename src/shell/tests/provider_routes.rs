@@ -1851,3 +1851,200 @@ fn missing_connection_fields_show_a_fault_and_keep_the_draft() {
         app.composer.input = value.into();
     }
 }
+
+#[tokio::test]
+async fn reopen_active_connection_detail_seeds_from_swr_cache_and_refreshes_in_background() {
+    use crate::shell::surfaces::ConnectionDetailDialog;
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let (tx, mut rx) = mpsc::channel(16);
+    app.link.tx = tx;
+    app.session.current_session_id = "s1".to_string();
+    app.threads.current_provider = "anthropic-prod".to_string();
+    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+
+    // First open: cold cache, sends QueryConnectionDetail.
+    crate::shell::event_loop::open_active_connection_detail(&mut app, &runtime, "s1");
+    assert!(
+        app.surfaces
+            .surfaces
+            .dlg::<ConnectionDetailDialog>()
+            .detail
+            .is_none()
+    );
+    let _ = rx.try_recv().expect("initial QueryConnectionDetail");
+
+    // Server reply populates both the dialog and the SWR cache.
+    let detail = nuo_protocol::ConnectionDetail {
+        name: "anthropic-prod".to_string(),
+        provider: "anthropic".to_string(),
+        provider_label: "Anthropic".to_string(),
+        models: vec!["claude-sonnet-4".to_string()],
+        ..Default::default()
+    };
+    crate::shell::event_loop::apply::apply(
+        &mut app,
+        crate::shell::event_loop::AppMutation::ConnectionDetail(detail),
+    );
+
+    // Close dialog (ephemeral dialog clears its own detail slot).
+    crate::shell::event_loop::handle_close_modal(&mut app, "s1");
+    assert!(
+        app.surfaces
+            .surfaces
+            .dlg::<ConnectionDetailDialog>()
+            .detail
+            .is_none()
+    );
+
+    // Reopen: immediately seeded from SWR cache without blocking, while still
+    // sending a background revalidation query.
+    crate::shell::event_loop::open_active_connection_detail(&mut app, &runtime, "s1");
+    assert_eq!(
+        app.surfaces
+            .surfaces
+            .dlg::<ConnectionDetailDialog>()
+            .detail
+            .as_ref()
+            .map(|d| d.name.as_str()),
+        Some("anthropic-prod"),
+        "reopen must render immediately from SWR cache"
+    );
+    let req = rx
+        .try_recv()
+        .expect("reopen must still revalidate in background")
+        .into_request()
+        .expect("domain request");
+    assert!(matches!(
+        req,
+        nuo_protocol::AgentRequest::QueryConnectionDetail {
+            ref id,
+            force_refresh: false,
+        } if id == "anthropic-prod"
+    ));
+}
+
+#[test]
+fn thread_detail_stray_reply_cannot_overwrite_active_target_and_prunes_on_overview() {
+    use crate::shell::surfaces::ThreadsDialog;
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    app.surfaces
+        .surfaces
+        .dlg_mut::<ThreadsDialog>()
+        .open_detail("thread-b");
+
+    // Late/stray reply for thread-a warms the SWR cache without hijacking thread-b.
+    crate::shell::event_loop::apply::apply(
+        &mut app,
+        crate::shell::event_loop::AppMutation::SessionDetail(nuo_protocol::ThreadDetail {
+            id: "thread-a".into(),
+            title: Some("Thread A".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(
+        app.session.session_detail.is_none(),
+        "stray reply must not overwrite foreground detail for thread-b"
+    );
+    assert!(
+        app.session.session_details.contains_key("thread-a"),
+        "SWR cache should still retain thread-a"
+    );
+
+    // Reply for thread-b lands normally.
+    crate::shell::event_loop::apply::apply(
+        &mut app,
+        crate::shell::event_loop::AppMutation::SessionDetail(nuo_protocol::ThreadDetail {
+            id: "thread-b".into(),
+            title: Some("Thread B".into()),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        app.session.session_detail.as_ref().map(|d| d.id.as_str()),
+        Some("thread-b")
+    );
+
+    // Overview refresh prunes deleted thread-a from the SWR cache.
+    crate::shell::event_loop::apply::apply(
+        &mut app,
+        crate::shell::event_loop::AppMutation::SessionsOverview(vec![
+            nuo_protocol::ThreadOverview {
+                id: "thread-b".into(),
+                title: Some("Thread B".into()),
+                overview: "Thread B".into(),
+                created_at: 1,
+                updated_at: 2,
+                message_count: 1,
+                active: true,
+                parent_id: None,
+                origin: nuo_protocol::ThreadOrigin::Trunk,
+                digest: None,
+            },
+        ]),
+    );
+    assert!(!app.session.session_details.contains_key("thread-a"));
+    assert!(app.session.session_details.contains_key("thread-b"));
+}
+
+#[test]
+fn active_dialog_animating_tracks_all_in_flight_dialog_spinners() {
+    use crate::shell::surfaces::{ConnectionDetailDialog, DialogKind, PortShareDialog};
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+
+    // ConnectionDetail animates while detail is None or usage is Fetching,
+    // and stops once settled.
+    app.open_dialog(DialogKind::ConnectionDetail);
+    assert!(app.active_dialog_animating());
+    app.surfaces
+        .surfaces
+        .dlg_mut::<ConnectionDetailDialog>()
+        .detail = Some(nuo_protocol::ConnectionDetail {
+        name: "anthropic".into(),
+        usage: nuo_protocol::ConnectionUsageState::Fetching,
+        ..Default::default()
+    });
+    assert!(app.active_dialog_animating());
+    app.surfaces
+        .surfaces
+        .dlg_mut::<ConnectionDetailDialog>()
+        .detail = Some(nuo_protocol::ConnectionDetail {
+        name: "anthropic".into(),
+        usage: nuo_protocol::ConnectionUsageState::Unsupported,
+        ..Default::default()
+    });
+    assert!(!app.active_dialog_animating());
+
+    // PortShare animates while loading, stops when done.
+    app.open_dialog(DialogKind::PortShare);
+    app.surfaces.surfaces.dlg_mut::<PortShareDialog>().loading = true;
+    assert!(app.active_dialog_animating());
+    app.surfaces.surfaces.dlg_mut::<PortShareDialog>().loading = false;
+    assert!(!app.active_dialog_animating());
+
+    // PortShare SWR renders cached endpoint + refreshing header without blocking.
+    let mut term = graticule::TestTerminal::new(80, 16);
+    term.draw(|f| {
+        let _ = crate::shell::overlays::draw_port_modal(
+            f,
+            8765,
+            true,
+            false,
+            "",
+            None,
+            true,
+            true,
+            0,
+            &crate::shell::render::Theme::default(),
+        );
+    });
+    let text = crate::shell::grid_rows(term.buffer()).join("\n");
+    assert!(
+        text.contains("refreshing…"),
+        "expected header refresh:\n{text}"
+    );
+    assert!(text.contains("port 8765"), "expected cached port:\n{text}");
+    assert!(
+        text.contains("copy connect cmd"),
+        "expected [y] action while refreshing:\n{text}"
+    );
+}

@@ -967,8 +967,32 @@ impl Theme {
         }
     }
     /// Modal / sheet surface.
+    ///
+    /// Under `Chromatic`, stepped by [`ModalTier`] so overlay layers separate by
+    /// background elevation alone — no edge rules or guide bars:
+    /// - `App`: highest lift (`+7.5%` dark / `+6.5%` light toward `text`),
+    ///   parallel to [`Self::tabbar_bg`]
+    /// - `Thread`: mid lift (`+3.5%` dark / `+3.0%` light toward `text`),
+    ///   parallel to [`Self::scenebar_bg`]
+    /// - `Scene` / `Neutral`: base `panel_bg`
+    ///
+    /// Bordered archetypes (`Hybrid` / `Structured`) and non-RGB palettes keep
+    /// `panel_bg` verbatim and express tier via border weight/tone.
     pub fn panel(&self) -> Color {
-        self.panel_bg
+        if self.elevation != ElevationArchetype::Chromatic {
+            return self.panel_bg;
+        }
+        match (self.modal_tier, self.panel_bg, self.text) {
+            (ModalTier::App, Color::Rgb(..), Color::Rgb(..)) => {
+                let light = luminance(self.panel_bg) > 150.0;
+                mix(self.panel_bg, self.text, if light { 0.065 } else { 0.075 })
+            }
+            (ModalTier::Thread, Color::Rgb(..), Color::Rgb(..)) => {
+                let light = luminance(self.panel_bg) > 150.0;
+                mix(self.panel_bg, self.text, if light { 0.030 } else { 0.035 })
+            }
+            _ => self.panel_bg,
+        }
     }
     /// A **sunken** content surface: one rung *below* the body, so a content
     /// pane reads as distinctly recessed from the chrome above it. Used where a
@@ -1953,7 +1977,7 @@ impl Theme {
                 accent_bar: self.warning,
             },
             modal: ModalTokens {
-                surface: self.panel_bg,
+                surface: self.panel(),
                 border: self.primary,
                 backdrop: self.backdrop,
                 dim_factor: self.modal_dim_factor,

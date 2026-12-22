@@ -256,6 +256,7 @@ pub fn context_plan(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
             Some(&plan),
             false,
             0,
+            0,
             false,
             &mut scroll,
             &mut block_rows,
@@ -502,6 +503,8 @@ pub fn port_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
             "/data/projects/nuo",
             Some("Tunnel is reachable from the tailnet."),
             false,
+            true,
+            0,
             theme,
         )
     });

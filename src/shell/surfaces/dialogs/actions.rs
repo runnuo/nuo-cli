@@ -236,7 +236,11 @@ pub(super) fn handle_dialog_scroll(view: &mut dyn DialogView, delta: ScrollDelta
                 .as_any_mut()
                 .downcast_mut::<NoticesDialog>()
                 .expect("kind");
-            apply_delta(&mut e.scroll, delta);
+            if e.detail {
+                apply_delta(&mut e.detail_scroll, delta);
+            } else {
+                apply_delta(&mut e.scroll, delta);
+            }
             DialogOutcome::Consumed
         }
     }
@@ -654,6 +658,42 @@ pub(super) fn handle_dialog_click(
                     }
                 }
                 TraceView::RoundInfo | TraceView::AttemptInfo(_) => {}
+            }
+            DialogOutcome::Consumed
+        }
+        DialogKind::Notices => {
+            let e = view
+                .as_any_mut()
+                .downcast_mut::<NoticesDialog>()
+                .expect("kind");
+            if e.detail {
+                return DialogOutcome::Consumed;
+            }
+            let count = match e.mode {
+                NoticesViewMode::Inbox => crate::shell::overlays::notices::visible_notice_indices(
+                    app.notice_lines(),
+                    e.filter,
+                    Some(viewed_session_id),
+                )
+                .len(),
+                NoticesViewMode::Journal => {
+                    crate::shell::overlays::notices::visible_notice_indices(
+                        e.journal_cache.iter(),
+                        e.filter,
+                        Some(viewed_session_id),
+                    )
+                    .len()
+                }
+            };
+            let target_idx = e.scroll + visual_row;
+            if target_idx < count {
+                if e.index == target_idx {
+                    e.detail = true;
+                    e.detail_scroll = 0;
+                } else {
+                    e.index = target_idx;
+                    e.follow = true;
+                }
             }
             DialogOutcome::Consumed
         }

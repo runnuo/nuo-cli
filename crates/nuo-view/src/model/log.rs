@@ -116,7 +116,35 @@ pub enum SurfaceHead {
     Note,
 }
 
-/// One immutable log line.
+/// Where a client-global notice originated (e.g. a specific thread/tab or
+/// workspace). `None` on app-global notices such as server link or clipboard
+/// disclosures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeOrigin {
+    /// Session / thread id when the notice came from a thread.
+    pub thread_id: Option<String>,
+    /// Short human-readable label (tab title, workspace basename, or short id).
+    pub label: String,
+}
+
+impl NoticeOrigin {
+    pub fn thread(thread_id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            thread_id: Some(thread_id.into()),
+            label: label.into(),
+        }
+    }
+
+    pub fn workspace(label: impl Into<String>) -> Self {
+        Self {
+            thread_id: None,
+            label: label.into(),
+        }
+    }
+}
+
+/// One immutable log line (with optional coalescing/resolution metadata for
+/// operational inbox surfaces such as [`SurfaceId::NOTICES`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurfaceLine {
     /// Wall-clock milliseconds since the epoch. Lines are append-only, so this
@@ -134,6 +162,14 @@ pub struct SurfaceLine {
     pub label: Option<String>,
     /// Optional detail prose (a server error body, a diagnostic's context).
     pub detail: Option<String>,
+    /// Optional origin attribution for cross-thread / cross-workspace notices.
+    pub origin: Option<NoticeOrigin>,
+    /// Coalesced occurrence count (`1` for a single occurrence).
+    pub count: u32,
+    /// Whether a transient fault (such as a retry setback or link drop) has
+    /// since recovered. Resolved lines stay readable until dismissed, but stop
+    /// counting as active faults.
+    pub resolved: bool,
 }
 
 impl SurfaceLine {
@@ -146,6 +182,9 @@ impl SurfaceLine {
             text: text.into(),
             label: None,
             detail: None,
+            origin: None,
+            count: 1,
+            resolved: false,
         }
     }
 
@@ -161,6 +200,9 @@ impl SurfaceLine {
             text: text.into(),
             label: None,
             detail: None,
+            origin: None,
+            count: 1,
+            resolved: false,
         }
     }
 
@@ -173,6 +215,9 @@ impl SurfaceLine {
             text: text.into(),
             label: None,
             detail: None,
+            origin: None,
+            count: 1,
+            resolved: false,
         }
     }
 
@@ -189,6 +234,9 @@ impl SurfaceLine {
             text: text.into(),
             label: None,
             detail: None,
+            origin: None,
+            count: 1,
+            resolved: false,
         }
     }
 
@@ -202,6 +250,23 @@ impl SurfaceLine {
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
+    }
+
+    /// Attach origin attribution.
+    pub fn with_origin(mut self, origin: NoticeOrigin) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+
+    /// Mark whether this line is resolved.
+    pub fn with_resolved(mut self, resolved: bool) -> Self {
+        self.resolved = resolved;
+        self
+    }
+
+    /// Whether this line is an unresolved fault.
+    pub fn is_active_fault(&self) -> bool {
+        !self.resolved && self.status.is_fault()
     }
 }
 
@@ -250,6 +315,58 @@ impl SurfaceLog {
         self.unread = self.unread.saturating_add(1);
     }
 
+    /// Coalesce `line` into the newest matching unresolved entry if one exists,
+    /// bumping its occurrence count and moving it to the newest position;
+    /// otherwise push `line` as a new entry.
+    pub fn coalesce_or_push<F>(&mut self, matcher: F, mut line: SurfaceLine)
+    where
+        F: Fn(&SurfaceLine) -> bool,
+    {
+        if let Some(pos) = self
+            .lines
+            .iter()
+            .rposition(|existing| !existing.resolved && matcher(existing))
+            && let Some(prev) = self.lines.remove(pos)
+        {
+            line.count = prev.count.saturating_add(line.count);
+            if line.origin.is_none() {
+                line.origin = prev.origin;
+            }
+            self.lines.push_back(line);
+            self.unread = self.unread.saturating_add(1);
+            return;
+        }
+        self.push(line);
+    }
+
+    /// Remove one line by its append-order index (`0` = oldest).
+    pub fn remove(&mut self, index: usize) -> Option<SurfaceLine> {
+        let len_before = self.lines.len();
+        let removed = self.lines.remove(index)?;
+        let unread_start = len_before.saturating_sub(self.unread);
+        if index >= unread_start && self.unread > 0 {
+            self.unread -= 1;
+        }
+        self.unread = self.unread.min(self.lines.len());
+        Some(removed)
+    }
+
+    /// Mark every unresolved line matching `predicate` as resolved.
+    /// Returns the number of lines transitioned to resolved.
+    pub fn resolve_matching<F>(&mut self, predicate: F) -> usize
+    where
+        F: Fn(&SurfaceLine) -> bool,
+    {
+        let mut resolved = 0;
+        for line in &mut self.lines {
+            if !line.resolved && predicate(line) {
+                line.resolved = true;
+                resolved += 1;
+            }
+        }
+        resolved
+    }
+
     /// The lines in append order (oldest first).
     pub fn lines(&self) -> &VecDeque<SurfaceLine> {
         &self.lines
@@ -275,8 +392,8 @@ impl SurfaceLog {
         self.unread
     }
 
-    /// Whether any unread line is a fault — the only unread state worth a
-    /// badge, since an unread acknowledgement ("copied") is not news.
+    /// Whether any unread line is an unresolved fault — the only unread state
+    /// worth a badge, since an unread acknowledgement ("copied") is not news.
     pub fn has_unread_fault(&self) -> bool {
         self.unread > 0
             && self
@@ -284,12 +401,12 @@ impl SurfaceLog {
                 .iter()
                 .rev()
                 .take(self.unread)
-                .any(|l| l.status.is_fault())
+                .any(SurfaceLine::is_active_fault)
     }
 
-    /// Whether the log currently holds any fault at all.
+    /// Whether the log currently holds any unresolved fault at all.
     pub fn has_fault(&self) -> bool {
-        self.lines.iter().any(|l| l.status.is_fault())
+        self.lines.iter().any(SurfaceLine::is_active_fault)
     }
 
     /// Mark every line read: the viewer has been looked at.
@@ -341,6 +458,11 @@ impl SurfaceLogs {
     /// The log for `id`, if the surface has ever been logged to.
     pub fn get(&self, id: SurfaceId) -> Option<&SurfaceLog> {
         self.logs.get(&id)
+    }
+
+    /// Mutable reference to the log for `id`, if the surface has ever been logged to.
+    pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut SurfaceLog> {
+        self.logs.get_mut(&id)
     }
 
     /// The log for `id`, created on first use.

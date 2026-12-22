@@ -436,7 +436,30 @@ pub(super) fn input_dialog(
                 .as_any_mut()
                 .downcast_mut::<NoticesDialog>()
                 .expect("kind");
-            let count = app.notice_count();
+            if e.detail {
+                e.detail_scroll = if forward {
+                    e.detail_scroll.saturating_add(1)
+                } else {
+                    e.detail_scroll.saturating_sub(1)
+                };
+                return DialogOutcome::Consumed;
+            }
+            let count = match e.mode {
+                NoticesViewMode::Inbox => crate::shell::overlays::notices::visible_notice_indices(
+                    app.notice_lines(),
+                    e.filter,
+                    Some(&app.session.current_session_id),
+                )
+                .len(),
+                NoticesViewMode::Journal => {
+                    crate::shell::overlays::notices::visible_notice_indices(
+                        e.journal_cache.iter(),
+                        e.filter,
+                        Some(&app.session.current_session_id),
+                    )
+                    .len()
+                }
+            };
             if count == 0 {
                 return DialogOutcome::Unhandled;
             }

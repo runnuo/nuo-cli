@@ -105,21 +105,27 @@ pub(crate) fn open_active_connection_detail(
         );
         return;
     }
-    if !enter_panel(
+    // `enter_panel` returns whether this was the first open, not whether the
+    // dialog is now active; check the router directly so reopens still seed
+    // the dialog and trigger background revalidation.
+    enter_panel(
         app,
         crate::shell::surfaces::DialogKind::ConnectionDetail,
         runtime,
         viewed_session_id,
-    ) {
+    );
+    if app.active_dialog() != Some(crate::shell::surfaces::DialogKind::ConnectionDetail) {
         return;
     }
-    // The inspector is ephemeral, so every open starts from its target alone.
+    // Seed from the client SWR cache if available so reopening renders
+    // immediately while the fresh server query runs in the background.
+    let cached = app.telemetry.connection_details.get(&target_id).cloned();
     let dlg = app
         .surfaces
         .surfaces
         .dlg_mut::<crate::shell::surfaces::ConnectionDetailDialog>();
     dlg.target = target_id.clone();
-    dlg.detail = None;
+    dlg.detail = cached;
     dlg.scroll = 0;
     app.send_intent(AgentRequest::QueryConnectionDetail {
         id: target_id,

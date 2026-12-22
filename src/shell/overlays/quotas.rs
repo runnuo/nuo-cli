@@ -30,6 +30,7 @@ pub fn draw_quotas_modal(
     frame: &mut Frame,
     snapshot: Option<&ProviderQuotaSnapshot>,
     loading: bool,
+    spinner_phase: usize,
     selected_index: usize,
     scroll: &mut usize,
     expanded_index: Option<usize>,
@@ -57,11 +58,21 @@ pub fn draw_quotas_modal(
             )],
         )
     } else if let Some(snap) = snapshot {
-        let header = if let Some(ref filter) = snap.provider_filter {
+        let mut header = if let Some(ref filter) = snap.provider_filter {
             nuo_ui_primitives::primitives::breadcrumb_parts("Quotas", filter).to_vec()
         } else {
             vec![HeaderPart::title("Quotas")]
         };
+        let refreshing = snap
+            .entries
+            .iter()
+            .any(|e| matches!(e.state, ConnectionUsageState::Fetching));
+        super::common::append_refreshing_header_parts(
+            &mut header,
+            refreshing,
+            spinner_phase,
+            theme,
+        );
         (
             header,
             quotas_body_l1(snap, selected_index, expanded_index, body_width, theme),

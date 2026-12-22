@@ -106,6 +106,7 @@ async fn thread_stats_modal_lifecycle_and_gestalt_layout() {
             draft_content_tokens: 0,
             draft_tokens: 0,
         },
+        false,
         80,
         &theme,
     );

@@ -542,6 +542,8 @@ fn link_established_reconciles_open_tabs_across_server_restart_without_destroyin
         &mut app,
         M::LinkEstablished {
             server_id: "srv-restarted".to_string(),
+            server_version: String::new(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
             server_phase: nuo_protocol::ServerPhase::Ready,
             persistence_health: None,
             req_tx: new_tx,
@@ -711,6 +713,8 @@ fn server_phase_before_link_established_does_not_drop_initial_subscribe() {
         &mut app,
         M::LinkEstablished {
             server_id: "srv-warm".to_string(),
+            server_version: String::new(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
             server_phase: nuo_protocol::ServerPhase::Ready,
             persistence_health: None,
             req_tx: live_tx,
@@ -783,6 +787,8 @@ fn initial_subscribe_survives_server_not_ready_and_pre_subscribed_reconnect() {
         &mut app,
         M::LinkEstablished {
             server_id: "srv-2".to_string(),
+            server_version: String::new(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
             server_phase: nuo_protocol::ServerPhase::Ready,
             persistence_health: None,
             req_tx: tx2,
@@ -826,6 +832,8 @@ fn reconcile_subscriptions_preserves_pending_initial_subscribe_when_channel_clos
         &mut app,
         M::LinkEstablished {
             server_id: "srv-2".to_string(),
+            server_version: String::new(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
             server_phase: nuo_protocol::ServerPhase::Ready,
             persistence_health: None,
             req_tx: fresh_tx,
@@ -839,4 +847,73 @@ fn reconcile_subscriptions_preserves_pending_initial_subscribe_when_channel_clos
             ..
         })
     ));
+}
+
+#[test]
+fn link_established_notifies_once_when_connected_server_is_behind_cached_release() {
+    let mut app = new_app_for_relay_tests();
+    app.link.update_check = Some(crate::update::check::CheckRecord {
+        checked_at: 1_000,
+        latest: "0.2.0".to_string(),
+        protocol: nuo_protocol::PROTOCOL_VERSION + 1,
+        current: "0.1.0".to_string(),
+    });
+
+    let (tx1, _rx1) = tokio::sync::mpsc::channel(16);
+    let _ = crate::shell::event_loop::apply::apply(
+        &mut app,
+        M::LinkEstablished {
+            server_id: "srv-old".to_string(),
+            server_version: "0.1.0".to_string(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
+            server_phase: nuo_protocol::ServerPhase::Ready,
+            persistence_health: None,
+            req_tx: tx1,
+        },
+    );
+
+    let count_notices = |a: &mut crate::shell::App| {
+        a.notice_log()
+            .lines()
+            .iter()
+            .filter(|n| n.text.contains("nuo-server 0.2.0 is available"))
+            .count()
+    };
+    assert_eq!(count_notices(&mut app), 1);
+    assert!(
+        app.notice_log()
+            .lines()
+            .iter()
+            .any(|n| n.text.contains("Wire protocol") && n.text.contains("nuo-server update"))
+    );
+
+    // Reconnecting to the same server boot instance must not spam duplicates.
+    let (tx2, _rx2) = tokio::sync::mpsc::channel(16);
+    let _ = crate::shell::event_loop::apply::apply(
+        &mut app,
+        M::LinkEstablished {
+            server_id: "srv-old".to_string(),
+            server_version: "0.1.0".to_string(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
+            server_phase: nuo_protocol::ServerPhase::Ready,
+            persistence_health: None,
+            req_tx: tx2,
+        },
+    );
+    assert_eq!(count_notices(&mut app), 1);
+
+    // Connecting to an upgraded server emits no new update notice.
+    let (tx3, _rx3) = tokio::sync::mpsc::channel(16);
+    let _ = crate::shell::event_loop::apply::apply(
+        &mut app,
+        M::LinkEstablished {
+            server_id: "srv-upgraded".to_string(),
+            server_version: "0.2.0".to_string(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION + 1,
+            server_phase: nuo_protocol::ServerPhase::Ready,
+            persistence_health: None,
+            req_tx: tx3,
+        },
+    );
+    assert_eq!(count_notices(&mut app), 1);
 }

@@ -34,8 +34,22 @@ pub fn start_update(app: &mut App) {
     tokio::spawn(async move {
         let result = crate::update::run_without_activation(None)
             .await
-            .map(|()| {
-                "The new nuo release is installed. Press `/restart` to switch to it.".to_string()
+            .map(|outcome| {
+                if outcome.already_current {
+                    format!("nuo {} is already up to date.", outcome.installed)
+                } else if outcome.protocol_changed {
+                    format!(
+                        "nuo {} is installed (Wire protocol {} -> {}). Press `/restart` to switch to it, and run `nuo-server update` on your server host.",
+                        outcome.installed,
+                        nuo_protocol::PROTOCOL_VERSION,
+                        outcome.protocol
+                    )
+                } else {
+                    format!(
+                        "nuo {} is installed. Press `/restart` to switch to it.",
+                        outcome.installed
+                    )
+                }
             })
             .map_err(|error| error.to_string());
         let _ = tx.send(result);

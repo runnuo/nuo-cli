@@ -414,6 +414,20 @@ fn render(info: &StatusServer<'_>, snapshot: &MonitorSnapshot, opts: StatusOptio
     let db_path = nuo_host::paths::get().db_file();
     let db_status = format_db_status(snapshot);
     println!("  Database:  {} ({})", db_path.display(), db_status);
+    if let Some(record) = nuo_host::update::check::load(
+        &nuo_host::paths::for_app(nuo_host::paths::CLI_APP_NAME).update_check_file(),
+    ) && record.is_older_than_latest(info.version)
+    {
+        let proto_note = if record.protocol_changed(info.protocol) {
+            format!("; Wire {} -> {}", info.protocol, record.protocol)
+        } else {
+            String::new()
+        };
+        println!(
+            "  Update:    nuo-server {} available (connected: {}{}; run `nuo-server update` on host)",
+            record.latest, info.version, proto_note
+        );
+    }
     println!();
 
     println!("{}", table(snapshot));

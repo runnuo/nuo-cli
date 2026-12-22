@@ -671,19 +671,6 @@ pub(crate) async fn run_app_loop(
         frame_dirty |= transient_wait.poll(app);
 
         let viewed_animating = app.viewed_chrome().responding;
-        // The Models dialog is live in two cases: a catalog refresh is in
-        // flight (the header spinner), or the focused row is revealing a cell
-        // that does not fit (`[INV-TUI-MARQUEE-01]`). The second is reported by
-        // the draw itself, so an idle list — every row static, nothing hidden —
-        // costs no repaints at all.
-        let models_live = app.active_dialog() == Some(crate::shell::surfaces::DialogKind::Models)
-            && {
-                let d = app
-                    .surfaces
-                    .surfaces
-                    .dlg_mut::<crate::shell::surfaces::ModelsDialog>();
-                d.refreshing || d.reveal_active
-            };
         // A hover title reveal or a visible Running text shimmer in the TabBar
         // keeps the ~30Hz smooth animation heartbeat alive strictly while
         // motion is actually on screen: idle, off-screen running, hover-paused,
@@ -692,14 +679,8 @@ pub(crate) async fn run_app_loop(
         let animating = viewed_animating
             || app.has_live_transport_setback()
             || app.composer.input_drag_scroll.is_some()
-            || models_live
-            || tab_live
-            || (app
-                .surfaces
-                .surfaces
-                .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>()
-                .refreshing
-                && app.active_dialog() == Some(crate::shell::surfaces::DialogKind::Connections));
+            || app.active_dialog_animating()
+            || tab_live;
 
         let is_typing_active =
             app.link.last_key_press.elapsed() < std::time::Duration::from_millis(150);
@@ -1825,6 +1806,8 @@ mod link_handoff_tests {
             .unwrap();
         tx.send(LoopInput::Mutation(AppMutation::LinkEstablished {
             server_id: "srv".to_string(),
+            server_version: String::new(),
+            server_protocol: nuo_protocol::PROTOCOL_VERSION,
             server_phase: nuo_protocol::ServerPhase::Ready,
             persistence_health: None,
             req_tx,

@@ -101,6 +101,8 @@ fn render_inspection_dialog(
                 frame,
                 &report,
                 loading,
+                app.telemetry.usage_loading,
+                ctx.spinner_phase,
                 &mut d.scroll,
                 ctx.theme,
                 &ctx.app.time_format,
@@ -118,6 +120,7 @@ fn render_inspection_dialog(
                 frame,
                 app.telemetry.provider_quotas.as_ref(),
                 loading,
+                ctx.spinner_phase,
                 d.index,
                 &mut d.scroll,
                 d.expanded,
@@ -195,6 +198,7 @@ fn render_inspection_dialog(
                 frame,
                 app.threads.context_plan.as_ref(),
                 loading,
+                ctx.spinner_phase,
                 d.index,
                 d.body_open,
                 &mut d.scroll,
@@ -318,6 +322,7 @@ pub(super) fn render_dialog(
                     search: d.search,
                     show_caret: ctx.overlay_owns_caret,
                     connection_info_detail: d.info_detail,
+                    connection_detail_target: &d.detail_target,
                     connection_detail: d.detail.as_ref(),
                     connection_info_scroll: &mut d.info_scroll,
                     spinner_phase: ctx.spinner_phase,
@@ -333,11 +338,19 @@ pub(super) fn render_dialog(
                 .as_any_mut()
                 .downcast_mut::<ConnectionDetailDialog>()
                 .expect("kind");
+            let providers = app.providers_filtered();
+            let preview = providers.iter().find(|p| p.id == d.target).map(|rp| {
+                let usage = app.telemetry.connection_usages.get(&rp.id);
+                crate::shell::overlays::provider::connections::ConnectionDetailPreview::from_ranked(
+                    rp, usage,
+                )
+            });
             Some(crate::shell::overlays::draw_connection_detail_modal(
                 frame,
                 ctx.layout_map,
                 crate::shell::overlays::provider::connections::ConnectionDetailModalProps {
                     detail: d.detail.as_ref(),
+                    preview,
                     scroll: &mut d.scroll,
                     spinner_phase: ctx.spinner_phase,
                 },
@@ -447,6 +460,8 @@ pub(super) fn render_dialog(
                 &d.local_path,
                 d.notice.as_deref(),
                 d.loading,
+                d.loaded,
+                ctx.spinner_phase,
                 ctx.theme,
             ))
         }
@@ -475,6 +490,7 @@ pub(super) fn render_dialog(
                 frame,
                 area,
                 &app.notice_lines().iter().cloned().collect::<Vec<_>>(),
+                Some(ctx.viewed_session_id),
                 d,
                 ctx.theme,
                 &ctx.app.time_format,

@@ -41,9 +41,14 @@ for package in packages:
             continue
         if target not in ALLOWED[name]:
             raise SystemExit(f"forbidden dependency: {name} -> {target}")
-        source = ROOT if target in names else ROOT.parent / SIBLINGS[target]
-        if dep.get("path") != str(source / "crates" / target):
-            raise SystemExit(f"{name} must use the local source of {target}")
+        if target in names:
+            if dep.get("path") != str(ROOT / "crates" / target):
+                raise SystemExit(f"{name} must use the workspace source of {target}")
+        else:
+            expected_git = f"git+https://github.com/runnuo/{SIBLINGS[target]}.git"
+            source = dep.get("source") or ""
+            if not source.startswith(expected_git):
+                raise SystemExit(f"{name} must resolve {target} from {expected_git}, got {source!r}")
 
 tree = cargo("tree", "--locked", "-p", "nuo-cli", "-e", "normal", "--prefix", "none")
 resolved = {line.split()[0] for line in tree.splitlines() if line.strip()}

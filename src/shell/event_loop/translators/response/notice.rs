@@ -99,7 +99,8 @@ impl TranslatorState {
                     // payload, taking the topic from
                     // the closed wire vocabulary.
                     self.emit(M::NoticeDisclosure(
-                        crate::shell::app::notice_catalog::RenderedNotice::from_core(&notice),
+                        crate::shell::app::notice_catalog::RenderedNotice::from_core(&notice)
+                            .with_thread_id(session_id.clone()),
                     ));
                 }
             }
@@ -196,7 +197,8 @@ impl TranslatorState {
                         // carries it.
                         detail: nuo_view::model::notice_text::display_text(&message),
                     }
-                    .render(),
+                    .render()
+                    .with_thread_id(session_id.clone()),
                 ));
             }
             _ => {}

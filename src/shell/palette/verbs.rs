@@ -1036,15 +1036,43 @@ const PORT_SHARE: &[Verb] = &[verb(
 const NOTICES: &[Verb] = &[
     verb(
         "notices.details",
-        "Toggle notice details",
-        "Expand the highlighted notice",
+        "Inspect notice",
+        "Open or close the highlighted notice's full detail view",
         Key::ENTER,
         InputAction::NoticesToggleDetail,
     ),
     verb(
+        "notices.dismiss",
+        "Dismiss notice",
+        "Remove the highlighted notice from the inbox",
+        Key::plain('d'),
+        InputAction::NoticesDismiss,
+    ),
+    verb(
+        "notices.filter",
+        "Cycle notice filter",
+        "Switch between all notices, active faults, and this thread",
+        Key::TAB,
+        InputAction::NoticesCycleFilter,
+    ),
+    verb(
+        "notices.goto",
+        "Go to originating tab",
+        "Switch to the open tab that produced the highlighted notice",
+        Key::plain('g'),
+        InputAction::NoticesGoToOrigin,
+    ),
+    verb(
+        "notices.history",
+        "Toggle notice history",
+        "Switch between the live inbox and the durable disk journal",
+        Key::plain('h'),
+        InputAction::NoticesToggleHistory,
+    ),
+    verb(
         "notices.copy",
-        "Copy notice",
-        "Copy the highlighted notice as a diagnostic",
+        "Copy notices",
+        "Copy retained notices as a diagnostic",
         Key::plain('y'),
         InputAction::NoticesCopy,
     )
@@ -1052,7 +1080,7 @@ const NOTICES: &[Verb] = &[
     verb(
         "notices.clear",
         "Clear notices",
-        "Empty the notice log",
+        "Empty the notice inbox (journal on disk is preserved)",
         Key::plain('x'),
         InputAction::NoticesClear,
     )

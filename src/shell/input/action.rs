@@ -216,11 +216,19 @@ pub enum InputAction {
     NoticesPage {
         forward: bool,
     },
-    /// Expand or collapse the notice viewer's selected row.
+    /// Open or close the focused notice's Level 2 detail view.
     NoticesToggleDetail,
-    /// Forget every retained notice.
+    /// Dismiss only the focused notice from the in-memory inbox.
+    NoticesDismiss,
+    /// Cycle the notice inbox filter (`all` → `faults` → `this thread`).
+    NoticesCycleFilter,
+    /// Jump to the open tab that originated the focused notice.
+    NoticesGoToOrigin,
+    /// Toggle between the live in-memory inbox and the durable disk journal.
+    NoticesToggleHistory,
+    /// Forget every retained notice in the in-memory inbox.
     NoticesClear,
-    /// Copy the retained notices as one diagnostic block.
+    /// Copy the focused notice (in Level 2 detail) or retained notices (in list).
     NoticesCopy,
     /// Open the permissions manager modal: a centered list of cached "always
     /// allow" rules with per-row revoke and clear-all. Reached via the

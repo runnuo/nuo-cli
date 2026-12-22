@@ -1,5 +1,5 @@
 ---
-source: nuo-tui/src/question_model.rs
+source: src/shell/question_model/tests.rs
 expression: film
 ---
 === open: Question 1/2 ===
@@ -7,13 +7,13 @@ expression: film
 
 
 
-┃
-┃first?
-┃
-┃[x] x
-┃[ ] Other
-┃
-┃↑↓ navigate  Enter next  1-9 jump  Esc cancel
+
+ first?
+
+ [x] x
+ [ ] Other
+
+ ↑↓ navigate  Enter next  1-9 jump  Esc cancel
 
 === Enter → Question 2/2 ===
 
@@ -37,10 +37,10 @@ expression: film
 
 
 
-┃
-┃first?
-┃
-┃[x] x
-┃[ ] Other
-┃
-┃↑↓ navigate  Enter next  1-9 jump  Esc cancel
+
+ first?
+
+ [x] x
+ [ ] Other
+
+ ↑↓ navigate  Enter next  1-9 jump  Esc cancel

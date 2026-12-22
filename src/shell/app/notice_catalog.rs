@@ -202,14 +202,14 @@ impl ClientNotice {
                 invocation,
                 body,
                 failed,
-            } => RenderedNotice {
-                severity: if *failed {
+            } => RenderedNotice::new(
+                if *failed {
                     NoticeSeverity::Error
                 } else {
                     NoticeSeverity::Info
                 },
-                topic: ClientTopic::Command.label(),
-                title: if *failed {
+                ClientTopic::Command.label(),
+                if *failed {
                     let first_line = body.lines().next().unwrap_or(body.as_str()).trim();
                     if first_line.is_empty() {
                         format!("Failed: {invocation}")
@@ -219,28 +219,28 @@ impl ClientNotice {
                 } else {
                     invocation.clone()
                 },
-                detail: Some(body.clone()),
-            },
-            Self::RetiredSlash { spelling, guidance } => RenderedNotice {
-                severity: NoticeSeverity::Info,
-                topic: ClientTopic::Command.label(),
-                title: format!("{spelling} is retired — {guidance}"),
-                detail: None,
-            },
-            Self::LinkSendBusy => RenderedNotice {
-                severity: NoticeSeverity::Warning,
-                topic: ClientTopic::Link.label(),
-                title: "The server link is busy — that action was not sent. Try again.".to_string(),
-                detail: None,
-            },
-            Self::LinkSendFailed => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Link.label(),
-                title: "Lost the connection to the session server: outbox channel closed. \
-                        The session is still running — reconnecting automatically."
+                Some(body.clone()),
+            ),
+            Self::RetiredSlash { spelling, guidance } => RenderedNotice::new(
+                NoticeSeverity::Info,
+                ClientTopic::Command.label(),
+                format!("{spelling} is retired — {guidance}"),
+                None,
+            ),
+            Self::LinkSendBusy => RenderedNotice::new(
+                NoticeSeverity::Warning,
+                ClientTopic::Link.label(),
+                "The server link is busy — that action was not sent. Try again.".to_string(),
+                None,
+            ),
+            Self::LinkSendFailed => RenderedNotice::new(
+                NoticeSeverity::Error,
+                ClientTopic::Link.label(),
+                "Lost the connection to the session server: outbox channel closed. \
+                 The session is still running — reconnecting automatically."
                     .to_string(),
-                detail: None,
-            },
+                None,
+            ),
             Self::LinkLost { loss } => {
                 // The cause decides the sentence. A transport drop leaves the
                 // session hosted; a server shutdown does not — promising "the
@@ -257,58 +257,50 @@ impl ClientNotice {
                          This client reconnects automatically when the server is back."
                     ),
                 };
-                RenderedNotice {
-                    severity: NoticeSeverity::Error,
-                    topic: ClientTopic::Link.label(),
+                RenderedNotice::new(
+                    NoticeSeverity::Error,
+                    ClientTopic::Link.label(),
                     title,
-                    detail: None,
-                }
+                    None,
+                )
             }
-            Self::SessionPrepFailed { detail } => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Attach.label(),
-                title: format!("The session could not be prepared: {detail}"),
-                detail: None,
-            },
-            Self::QueuedWhilePreparing => RenderedNotice {
-                severity: NoticeSeverity::Info,
-                topic: ClientTopic::Attach.label(),
-                title: "Session is still preparing; your message will be sent when it is ready."
+            Self::SessionPrepFailed { detail } => RenderedNotice::new(
+                NoticeSeverity::Error,
+                ClientTopic::Attach.label(),
+                format!("The session could not be prepared: {detail}"),
+                None,
+            ),
+            Self::QueuedWhilePreparing => RenderedNotice::new(
+                NoticeSeverity::Info,
+                ClientTopic::Attach.label(),
+                "Session is still preparing; your message will be sent when it is ready."
                     .to_string(),
-                detail: None,
-            },
-            Self::AttachSessionGone { detail } => RenderedNotice {
-                severity: NoticeSeverity::Warning,
-                topic: ClientTopic::Attach.label(),
-                title: format!(
-                    "That tab's session no longer exists; it has been removed. ({detail})"
-                ),
-                detail: None,
-            },
-            Self::AttachSessionUnresumable { detail } => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Attach.label(),
-                title: format!("Could not reopen that tab's session: {detail}"),
-                detail: None,
-            },
-            Self::LocalFault { topic, message } => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: topic.label(),
-                title: message.clone(),
-                detail: None,
-            },
-            Self::LocalAck { topic, message } => RenderedNotice {
-                severity: NoticeSeverity::Info,
-                topic: topic.label(),
-                title: message.clone(),
-                detail: None,
-            },
-            Self::ProviderRetryScheduled { summary, detail } => RenderedNotice {
-                severity: NoticeSeverity::Warning,
-                topic: ClientTopic::Retry.label(),
-                title: summary.clone(),
-                detail: Some(detail.clone()),
-            },
+                None,
+            ),
+            Self::AttachSessionGone { detail } => RenderedNotice::new(
+                NoticeSeverity::Warning,
+                ClientTopic::Attach.label(),
+                format!("That tab's session no longer exists; it has been removed. ({detail})"),
+                None,
+            ),
+            Self::AttachSessionUnresumable { detail } => RenderedNotice::new(
+                NoticeSeverity::Error,
+                ClientTopic::Attach.label(),
+                format!("Could not reopen that tab's session: {detail}"),
+                None,
+            ),
+            Self::LocalFault { topic, message } => {
+                RenderedNotice::new(NoticeSeverity::Error, topic.label(), message.clone(), None)
+            }
+            Self::LocalAck { topic, message } => {
+                RenderedNotice::new(NoticeSeverity::Info, topic.label(), message.clone(), None)
+            }
+            Self::ProviderRetryScheduled { summary, detail } => RenderedNotice::new(
+                NoticeSeverity::Warning,
+                ClientTopic::Retry.label(),
+                summary.clone(),
+                Some(detail.clone()),
+            ),
             Self::OauthPending {
                 message,
                 url,
@@ -319,33 +311,33 @@ impl ClientNotice {
                 } else {
                     format!("{message} Open: {url} — code {user_code}")
                 };
-                RenderedNotice {
-                    severity: NoticeSeverity::Info,
-                    topic: ClientTopic::Oauth.label(),
+                RenderedNotice::new(
+                    NoticeSeverity::Info,
+                    ClientTopic::Oauth.label(),
                     title,
-                    detail: Some("Waiting for authorization…".to_string()),
-                }
+                    Some("Waiting for authorization…".to_string()),
+                )
             }
-            Self::OauthAuthorized { provider } => RenderedNotice {
-                severity: NoticeSeverity::Info,
-                topic: ClientTopic::Oauth.label(),
-                title: format!("{provider} authorized."),
-                detail: None,
-            },
-            Self::OauthConnectFailed { provider, message } => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Oauth.label(),
-                title: format!("{provider} connect failed: {message}"),
-                detail: None,
-            },
+            Self::OauthAuthorized { provider } => RenderedNotice::new(
+                NoticeSeverity::Info,
+                ClientTopic::Oauth.label(),
+                format!("{provider} authorized."),
+                None,
+            ),
+            Self::OauthConnectFailed { provider, message } => RenderedNotice::new(
+                NoticeSeverity::Error,
+                ClientTopic::Oauth.label(),
+                format!("{provider} connect failed: {message}"),
+                None,
+            ),
             Self::CatalogSyncWarning {
                 provider,
                 message,
                 refused,
-            } => RenderedNotice {
-                severity: NoticeSeverity::Warning,
-                topic: ClientTopic::Models.label(),
-                title: if *refused {
+            } => RenderedNotice::new(
+                NoticeSeverity::Warning,
+                ClientTopic::Models.label(),
+                if *refused {
                     format!(
                         "{provider}: the upstream refused the model-list request ({message}). This connection is not usable with the current credentials or plan; the previously cached list is still shown."
                     )
@@ -354,14 +346,14 @@ impl ClientNotice {
                         "{provider}: could not refresh the model list ({message}). Showing the previous list."
                     )
                 },
-                detail: None,
-            },
-            Self::LinkOpenFailed { url, error } => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Link.label(),
-                title: format!("Failed to open link {url}: {error}"),
-                detail: None,
-            },
+                None,
+            ),
+            Self::LinkOpenFailed { url, error } => RenderedNotice::new(
+                NoticeSeverity::Error,
+                ClientTopic::Link.label(),
+                format!("Failed to open link {url}: {error}"),
+                None,
+            ),
             Self::ClipboardWriteFailed { error } => {
                 let trimmed = error.trim();
                 let (title, detail) = match trimmed.split_once('\n') {
@@ -372,21 +364,21 @@ impl ClientNotice {
                     _ if trimmed.is_empty() => ("copy failed".to_string(), None),
                     _ => (format!("copy failed: {trimmed}"), None),
                 };
-                RenderedNotice {
-                    severity: NoticeSeverity::Error,
-                    topic: ClientTopic::Copy.label(),
+                RenderedNotice::new(
+                    NoticeSeverity::Error,
+                    ClientTopic::Copy.label(),
                     title,
                     detail,
-                }
+                )
             }
-            Self::ImagePasteRejected { model } => RenderedNotice {
-                severity: NoticeSeverity::Warning,
-                topic: ClientTopic::Images.label(),
-                title: format!(
+            Self::ImagePasteRejected { model } => RenderedNotice::new(
+                NoticeSeverity::Warning,
+                ClientTopic::Images.label(),
+                format!(
                     "{model} does not support images — paste ignored (set Vision in the model editor to override)"
                 ),
-                detail: None,
-            },
+                None,
+            ),
             Self::NonImageFilesSkipped { attached, skipped } => {
                 let title = if *attached > 0 {
                     format!(
@@ -400,35 +392,35 @@ impl ClientNotice {
                         if *skipped == 1 { "" } else { "s" },
                     )
                 };
-                RenderedNotice {
-                    severity: NoticeSeverity::Warning,
-                    topic: ClientTopic::Images.label(),
+                RenderedNotice::new(
+                    NoticeSeverity::Warning,
+                    ClientTopic::Images.label(),
                     title,
-                    detail: None,
-                }
+                    None,
+                )
             }
-            Self::SteerCancelRaced => RenderedNotice {
-                severity: NoticeSeverity::Warning,
-                topic: ClientTopic::Command.label(),
-                title: "Steer already admitted; it could not be cancelled".to_string(),
-                detail: None,
-            },
-            Self::SteerMissedRoundRestored => RenderedNotice {
-                severity: NoticeSeverity::Info,
-                topic: ClientTopic::Command.label(),
-                title: "Steer missed active round; restored to composer".to_string(),
-                detail: None,
-            },
-            Self::SteerContentLost => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Command.label(),
-                title: "Steer was never admitted and its text could not be restored".to_string(),
-                detail: Some(
+            Self::SteerCancelRaced => RenderedNotice::new(
+                NoticeSeverity::Warning,
+                ClientTopic::Command.label(),
+                "Steer already admitted; it could not be cancelled".to_string(),
+                None,
+            ),
+            Self::SteerMissedRoundRestored => RenderedNotice::new(
+                NoticeSeverity::Info,
+                ClientTopic::Command.label(),
+                "Steer missed active round; restored to composer".to_string(),
+                None,
+            ),
+            Self::SteerContentLost => RenderedNotice::new(
+                NoticeSeverity::Error,
+                ClientTopic::Command.label(),
+                "Steer was never admitted and its text could not be restored".to_string(),
+                Some(
                     "The steer left the outbox before its round reported an outcome, so the \
                      client no longer holds the prompt. Re-send it if it is still wanted."
                         .to_string(),
                 ),
-            },
+            ),
         }
     }
 }
@@ -451,9 +443,35 @@ pub struct RenderedNotice {
     topic: &'static str,
     title: String,
     detail: Option<String>,
+    thread_id: Option<String>,
 }
 
 impl RenderedNotice {
+    fn new(
+        severity: NoticeSeverity,
+        topic: &'static str,
+        title: String,
+        detail: Option<String>,
+    ) -> Self {
+        Self {
+            severity,
+            topic,
+            title,
+            detail,
+            thread_id: None,
+        }
+    }
+
+    /// Attach the originating thread / session id (when a disclosure belongs
+    /// to a specific thread rather than the client process as a whole).
+    pub fn with_thread_id(mut self, thread_id: impl Into<String>) -> Self {
+        let id = thread_id.into();
+        if !id.trim().is_empty() {
+            self.thread_id = Some(id);
+        }
+        self
+    }
+
     /// Severity of this disclosure.
     pub fn severity(&self) -> NoticeSeverity {
         self.severity
@@ -470,6 +488,10 @@ impl RenderedNotice {
     pub fn detail(&self) -> Option<&str> {
         self.detail.as_deref()
     }
+    /// The optional originating thread / session id.
+    pub fn thread_id(&self) -> Option<&str> {
+        self.thread_id.as_deref()
+    }
 
     /// Project a routed wire notice into the funnel payload.
     ///
@@ -479,12 +501,12 @@ impl RenderedNotice {
     pub fn from_core(notice: &nuo_protocol::AgentNotice) -> Self {
         let title = notice.render_text();
         let (title, detail) = split_title_detail(title, notice.body.as_deref());
-        Self {
-            severity: notice.severity,
-            topic: notice_topic_label(notice.kind),
+        Self::new(
+            notice.severity,
+            notice_topic_label(notice.kind),
             title,
             detail,
-        }
+        )
     }
 
     /// Build a payload from loose parts — **test only**.
@@ -500,12 +522,7 @@ impl RenderedNotice {
         topic: ClientTopic,
         title: impl Into<String>,
     ) -> Self {
-        Self {
-            severity,
-            topic: topic.label(),
-            title: title.into(),
-            detail: None,
-        }
+        Self::new(severity, topic.label(), title.into(), None)
     }
 }
 

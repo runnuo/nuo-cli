@@ -73,14 +73,14 @@ impl ElevationArchetype {
 
 /// The overlay layer a modal belongs to, as the reader sees it.
 ///
-/// Each tier has one framing signature, applied by [`modal_frame`] itself so no
-/// dialog styles its own scope:
+/// Each tier has one framing signature, applied by [`modal_frame`] and
+/// [`Theme::panel`] so no dialog styles its own scope:
 ///
 /// | tier | Chromatic | Hybrid / Structured |
 /// | --- | --- | --- |
-/// | `App` | brand rule along the top edge | double border (`╔═╗`, ASCII `+=+`) |
-/// | `Thread` | brand bar down the left edge | plain border |
-/// | `Scene` | borderless panel | plain border in the muted tone |
+/// | `App` | borderless panel, highest surface lift (`+7.5%` dark / `+6.5%` light) | double border (`╔═╗`, ASCII `+=+`) |
+/// | `Thread` | borderless panel, mid surface lift (`+3.5%` dark / `+3.0%` light) | plain border |
+/// | `Scene` | borderless panel, base `panel_bg` | plain border in the muted tone |
 ///
 /// Heaviest to lightest reads as "the whole client is paused" to "a helper of
 /// this view". `Neutral` is the untiered frame, for surfaces painted outside the
@@ -144,29 +144,6 @@ fn tiered_border(
             .border_type(plain)
             .border_style(Style::default().fg(theme.muted())),
         ModalTier::Neutral | ModalTier::Thread => block.border_type(plain),
-    }
-}
-
-/// Paint the Chromatic edge signature of `theme.modal_tier` onto a modal panel
-/// that is already filled: both marks sit in the panel's own padding, so they
-/// never move content.
-fn paint_chromatic_edge(frame: &mut Frame, area: Rect, theme: &Theme) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let style = Style::default().fg(theme.brand()).bg(theme.panel());
-    match theme.modal_tier {
-        ModalTier::App => {
-            for x in area.x..area.right() {
-                frame.put(x, area.y, style, theme.glyphs.border_h);
-            }
-        }
-        ModalTier::Thread => {
-            for y in area.y..area.bottom() {
-                frame.put(area.x, y, style, theme.glyphs.border_v);
-            }
-        }
-        ModalTier::Neutral | ModalTier::Scene => {}
     }
 }
 
@@ -291,8 +268,10 @@ pub fn border_type_for_glyphs(glyphs: &graticule_canvas::GlyphSet) -> graticule_
     }
 }
 
-/// An elevated panel container: under `Chromatic`, a borderless panel with a single left bar;
-/// under `Structured` (Monochrome/Linux VT), an explicit full ASCII/Unicode bounding box.
+/// An elevated panel container: under `Chromatic`, a borderless solid-bg panel
+/// (distinguished by surface background alone, matching [`modal_frame`]); under
+/// `Hybrid` / `Structured` (ANSI-16 / Monochrome / Linux VT), an explicit full
+/// ASCII/Unicode bounding box.
 pub fn panel_block(theme: &Theme, bar_color: Color, bg: Color) -> RtBlock<'static> {
     match theme.elevation {
         crate::elevation::ElevationArchetype::Structured => RtBlock::default()
@@ -305,12 +284,9 @@ pub fn panel_block(theme: &Theme, bar_color: Color, bg: Color) -> RtBlock<'stati
             .border_type(graticule_canvas::BorderType::Plain)
             .border_style(Style::default().fg(bar_color))
             .style(Style::default().bg(bg)),
-        crate::elevation::ElevationArchetype::Chromatic => RtBlock::default()
-            .borders(graticule_canvas::Borders::LEFT)
-            .border_type(graticule_canvas::BorderType::Thick)
-            .glyph_v(theme.glyphs.border_v)
-            .border_style(Style::default().fg(bar_color))
-            .style(Style::default().bg(bg)),
+        crate::elevation::ElevationArchetype::Chromatic => {
+            RtBlock::default().style(Style::default().bg(bg))
+        }
     }
 }
 
@@ -507,7 +483,6 @@ pub fn modal_frame(
                 &mut RtBlock::default().style(Style::default().bg(theme.panel())),
                 area,
             );
-            paint_chromatic_edge(frame, area, theme);
         }
     }
     let inner = modal_inner(area, theme);
@@ -620,30 +595,79 @@ mod tests {
     }
 
     #[test]
-    fn chromatic_tiers_mark_the_edge_their_layer_owns() {
-        // app = brand rule along the top, thread = brand bar down the
-        // left, scene and neutral = the bare panel.
-        let theme = Theme::default();
-        let app = framed(&theme, ModalTier::App);
-        assert_eq!(
-            app.get(10, 1).unwrap().symbol.as_str(),
-            theme.glyphs.border_h
-        );
-        assert_eq!(app.get(10, 1).unwrap().style.fg, theme.brand());
-        assert_eq!(app.get(2, 5).unwrap().symbol.as_str(), " ");
+    fn chromatic_tiers_distinguish_by_background_without_guide_lines() {
+        // Under Chromatic, every modal tier is a borderless panel — no top
+        // rule or left bar — and layers separate by stepped background
+        // elevation (`App` > `Thread` > `Scene` == `Neutral` on dark schemes,
+        // and reversed luminance direction on light schemes).
+        let custom = crate::color_scheme::ColorSchemeConfig::default();
+        for scheme in Theme::available_color_schemes() {
+            let theme = Theme::from_color_scheme(&scheme.id, &custom);
+            if theme.elevation != ElevationArchetype::Chromatic {
+                continue;
+            }
+            let app = framed(&theme, ModalTier::App);
+            let thread = framed(&theme, ModalTier::Thread);
+            let scene = framed(&theme, ModalTier::Scene);
+            let neutral = framed(&theme, ModalTier::Neutral);
 
-        let thread = framed(&theme, ModalTier::Thread);
-        assert_eq!(
-            thread.get(2, 5).unwrap().symbol.as_str(),
-            theme.glyphs.border_v
-        );
-        assert_eq!(thread.get(2, 5).unwrap().style.fg, theme.brand());
-        assert_eq!(thread.get(10, 1).unwrap().symbol.as_str(), " ");
+            for (tier, grid) in [
+                (ModalTier::App, &app),
+                (ModalTier::Thread, &thread),
+                (ModalTier::Scene, &scene),
+                (ModalTier::Neutral, &neutral),
+            ] {
+                let expected_bg = theme.with_modal_tier(tier).panel();
+                assert_eq!(
+                    grid.get(10, 1).unwrap().symbol.as_str(),
+                    " ",
+                    "{}: {tier:?} top edge must be borderless",
+                    scheme.id
+                );
+                assert_eq!(
+                    grid.get(2, 5).unwrap().symbol.as_str(),
+                    " ",
+                    "{}: {tier:?} left edge must be borderless",
+                    scheme.id
+                );
+                assert_eq!(
+                    grid.get(10, 1).unwrap().style.bg,
+                    expected_bg,
+                    "{}: {tier:?} top cell bg",
+                    scheme.id
+                );
+                assert_eq!(
+                    grid.get(2, 5).unwrap().style.bg,
+                    expected_bg,
+                    "{}: {tier:?} left cell bg",
+                    scheme.id
+                );
+            }
 
-        for tier in [ModalTier::Scene, ModalTier::Neutral] {
-            let grid = framed(&theme, tier);
-            assert_eq!(grid.get(10, 1).unwrap().symbol.as_str(), " ", "{tier:?}");
-            assert_eq!(grid.get(2, 5).unwrap().symbol.as_str(), " ", "{tier:?}");
+            let app_bg = theme.with_modal_tier(ModalTier::App).panel();
+            let thread_bg = theme.with_modal_tier(ModalTier::Thread).panel();
+            let scene_bg = theme.with_modal_tier(ModalTier::Scene).panel();
+            let neutral_bg = theme.with_modal_tier(ModalTier::Neutral).panel();
+            assert_eq!(scene_bg, neutral_bg, "{}: scene == neutral", scheme.id);
+            assert_ne!(app_bg, thread_bg, "{}: app != thread", scheme.id);
+            assert_ne!(thread_bg, scene_bg, "{}: thread != scene", scheme.id);
+
+            let lum = crate::theme::color_math::luminance;
+            if lum(scene_bg) > 150.0 {
+                // Light scheme: higher tier steps darker toward ink.
+                assert!(
+                    lum(app_bg) < lum(thread_bg) && lum(thread_bg) < lum(scene_bg),
+                    "{}: light tiers must step monotonically",
+                    scheme.id
+                );
+            } else {
+                // Dark scheme: higher tier steps brighter toward text.
+                assert!(
+                    lum(app_bg) > lum(thread_bg) && lum(thread_bg) > lum(scene_bg),
+                    "{}: dark tiers must step monotonically",
+                    scheme.id
+                );
+            }
         }
     }
 
@@ -751,5 +775,27 @@ mod tests {
         assert_eq!(spin_cell.symbol.as_str(), "⠋");
         assert_eq!(spin_cell.style.fg, theme.running());
         assert!(spin_cell.style.add.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn panel_block_is_borderless_under_chromatic_and_boxed_under_structured() {
+        let area = Rect::new(0, 0, 20, 6);
+
+        let theme = Theme::default();
+        let mut grid = graticule_canvas::CellGrid::new(20, 6);
+        let mut damage = graticule_canvas::Damage::new(6);
+        let mut frame = Frame::new(&mut grid, &mut damage);
+        frame.render_widget(&mut panel_block(&theme, theme.warn(), theme.panel()), area);
+        assert_eq!(grid.get(0, 0).unwrap().symbol.as_str(), " ");
+        assert_eq!(grid.get(0, 3).unwrap().symbol.as_str(), " ");
+        assert_eq!(grid.get(0, 3).unwrap().style.bg, theme.panel());
+
+        let mono = Theme::monochrome();
+        let mut mono_grid = graticule_canvas::CellGrid::new(20, 6);
+        let mut mono_damage = graticule_canvas::Damage::new(6);
+        let mut mono_frame = Frame::new(&mut mono_grid, &mut mono_damage);
+        mono_frame.render_widget(&mut panel_block(&mono, mono.warn(), mono.panel()), area);
+        assert_eq!(mono_grid.get(0, 0).unwrap().symbol.as_str(), "+");
+        assert_eq!(mono_grid.get(0, 3).unwrap().symbol.as_str(), "|");
     }
 }

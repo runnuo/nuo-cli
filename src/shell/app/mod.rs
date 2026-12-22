@@ -315,6 +315,7 @@ mod composer;
 mod history;
 mod link;
 pub mod notice_catalog;
+pub mod notice_journal;
 pub mod notices;
 pub mod providers;
 mod queue;

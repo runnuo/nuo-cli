@@ -1,4 +1,5 @@
 use super::*;
+use nuo_view::model::log::NoticeOrigin;
 
 fn notice(status: LineStatus, topic: &str, text: &str, at_ms: u64) -> SurfaceLine {
     SurfaceLine::disclosure(status, text, at_ms).with_label(topic)
@@ -20,7 +21,7 @@ fn all_text(terminal: &graticule::TestTerminal) -> String {
 }
 
 #[test]
-fn notices_modal_renders_header_fault_count_and_items() {
+fn notices_modal_renders_compact_list_without_left_guide_bar() {
     let theme = Theme::default();
     let lines = vec![
         notice(
@@ -34,10 +35,11 @@ fn notices_modal_renders_header_fault_count_and_items() {
             "images",
             "image withheld",
             1_700_000_060_000,
-        ),
+        )
+        .with_origin(NoticeOrigin::thread("sess-1", "fix-auth")),
     ];
     let mut dialog = NoticesDialog {
-        index: 1,
+        index: 0,
         ..Default::default()
     };
     let mut layout_map = LayoutMap::default();
@@ -47,6 +49,7 @@ fn notices_modal_renders_header_fault_count_and_items() {
             f,
             f.area(),
             &lines,
+            Some("sess-1"),
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -56,25 +59,76 @@ fn notices_modal_renders_header_fault_count_and_items() {
     });
     let text = all_text(&terminal);
     assert!(text.contains("Notices"), "header names the surface: {text}");
+    assert!(text.contains("1/2"), "header shows compact index: {text}");
     assert!(
-        text.contains("2/2"),
-        "header shows compact card index: {text}"
+        text.contains("2 faults"),
+        "header counts active faults: {text}"
     );
-    assert!(text.contains("backend"), "renders topic: {text}");
-    assert!(text.contains("link down"), "renders title: {text}");
+    assert!(text.contains("backend"), "renders first topic: {text}");
+    assert!(text.contains("link down"), "renders first title: {text}");
     assert!(text.contains("images"), "renders second topic: {text}");
-    assert!(text.contains("fault"), "the header counts faults: {text}");
+    assert!(
+        text.contains("fix-auth"),
+        "renders thread origin label: {text}"
+    );
+    assert!(
+        !text.contains('▌'),
+        "foreign left guide bar must never be painted: {text}"
+    );
     assert!(
         !text.contains("───") && !text.contains("Notices & Disclosures"),
-        "minimalist layout uses spatial gaps instead of divider lines and verbose title: {text}"
+        "minimalist layout uses clean columns without divider lines: {text}"
+    );
+    // Newest-first: `images` (index 1 in append order) appears above `backend` (index 0).
+    let pos_images = text.find("images").expect("images present");
+    let pos_backend = text.find("backend").expect("backend present");
+    assert!(
+        pos_images < pos_backend,
+        "newest notice must appear first in list: {text}"
     );
 }
 
 #[test]
-fn a_long_message_is_truncated_on_the_row_and_wrapped_in_the_detail() {
+fn single_notice_panel_is_content_sized_not_hardcoded_24_rows() {
     let theme = Theme::default();
-    let long = "Failed to open link https://example.test/a/very/long/path:                     permission denied by the operating system";
-    let lines = vec![notice(LineStatus::Failed, "link", long, 1_700_000_000_000)];
+    let lines = vec![notice(
+        LineStatus::Warn,
+        "retry",
+        "retry 1 of 3 — timeout",
+        1_700_000_000_000,
+    )];
+    let mut dialog = NoticesDialog::default();
+    let mut layout_map = LayoutMap::default();
+    let mut terminal = graticule::TestTerminal::new(100, 30);
+    let mut modal_rect = Rect::default();
+    terminal.draw(|f| {
+        modal_rect = draw_notices_modal(
+            f,
+            f.area(),
+            &lines,
+            None,
+            &mut dialog,
+            &theme,
+            crate::shell::render::test_time_format(),
+            &SelectionState::None,
+            &mut layout_map,
+        );
+    });
+    assert!(
+        modal_rect.height < 16,
+        "1-item modal should be compact and content-sized, got height={}",
+        modal_rect.height
+    );
+}
+
+#[test]
+fn detail_view_uses_breadcrumb_and_never_duplicates_headline() {
+    let theme = Theme::default();
+    let long = "Failed to open link https://example.test/a/very/long/path: permission denied by the operating system";
+    let lines = vec![
+        notice(LineStatus::Failed, "link", long, 1_700_000_000_000)
+            .with_detail("errno=13 (EACCES)"),
+    ];
     let mut dialog = NoticesDialog {
         detail: true,
         ..Default::default()
@@ -86,6 +140,7 @@ fn a_long_message_is_truncated_on_the_row_and_wrapped_in_the_detail() {
             f,
             f.area(),
             &lines,
+            None,
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -95,13 +150,52 @@ fn a_long_message_is_truncated_on_the_row_and_wrapped_in_the_detail() {
     });
     let text = all_text(&terminal);
     assert!(
-        text.contains("permission") && text.contains("denied"),
-        "detail is wrapped: {text}"
+        text.contains("Notices") && text.contains("›") && text.contains("link"),
+        "detail header uses canonical breadcrumb: {text}"
     );
-    assert!(text.contains("link"), "states topic: {text}");
     assert!(
-        !text.contains("┌ Detail:") && !text.contains('│') && !text.contains('└'),
-        "expanded detail uses spatial indentation without box-drawing clutter: {text}"
+        text.contains("permission") && text.contains("denied"),
+        "full title is wrapped in detail view: {text}"
+    );
+    assert!(
+        text.contains("errno=13 (EACCES)"),
+        "technical detail body is rendered: {text}"
+    );
+    assert_eq!(
+        text.matches("Failed to open link").count(),
+        1,
+        "detail view must never duplicate the headline: {text}"
+    );
+    assert!(
+        !text.contains('▌') && !text.contains("┌ Detail:") && !text.contains('│'),
+        "detail view has no left guide bar or box-drawing clutter: {text}"
+    );
+}
+
+#[test]
+fn filter_restricts_visible_notices_by_fault_and_thread() {
+    let lines = [
+        notice(LineStatus::Info, "command", "/status", 1)
+            .with_origin(NoticeOrigin::thread("t-1", "alpha")),
+        notice(LineStatus::Warn, "retry", "retry 1 of 3", 2)
+            .with_origin(NoticeOrigin::thread("t-2", "beta")),
+        notice(LineStatus::Warn, "retry", "recovered", 3)
+            .with_origin(NoticeOrigin::thread("t-1", "alpha"))
+            .with_resolved(true),
+    ];
+
+    assert_eq!(
+        visible_notice_indices(lines.iter(), NoticesFilter::All, Some("t-1")),
+        vec![2, 1, 0]
+    );
+    assert_eq!(
+        visible_notice_indices(lines.iter(), NoticesFilter::Faults, Some("t-1")),
+        vec![1],
+        "resolved faults and info acks are excluded from active faults filter"
+    );
+    assert_eq!(
+        visible_notice_indices(lines.iter(), NoticesFilter::CurrentThread, Some("t-1")),
+        vec![2, 0]
     );
 }
 
@@ -116,6 +210,7 @@ fn an_empty_log_explains_itself_instead_of_showing_a_blank_panel() {
             f,
             f.area(),
             &[],
+            None,
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -129,9 +224,6 @@ fn an_empty_log_explains_itself_instead_of_showing_a_blank_panel() {
 
 #[test]
 fn severity_band_conveys_severity_without_glyph_or_text_badge() {
-    // the card header carries severity by color alone. The topic
-    // pill is painted on the derived band; no `▲`/`✗`/`✓`/`ℹ` glyph and no
-    // bracketed `[ERROR]`-style text badge may appear on the header row.
     let theme = Theme::default();
     let lines = vec![
         notice(LineStatus::Failed, "a", "boom", 1),
@@ -146,6 +238,7 @@ fn severity_band_conveys_severity_without_glyph_or_text_badge() {
             f,
             f.area(),
             &lines,
+            None,
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -155,12 +248,10 @@ fn severity_band_conveys_severity_without_glyph_or_text_badge() {
     });
     let text = all_text(&terminal);
 
-    // The topics are still present (the pill carries the word).
     assert!(text.contains("a"), "renders first topic: {text}");
     assert!(text.contains("b"), "renders second topic: {text}");
     assert!(text.contains("c"), "renders third topic: {text}");
 
-    // Severity comes from the band, never from legacy markers.
     assert!(
         !text.contains("[ERROR]")
             && !text.contains("[WARN]")
@@ -172,26 +263,18 @@ fn severity_band_conveys_severity_without_glyph_or_text_badge() {
         !text.contains("▲") && !text.contains("ℹ"),
         "legacy raw glyphs are gone: {text}"
     );
-    // On a color-capable theme the band is a real background wash on the
-    // topic pill — not a no-op. Assert the cell under the topic actually
-    // carries the derived band background.
     let buf = terminal.buffer();
     let band_bg = theme.severity_band(theme.err(), "error").bg;
     let found_band = (0..30u16)
         .any(|y| (0..100u16).any(|x| buf.get(x, y).is_some_and(|c| c.style.bg == band_bg)));
     assert!(
         found_band,
-        "the severity band background must actually be painted, not merely \
-         absent-glyph: {band_bg:?}"
+        "the severity band background must actually be painted: {band_bg:?}"
     );
 }
 
 #[test]
 fn monochrome_still_names_severity_after_the_glyph_removal() {
-    // The regression this guards: the deleted `▲`/`!`/`ℹ` glyph was the
-    // ONLY severity signal on a monochrome/vt100 terminal. Color carries
-    // nothing there, so the band must fall back to a textual marker or
-    // severity becomes invisible on exactly the profile the glyph served.
     let theme = Theme {
         glyphs: graticule::ASCII_GLYPHS,
         ..Theme::from_color_scheme(
@@ -212,6 +295,7 @@ fn monochrome_still_names_severity_after_the_glyph_removal() {
             f,
             f.area(),
             &lines,
+            None,
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -249,6 +333,7 @@ fn notice_content_registers_selectable_regions_and_paints_selection() {
             f,
             f.area(),
             &lines,
+            None,
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -262,10 +347,10 @@ fn notice_content_registers_selectable_regions_and_paints_selection() {
         .expect("notice modal body must register MODAL_DOC_MSG_IDX regions");
     assert!(region.rect.width > 0);
 
-    // Select the headline row (block_idx = 1) and verify selection highlight paints.
+    // Select the first notice row (block_idx = 0) and verify selection highlight paints.
     let sel = SelectionState::Range {
-        anchor: SemanticCursor::new(MODAL_DOC_MSG_IDX, 1, 0),
-        head: SemanticCursor::new(MODAL_DOC_MSG_IDX, 1, 10),
+        anchor: SemanticCursor::new(MODAL_DOC_MSG_IDX, 0, 0),
+        head: SemanticCursor::new(MODAL_DOC_MSG_IDX, 0, 10),
     };
     layout_map = LayoutMap::default();
     terminal.draw(|f| {
@@ -273,6 +358,7 @@ fn notice_content_registers_selectable_regions_and_paints_selection() {
             f,
             f.area(),
             &lines,
+            None,
             &mut dialog,
             &theme,
             crate::shell::render::test_time_format(),
@@ -297,6 +383,49 @@ fn wrapping_respects_the_column_budget_including_cjk() {
     let cjk = nuo_ui_primitives::text_layout::wrap_text("后端连接失败，请检查网络配置", 8);
     assert!(cjk.len() > 1, "CJK prose must wrap across lines: {cjk:?}");
     assert!(cjk.iter().all(|r| r.text.width() <= 8), "{cjk:?}");
+}
+
+#[test]
+fn journal_mode_renders_history_header_and_hides_inbox_mutation_hints() {
+    let theme = Theme::default();
+    let mut dialog = NoticesDialog {
+        mode: NoticesViewMode::Journal,
+        journal_cache: vec![notice(
+            LineStatus::Failed,
+            "link",
+            "persisted past failure",
+            1_700_000_000_000,
+        )],
+        ..Default::default()
+    };
+    let mut layout_map = LayoutMap::default();
+    let mut terminal = graticule::TestTerminal::new(100, 30);
+    terminal.draw(|f| {
+        draw_notices_modal(
+            f,
+            f.area(),
+            &[],
+            None,
+            &mut dialog,
+            &theme,
+            crate::shell::render::test_time_format(),
+            &SelectionState::None,
+            &mut layout_map,
+        );
+    });
+    let text = all_text(&terminal);
+    assert!(
+        text.contains("history"),
+        "journal mode identifies itself in header: {text}"
+    );
+    assert!(
+        text.contains("persisted past failure"),
+        "journal mode renders entries even when inbox is empty: {text}"
+    );
+    assert!(
+        text.contains("inbox") && !text.contains("dismiss") && !text.contains("clear"),
+        "journal mode is read-only and offers returning to inbox: {text}"
+    );
 }
 
 #[test]

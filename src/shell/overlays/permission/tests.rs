@@ -286,8 +286,8 @@ fn permission_sheet_wrapped_header_survives_wrap() {
         );
     });
 
-    // Body width = 14 - 1 - 2*2 = 9; header `tool  ls | head` is 15 cols,
-    // so it spans two visual rows. No non-whitespace character may be
+    // Body width = 14 - 2*2 = 10 under borderless Chromatic; header `tool  ls | head`
+    // is 15 cols, so it spans two visual rows. No non-whitespace character may be
     // dropped by the wrap: the body rows reassemble to the full header
     // (whitespace at a wrap point may trail and go unrendered).
     //
@@ -298,8 +298,8 @@ fn permission_sheet_wrapped_header_survives_wrap() {
     // anchored on `head` would happily append to the header and then
     // report as a lost character. The wrap is what is under test here, not
     // the indicator, so the assertion is scoped to the body rect.
-    let content_x = 1 + PERMISSION_H_PADDING;
-    let content_w = 14u16.saturating_sub(1 + 2 * PERMISSION_H_PADDING).max(1);
+    let content_x = PERMISSION_H_PADDING;
+    let content_w = 14u16.saturating_sub(2 * PERMISSION_H_PADDING).max(1);
     let body = Rect::new(content_x, 16 + PERMISSION_TOP_PADDING, content_w, 2);
     let text = sheet_text(&terminal);
     let header: String = body_text(&terminal, body)

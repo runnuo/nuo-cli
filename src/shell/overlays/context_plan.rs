@@ -24,8 +24,8 @@ use nuo_protocol::{ContextPlanView, PlannedBlockView, Stability};
 use nuo_ui_primitives::components::detail::DetailLayout;
 use nuo_ui_primitives::design::MODAL_INNER_H_PADDING;
 use nuo_ui_primitives::primitives::{
-    ContentModalSpec, FooterHint, HeaderPart, content_modal_area, content_modal_probe, keyvocab,
-    modal_chrome_rows, modal_frame, modal_header_parts, render_modal_footer,
+    ContentModalSpec, FooterHint, content_modal_area, content_modal_probe, keyvocab,
+    modal_chrome_rows, modal_frame, render_modal_footer,
 };
 use nuo_view::components::selectable_body::{RowSegment, SelectableRow, render_selectable_body};
 use nuo_view::model::layout::LayoutMap;
@@ -450,6 +450,7 @@ pub fn draw_context_plan_modal(
     frame: &mut Frame,
     plan: Option<&ContextPlanView>,
     loading: bool,
+    spinner_phase: usize,
     selected: usize,
     body_open: bool,
     scroll: &mut usize,
@@ -464,7 +465,7 @@ pub fn draw_context_plan_modal(
         .saturating_sub(2 * MODAL_INNER_H_PADDING as usize)
         .max(1);
 
-    if loading {
+    if loading && plan.is_none() {
         block_rows.clear();
         let rows = vec![SelectableRow::from_line(placeholder(
             "Querying the measured context plan…",
@@ -472,7 +473,18 @@ pub fn draw_context_plan_modal(
             theme.muted(),
         ))];
         return paint(
-            frame, geometry, rows, scroll, None, theme, selection, layout_map, false, false,
+            frame,
+            geometry,
+            rows,
+            scroll,
+            None,
+            theme,
+            selection,
+            layout_map,
+            false,
+            false,
+            false,
+            spinner_phase,
         );
     }
 
@@ -490,6 +502,8 @@ pub fn draw_context_plan_modal(
         layout_map,
         plan.is_some_and(|plan| !plan.blocks.is_empty()),
         body_open,
+        loading,
+        spinner_phase,
     )
 }
 
@@ -505,6 +519,8 @@ fn paint(
     layout_map: &mut LayoutMap,
     interactive: bool,
     body_open: bool,
+    refreshing: bool,
+    spinner_phase: usize,
 ) -> graticule::Rect {
     // Size the modal to the **wrapped** document, not to the logical row count:
     // an elision note or a long block id wraps, and a height computed from
@@ -523,10 +539,12 @@ fn paint(
     let area = content_modal_area(frame, geometry, desired);
     let modal = modal_frame(frame, area, theme, true, true);
 
-    modal_header_parts(
+    crate::shell::overlays::common::modal_header_refreshing(
         frame,
         modal.header,
-        &[HeaderPart::title("Context Plan")],
+        "Context Plan",
+        refreshing,
+        spinner_phase,
         theme,
     );
 

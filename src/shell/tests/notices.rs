@@ -137,7 +137,7 @@ fn opening_the_viewer_clears_the_badge_without_discarding_the_record() {
 #[test]
 fn the_viewer_opens_at_the_newest_notice() {
     // A user reaching for the viewer after a missed bubble wants the newest
-    // entry, not the oldest.
+    // entry at the top of the list (index 0, newest-first per ADR-0005).
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     for i in 0..4 {
         disclose(
@@ -153,7 +153,7 @@ fn the_viewer_opens_at_the_newest_notice() {
             .surfaces
             .dlg::<crate::shell::surfaces::NoticesDialog>()
             .index,
-        3
+        0
     );
 }
 
@@ -576,6 +576,22 @@ async fn the_viewer_owns_its_keys_while_open() {
         crate::shell::input::InputAction::NoticesToggleDetail
     );
     assert_eq!(
+        route(graticule::event::KeyCode::Char('d')),
+        crate::shell::input::InputAction::NoticesDismiss
+    );
+    assert_eq!(
+        route(graticule::event::KeyCode::Tab),
+        crate::shell::input::InputAction::NoticesCycleFilter
+    );
+    assert_eq!(
+        route(graticule::event::KeyCode::Char('g')),
+        crate::shell::input::InputAction::NoticesGoToOrigin
+    );
+    assert_eq!(
+        route(graticule::event::KeyCode::Char('h')),
+        crate::shell::input::InputAction::NoticesToggleHistory
+    );
+    assert_eq!(
         route(graticule::event::KeyCode::Char('x')),
         crate::shell::input::InputAction::NoticesClear
     );
@@ -764,10 +780,10 @@ async fn esc_in_the_viewer_closes_only_the_panel_not_the_bubble_it_points_at() {
 }
 
 #[test]
-fn the_cursor_stays_visible_after_an_expanded_row_grows_the_body() {
-    // The bug this guards: an expanded notice contributes several body rows, so
-    // the generic list's row-index follow pointed at the wrong line and the
-    // cursor could scroll out of the panel entirely.
+fn the_selected_notice_opens_in_level2_detail_view_without_truncation() {
+    // Per ADR-0005, pressing Enter drills into a dedicated Level 2 detail view
+    // with breadcrumb header and full unwrapped text rather than inflating the
+    // list inline.
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     for i in 0..30 {
         disclose(
@@ -790,13 +806,13 @@ fn the_cursor_stays_visible_after_an_expanded_row_grows_the_body() {
         .body_height as usize;
     assert!(body_height > 1);
 
-    // Select the newest notice and expand it: the body now has extra rows.
+    // Index 0 is the newest notice (`fault 29`); drill into its Level 2 detail view.
     {
         let viewer = app
             .surfaces
             .surfaces
             .dlg_mut::<crate::shell::surfaces::NoticesDialog>();
-        viewer.index = 29;
+        viewer.index = 0;
         viewer.detail = true;
     }
     terminal.draw(|f| {
@@ -806,18 +822,11 @@ fn the_cursor_stays_visible_after_an_expanded_row_grows_the_body() {
     let text = frame_text(&terminal);
     assert!(
         text.contains("fault 29"),
-        "the selected notice is on screen after its detail expanded: {text}"
+        "the newest notice is shown in Level 2 detail view: {text}"
     );
-
-    // And the offset is a real viewport offset, not a row index.
-    let scroll = app
-        .surfaces
-        .surfaces
-        .dlg::<crate::shell::surfaces::NoticesDialog>()
-        .scroll;
     assert!(
-        scroll > 0,
-        "the view scrolled to follow the cursor instead of pinning at the top"
+        text.contains("Notices") && text.contains("›"),
+        "Level 2 detail view renders breadcrumb header: {text}"
     );
 }
 
@@ -1010,14 +1019,15 @@ async fn notices_dialog_keyboard_navigation_and_detail_toggle() {
             .surfaces
             .dlg::<crate::shell::surfaces::NoticesDialog>()
             .index,
-        4
+        0,
+        "opens at newest notice (index 0)"
     );
 
     let runtime = runtime();
     crate::shell::event_loop::actions::dispatch_action_for_test(
         &mut app,
         &runtime,
-        crate::shell::input::InputAction::NoticesSelect { forward: false },
+        crate::shell::input::InputAction::NoticesSelect { forward: true },
         "test-session",
     )
     .await;
@@ -1026,7 +1036,7 @@ async fn notices_dialog_keyboard_navigation_and_detail_toggle() {
             .surfaces
             .dlg::<crate::shell::surfaces::NoticesDialog>()
             .index,
-        3
+        1
     );
 
     crate::shell::event_loop::actions::dispatch_action_for_test(
@@ -1058,6 +1068,16 @@ async fn notices_dialog_keyboard_navigation_and_detail_toggle() {
             .detail,
         "detail toggles off"
     );
+
+    // Dismissing one item removes only that item from the inbox.
+    crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        crate::shell::input::InputAction::NoticesDismiss,
+        "test-session",
+    )
+    .await;
+    assert_eq!(app.notice_count(), 4);
 }
 
 /// The retry receipt is a **card**, not a countdown.

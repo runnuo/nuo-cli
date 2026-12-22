@@ -520,6 +520,8 @@ pub(crate) enum AppMutation {
     /// without destroying `App` ( `[INV-SRVPHASE-02]`, `[INV-SRVPHASE-04]`).
     LinkEstablished {
         server_id: String,
+        server_version: String,
+        server_protocol: u32,
         server_phase: nuo_protocol::ServerPhase,
         persistence_health: Option<nuo_protocol::monitor::PersistenceHealth>,
         req_tx: tokio::sync::mpsc::Sender<crate::shell::client::ClientOutbound>,
