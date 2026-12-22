@@ -18,14 +18,12 @@
 
 use super::*;
 use crate::shell::event_loop::TranscriptEdit;
-use crate::shell::event_loop::UiRuntime;
 
 const TURN_MS: u64 = 1_700_000_000_000;
 
-fn apply_edit(app: &mut App, runtime: &UiRuntime, edit: TranscriptEdit) {
+fn apply_edit(app: &mut App, edit: TranscriptEdit) {
     crate::shell::event_loop::apply::apply(
         app,
-        runtime,
         crate::shell::event_loop::AppMutation::Transcript {
             thread_id: None,
             edit,
@@ -48,7 +46,6 @@ fn unstamped_step(round: u64, turn: u64) -> TranscriptMessage {
 #[tokio::test]
 async fn a_component_joining_a_stamped_turn_adopts_its_time() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
 
     let mut thinking = TranscriptMessage::reasoning("think first");
     thinking.round = Some(1);
@@ -57,7 +54,6 @@ async fn a_component_joining_a_stamped_turn_adopts_its_time() {
     thinking.sent_at_ms = Some(TURN_MS);
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::Append {
             class: nuo_protocol::EventClass::Dialogue,
             message: thinking,
@@ -68,7 +64,6 @@ async fn a_component_joining_a_stamped_turn_adopts_its_time() {
     // must inherit that turn's time rather than render a clockless header.
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::ToolStepUpsert {
             message: unstamped_step(1, 1),
         },
@@ -92,7 +87,6 @@ async fn a_component_joining_a_stamped_turn_adopts_its_time() {
 #[tokio::test]
 async fn adoption_is_scoped_to_the_component_own_turn() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
 
     let mut first = TranscriptMessage::reasoning("turn one");
     first.round = Some(1);
@@ -101,7 +95,6 @@ async fn adoption_is_scoped_to_the_component_own_turn() {
     first.sent_at_ms = Some(TURN_MS);
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::Append {
             class: nuo_protocol::EventClass::Dialogue,
             message: first,
@@ -111,7 +104,6 @@ async fn adoption_is_scoped_to_the_component_own_turn() {
     // Turn 2 has no established time of its own in the document.
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::ToolStepUpsert {
             message: unstamped_step(1, 2),
         },
@@ -134,7 +126,6 @@ async fn adoption_is_scoped_to_the_component_own_turn() {
 #[tokio::test]
 async fn an_explicit_stamp_is_never_overwritten() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
 
     let mut thinking = TranscriptMessage::reasoning("turn one");
     thinking.round = Some(1);
@@ -143,7 +134,6 @@ async fn an_explicit_stamp_is_never_overwritten() {
     thinking.sent_at_ms = Some(TURN_MS);
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::Append {
             class: nuo_protocol::EventClass::Dialogue,
             message: thinking,
@@ -153,11 +143,7 @@ async fn an_explicit_stamp_is_never_overwritten() {
     let own = TURN_MS + 5_000;
     let mut step = unstamped_step(1, 1);
     step.sent_at_ms = Some(own);
-    apply_edit(
-        &mut app,
-        &runtime,
-        TranscriptEdit::ToolStepUpsert { message: step },
-    );
+    apply_edit(&mut app, TranscriptEdit::ToolStepUpsert { message: step });
 
     let step = app
         .threads
@@ -174,7 +160,6 @@ async fn an_explicit_stamp_is_never_overwritten() {
 #[tokio::test]
 async fn an_admitted_turn_band_paints_the_turn_time() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
 
     let mut thinking = TranscriptMessage::reasoning("think first");
     thinking.round = Some(1);
@@ -183,7 +168,6 @@ async fn an_admitted_turn_band_paints_the_turn_time() {
     thinking.sent_at_ms = Some(TURN_MS);
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::Append {
             class: nuo_protocol::EventClass::Dialogue,
             message: thinking,
@@ -191,7 +175,6 @@ async fn an_admitted_turn_band_paints_the_turn_time() {
     );
     apply_edit(
         &mut app,
-        &runtime,
         TranscriptEdit::ToolStepUpsert {
             message: unstamped_step(1, 1),
         },
@@ -234,6 +217,7 @@ fn render_grid(messages: &[TranscriptMessage], width: u16, height: u16) -> Strin
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,

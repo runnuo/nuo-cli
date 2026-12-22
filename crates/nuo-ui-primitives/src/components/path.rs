@@ -734,8 +734,8 @@ mod tests {
         );
         assert_eq!(fish_shorten_path("/usr/local/bin/nuo"), "/u/l/b/nuo");
         assert_eq!(
-            fish_shorten_path(".config/nuo/config.toml"),
-            ".c/n/config.toml"
+            fish_shorten_path(".config/nuo-cli/terminal.toml"),
+            ".c/n/terminal.toml"
         );
         assert_eq!(fish_shorten_path("main.rs"), "main.rs");
     }

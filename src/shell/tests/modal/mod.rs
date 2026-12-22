@@ -14,7 +14,7 @@ mod history;
 mod inspectors;
 mod models;
 mod paste;
+mod plugin_settings;
 mod queue;
 mod scenes;
 mod sessions;
-mod web_settings;

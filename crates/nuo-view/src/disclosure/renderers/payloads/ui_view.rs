@@ -6,20 +6,24 @@
 //! degradation to [`UiView::fallback`] for unknown node variants.
 
 use graticule_canvas::{Color, Line, Modifier, Span, Style};
-use nuo_protocol::{
-    PatchOp, ShellStream, StackDirection, UiKeyValue, UiListItem, UiNode, UiTone, UiTreeNode,
-    UiView,
-};
 use nuo_ui_primitives::Theme;
 use nuo_ui_primitives::syntax::Language;
+use nuo_ui_view::{
+    PatchOp, StackDirection, UiIntent, UiKeyValue, UiListItem, UiNode, UiTone, UiTreeNode, UiView,
+};
 use unicode_width::UnicodeWidthStr;
 
 use crate::disclosure::renderers::base::{RenderCtx, nonempty_wrapped};
-use crate::disclosure::renderers::payloads::draw_code_content;
+use crate::disclosure::renderers::payloads::{
+    draw_code_content, draw_command_content, draw_diff_content, emit_command_lines,
+    find_start_line_in_file,
+};
 use crate::model::selection::SelectionState;
 use crate::text_layout::{
     WrappedLine, block_selection_range, line_selection, line_spans, padded_tail, wrap_text,
 };
+use crate::tools::DiffCache;
+use crate::tools::shell_output::ShellOutput;
 
 fn tone_color(tone: UiTone, theme: &Theme) -> Color {
     match tone {
@@ -56,20 +60,33 @@ fn resolve_syntax_lang(lang: Option<&str>) -> Language {
 
 struct ViewDrawState<'a> {
     mi: usize,
+    message_id: u64,
     block_idx: usize,
     selection: &'a SelectionState,
     sel_range: Option<(usize, Option<usize>)>,
+    diff_cache: &'a mut DiffCache,
+    revealed: bool,
     byte_cursor: usize,
 }
 
 impl<'a> ViewDrawState<'a> {
-    fn new(mi: usize, block_idx: usize, selection: &'a SelectionState) -> Self {
+    fn new(
+        mi: usize,
+        message_id: u64,
+        block_idx: usize,
+        selection: &'a SelectionState,
+        diff_cache: &'a mut DiffCache,
+        revealed: bool,
+    ) -> Self {
         let sel_range = block_selection_range(selection, mi, block_idx);
         Self {
             mi,
+            message_id,
             block_idx,
             selection,
             sel_range,
+            diff_cache,
+            revealed,
             byte_cursor: 0,
         }
     }
@@ -80,13 +97,30 @@ impl<'a> ViewDrawState<'a> {
 pub(crate) fn draw_ui_view_content(
     ctx: &mut RenderCtx<'_, '_>,
     mi: usize,
+    message_id: u64,
     block_idx: usize,
     view: &UiView,
+    diff_cache: &mut DiffCache,
     selection: &SelectionState,
     indent: usize,
     inner_w: usize,
+    revealed: bool,
 ) {
-    let mut state = ViewDrawState::new(mi, block_idx, selection);
+    if !view.is_valid() {
+        let fallback = nuo_ui_view::bounded_fallback(view, nuo_ui_view::UI_VIEW_DEGRADED_BYTES);
+        emit_styled_text(
+            ctx,
+            &mut ViewDrawState::new(mi, message_id, block_idx, selection, diff_cache, revealed),
+            fallback,
+            Style::default()
+                .bg(ctx.theme.code_surface())
+                .fg(ctx.theme.text),
+            indent,
+            inner_w.max(1),
+        );
+        return;
+    }
+    let mut state = ViewDrawState::new(mi, message_id, block_idx, selection, diff_cache, revealed);
     render_node(
         ctx,
         &mut state,
@@ -327,6 +361,7 @@ fn render_node(
                 new,
                 *start_line,
                 warnings,
+                fallback,
                 indent,
                 inner_w,
             );
@@ -335,55 +370,40 @@ fn render_node(
             command,
             lines,
             exit,
+            termination,
             truncated,
             note,
             ..
         } => {
-            if !command.is_empty() {
-                emit_styled_text(
-                    ctx,
-                    state,
-                    &format!("$ {command}"),
-                    Style::default()
-                        .bg(bg)
-                        .fg(ctx.theme.heading())
-                        .add_modifier(Modifier::BOLD),
-                    indent,
-                    inner_w,
-                );
-            }
-            for line in lines {
-                let style = match line.stream {
-                    ShellStream::Out => base,
-                    ShellStream::Err => Style::default().bg(bg).fg(ctx.theme.err()),
-                };
-                emit_styled_text(ctx, state, &line.text, style, indent, inner_w);
-            }
-            if let Some(code) = exit {
-                let c = if *code == 0 {
-                    ctx.theme.ok()
-                } else {
-                    ctx.theme.err()
-                };
-                emit_styled_text(
-                    ctx,
-                    state,
-                    &format!("exit {code}"),
-                    Style::default().bg(bg).fg(c).add_modifier(Modifier::BOLD),
-                    indent,
-                    inner_w,
-                );
-            }
-            if *truncated {
-                emit_styled_text(
-                    ctx,
-                    state,
-                    note.as_deref().unwrap_or("[truncated]"),
-                    Style::default().bg(bg).fg(ctx.theme.warn()),
-                    indent,
-                    inner_w,
-                );
-            }
+            let synthetic = nuo_protocol::ToolOutput::Shell {
+                command: command.clone(),
+                stdout: String::new(),
+                stderr: String::new(),
+                lines: lines
+                    .iter()
+                    .map(|l| nuo_protocol::ShellLine {
+                        stream: l.stream,
+                        text: l.text.clone(),
+                    })
+                    .collect(),
+                exit: *exit,
+                truncated: *truncated,
+                truncated_note: note.clone(),
+                termination: *termination,
+                detached_job_id: None,
+            };
+            let shell_view = ShellOutput::derive(fallback, Some(&synthetic));
+            draw_command_content(
+                ctx,
+                state.mi,
+                state.block_idx,
+                &shell_view,
+                command,
+                state.selection,
+                indent,
+                inner_w,
+                state.revealed,
+            );
         }
         UiNode::Table {
             columns,
@@ -440,6 +460,56 @@ fn render_node(
                 inner_w,
             );
         }
+        UiNode::Image {
+            mime,
+            alt,
+            bytes_len,
+            ..
+        } => {
+            let mut spans = vec![Span::styled(
+                format!("[{mime}]"),
+                Style::default()
+                    .bg(bg)
+                    .fg(ctx.theme.info())
+                    .add_modifier(Modifier::BOLD),
+            )];
+            if let Some(bytes) = bytes_len {
+                spans.push(Span::styled(format!(" {bytes} B"), muted));
+            }
+            if let Some(alt) = alt
+                && !alt.is_empty()
+            {
+                spans.push(Span::styled(format!("  {alt}"), base));
+            }
+            emit_spans_row(ctx, spans, indent);
+        }
+        UiNode::Progress {
+            message,
+            current,
+            total,
+            ..
+        } => {
+            let mut spans = Vec::new();
+            if let (Some(cur), Some(tot)) = (current, total)
+                && *tot > 0
+            {
+                let pct = (cur.saturating_mul(100) / tot).min(100);
+                spans.push(Span::styled(
+                    format!("[{pct}%] "),
+                    Style::default()
+                        .bg(bg)
+                        .fg(ctx.theme.info())
+                        .add_modifier(Modifier::BOLD),
+                ));
+                spans.push(Span::styled(format!("{cur}/{tot} "), muted));
+            }
+            if !message.is_empty() {
+                spans.push(Span::styled(message.clone(), base));
+            }
+            if !spans.is_empty() {
+                emit_spans_row(ctx, spans, indent);
+            }
+        }
         UiNode::Unknown => {
             emit_styled_text(
                 ctx,
@@ -478,67 +548,55 @@ fn render_diff(
     ctx: &mut RenderCtx<'_, '_>,
     state: &mut ViewDrawState<'_>,
     path: &str,
-    op: &PatchOp,
+    _op: &PatchOp,
     old: &str,
     new: &str,
     start_line: usize,
     warnings: &[String],
+    fallback: &str,
     indent: usize,
     inner_w: usize,
 ) {
-    let bg = ctx.theme.code_surface();
-    let (tag, color) = match op {
-        PatchOp::Create => ("CREATE", ctx.theme.ok()),
-        PatchOp::Edit => ("EDIT", ctx.theme.info()),
-        PatchOp::Delete => ("DELETE", ctx.theme.err()),
-    };
-    let loc = if start_line > 0 {
-        format!("{path}:{start_line}")
-    } else {
-        path.to_string()
-    };
-    emit_spans_row(
-        ctx,
-        vec![
-            Span::styled(
-                format!("[{tag}] "),
-                Style::default()
-                    .bg(bg)
-                    .fg(color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(loc, Style::default().bg(bg).fg(ctx.theme.text)),
-        ],
-        indent,
-    );
-
-    let diff = similar::TextDiff::from_lines(old, new);
-    for change in diff.iter_all_changes() {
-        let (sign, fg) = match change.tag() {
-            similar::ChangeTag::Delete => ("- ", ctx.theme.err()),
-            similar::ChangeTag::Insert => ("+ ", ctx.theme.ok()),
-            similar::ChangeTag::Equal => ("  ", ctx.theme.muted()),
-        };
-        let text = format!("{sign}{}", change.value().trim_end_matches(['\r', '\n']));
-        emit_styled_text(
+    let lang = Language::from_path(path);
+    let mut start = start_line;
+    if start == 0
+        && let Some(resolved) = find_start_line_in_file(path, ctx.workspace_root, old, new)
+    {
+        start = resolved;
+    }
+    let hunks = state.diff_cache.patch(state.message_id, old, new, start);
+    for warning in warnings {
+        let text = format!("Warning: {warning}");
+        let bg = ctx.theme.code_surface();
+        let style = Style::default().bg(bg).fg(ctx.theme.warn());
+        let _ = emit_command_lines(
             ctx,
-            state,
-            &text,
-            Style::default().bg(bg).fg(fg),
+            state.mi,
+            state.block_idx,
             indent,
-            inner_w,
+            inner_w.max(1),
+            Style::default().bg(bg),
+            state.sel_range,
+            &text,
+            style,
+            0,
         );
     }
-
-    for w in warnings {
-        emit_styled_text(
+    if hunks.is_empty() && !fallback.trim().is_empty() {
+        draw_code_content(
             ctx,
-            state,
-            &format!("Warning: {w}"),
-            Style::default().bg(bg).fg(ctx.theme.warn()),
+            state.mi,
+            state.block_idx,
+            fallback,
+            1,
+            None,
+            Language::Plain,
+            state.selection,
             indent,
             inner_w,
         );
+    } else {
+        draw_diff_content(ctx, hunks.as_ref(), indent, inner_w, lang);
     }
 }
 
@@ -693,6 +751,35 @@ fn render_list(
                 inner_w.saturating_sub(2).max(1),
             );
         }
+        if let Some(intent) = &item.intent {
+            let hint = match intent {
+                UiIntent::OpenUrl { url } => {
+                    let already_shown = item.label.contains(url)
+                        || item.detail.as_deref().is_some_and(|d| d.contains(url));
+                    (!already_shown).then(|| format!("↗ {url}"))
+                }
+                UiIntent::OpenFile { path, line } => {
+                    let target = match line {
+                        Some(l) => format!("{path}:{l}"),
+                        None => path.clone(),
+                    };
+                    let already_shown = item.label.contains(&target)
+                        || item.detail.as_deref().is_some_and(|d| d.contains(&target));
+                    (!already_shown).then(|| format!("↗ {target}"))
+                }
+                UiIntent::Copy { .. } => None,
+            };
+            if let Some(hint) = hint {
+                emit_styled_text(
+                    ctx,
+                    state,
+                    &hint,
+                    muted,
+                    indent + 2,
+                    inner_w.saturating_sub(2).max(1),
+                );
+            }
+        }
     }
     if truncated {
         emit_styled_text(
@@ -710,7 +797,7 @@ fn render_list(
 mod tests {
     use super::*;
     use graticule_canvas::{CellGrid, Damage, Rect};
-    use nuo_protocol::{UiTab, UiTerminalLine};
+    use nuo_ui_view::{ShellStream, UiTab, UiTerminalLine};
 
     fn render_to_lines_and_regions(view: &UiView, width: u16, height: u16) -> (Vec<String>, usize) {
         let area = Rect::new(0, 0, width, height);
@@ -737,14 +824,18 @@ mod tests {
             &mut wrap,
             &time_format,
         );
+        let mut diff_cache = DiffCache::default();
         draw_ui_view_content(
             &mut ctx,
             0,
+            0,
             1,
             view,
+            &mut diff_cache,
             &selection,
             2,
             (width as usize).saturating_sub(2),
+            false,
         );
         let lines = (0..y)
             .map(|row| {
@@ -756,6 +847,42 @@ mod tests {
             })
             .collect();
         (lines, layout_map.regions().len())
+    }
+
+    #[test]
+    fn conformance_fixtures_render_without_panicking_and_unknown_uses_fallback() {
+        for raw in nuo_ui_view::CONFORMANCE_FIXTURES {
+            let view: UiView = serde_json::from_str(raw).expect("fixture parses");
+            let (lines, _) = render_to_lines_and_regions(&view, 80, 120);
+            let joined = lines.join("\n");
+            assert!(!joined.trim().is_empty(), "fixture must paint rows");
+            if !view.is_valid() {
+                panic!("conformance fixture must be within the bounded contract");
+            }
+            if matches!(view.root, UiNode::Unknown) {
+                assert!(
+                    joined.contains(&view.fallback),
+                    "unknown node must degrade to fallback: {joined}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_view_degrades_to_bounded_fallback() {
+        let mut node = UiNode::text("leaf", "deep");
+        for i in 0..(nuo_ui_view::UI_VIEW_MAX_DEPTH + 4) {
+            node = UiNode::Stack {
+                id: format!("s{i}"),
+                direction: Default::default(),
+                children: vec![node],
+            };
+        }
+        let view = UiView::new(node, "degraded fallback");
+        assert!(!view.is_valid());
+        let (lines, regions) = render_to_lines_and_regions(&view, 80, 20);
+        assert!(lines.join("\n").contains("degraded fallback"));
+        assert!(regions > 0, "fallback rows remain selectable");
     }
 
     #[test]
@@ -777,7 +904,8 @@ mod tests {
                             stream: ShellStream::Out,
                             text: "hi".into(),
                         }],
-                        exit: Some(0),
+                        exit: Some(1),
+                        termination: Default::default(),
                         truncated: false,
                         note: None,
                     },
@@ -812,7 +940,7 @@ mod tests {
         assert!(joined.contains("Symbol"));
         assert!(joined.contains("main"));
         assert!(joined.contains("$ echo hi"));
-        assert!(joined.contains("exit 0"));
+        assert!(joined.contains("exit 1 (general error)"));
         assert!(joined.contains("lib.rs"));
         assert!(joined.contains("[x] item"));
         assert!(joined.contains("[Tab1]"));

@@ -1,0 +1,269 @@
+//! Characterization tests for the synchronous response translator.
+//!
+//! These pin what the translator *emits* (the mutation sequence) before the
+//! applier runs, so a structural change in how translation is owned cannot
+//! silently alter wire semantics.
+
+use std::sync::Arc;
+
+use nuo_protocol::{
+    AgentResponse, ConnectStatus, RoundEvent, RoundScope, ThreadPhase, ThreadPhaseUpdate,
+};
+
+use crate::shell::event_loop::AppMutation;
+use crate::shell::event_loop::mutations::{ChromeEdit, TranscriptEdit};
+use nuo_view::phase::Phase;
+
+use super::{TranslateFacts, TranslatorInit, TranslatorState};
+
+fn state_with(init: TranslatorInit) -> TranslatorState {
+    TranslatorState::new(Arc::new(nuo_view::tui_config::TuiConfig::default()), init)
+}
+
+fn state() -> TranslatorState {
+    state_with(TranslatorInit::default())
+}
+
+fn facts_for(viewed_session_id: &'static str) -> TranslateFacts<'static> {
+    TranslateFacts {
+        viewed_session_id,
+        awaiting_oauth_add: false,
+    }
+}
+
+fn session_round(thread_id: &str, event: RoundEvent) -> AgentResponse {
+    AgentResponse::Round {
+        thread_id: thread_id.to_string(),
+        scope: RoundScope::Session { event },
+    }
+}
+
+#[test]
+fn a_steer_miss_becomes_the_composer_restore_mutation() {
+    let mut state = state();
+    state.handle(
+        session_round(
+            "t1",
+            RoundEvent::SteerUnavailable {
+                input_id: "in-1".to_string(),
+            },
+        ),
+        &facts_for("t1"),
+    );
+    let out = state.take_outbox();
+    assert_eq!(out.len(), 1);
+    assert!(matches!(
+        &out[0],
+        AppMutation::SteerMissed { session_id, input_id }
+            if session_id == "t1" && input_id == "in-1"
+    ));
+    assert!(
+        state.take_outbox().is_empty(),
+        "take_outbox drains: a mutation is applied exactly once"
+    );
+}
+
+#[test]
+fn a_stream_delta_emits_the_phase_then_the_transcript_edit() {
+    let mut state = state();
+    // A turn-scoped delta carries its position; `transcript_turn` is 1-indexed
+    // over the wire's 0-indexed turn.
+    state.handle(
+        AgentResponse::Round {
+            thread_id: "t1".to_string(),
+            scope: RoundScope::Turn {
+                context: nuo_protocol::TurnContext::new(3, 0, 1_234),
+                event: RoundEvent::StreamDelta("tok".to_string()),
+            },
+        },
+        &facts_for("t1"),
+    );
+    let out = state.take_outbox();
+    assert_eq!(out.len(), 2, "phase first, then the transcript edit");
+    assert!(matches!(
+        &out[0],
+        AppMutation::ChromeEdit {
+            thread_id: Some(thread),
+            edit: ChromeEdit::PhaseOnly(Some(Phase::Answering)),
+        } if thread == "t1"
+    ));
+    assert!(matches!(
+        &out[1],
+        AppMutation::Transcript {
+            thread_id: Some(thread),
+            edit: TranscriptEdit::StreamTextDelta {
+                round: Some(3),
+                turn: Some(1),
+                delta,
+                ..
+            },
+        } if thread == "t1" && delta == "tok"
+    ));
+}
+
+#[test]
+fn a_session_switch_retires_the_previous_threads_trailing_frames() {
+    let mut state = state();
+    state.handle(
+        AgentResponse::ConversationCleared {
+            previous_id: "old".to_string(),
+            thread_id: "new".to_string(),
+        },
+        &facts_for("new"),
+    );
+    let cleared = state.take_outbox();
+    assert_eq!(
+        cleared.len(),
+        4,
+        "Clear, SetRoundCount, ClearContextTokens and LiveSession, in that order"
+    );
+    assert!(matches!(
+        cleared[0],
+        AppMutation::Transcript {
+            edit: TranscriptEdit::Clear,
+            ..
+        }
+    ));
+    assert!(matches!(
+        cleared[3],
+        AppMutation::LiveSession { ref previous_id, ref next_id }
+            if previous_id == "old" && next_id == "new"
+    ));
+
+    // Trailing frames from the retired generation are dropped.
+    state.handle(
+        session_round(
+            "old",
+            RoundEvent::SteerUnavailable {
+                input_id: "late".to_string(),
+            },
+        ),
+        &facts_for("new"),
+    );
+    assert!(state.take_outbox().is_empty());
+
+    // The new live session's frames are delivered.
+    state.handle(
+        session_round(
+            "new",
+            RoundEvent::SteerUnavailable {
+                input_id: "live".to_string(),
+            },
+        ),
+        &facts_for("new"),
+    );
+    assert_eq!(state.take_outbox().len(), 1);
+}
+
+#[test]
+fn the_oauth_add_flow_suppresses_the_duplicate_transcript_disclosure() {
+    let pending = || {
+        AgentResponse::ConnectStatus(ConnectStatus::Pending {
+            provider: "acme".to_string(),
+            // An empty URL keeps the browser launcher out of the test.
+            url: String::new(),
+            user_code: String::new(),
+            message: "finish in the browser".to_string(),
+        })
+    };
+
+    let mut in_add_flow = state();
+    in_add_flow.handle(
+        pending(),
+        &TranslateFacts {
+            viewed_session_id: "t1",
+            awaiting_oauth_add: true,
+        },
+    );
+    let out = in_add_flow.take_outbox();
+    assert_eq!(
+        out.len(),
+        1,
+        "the add-flow modal already shows the URL; the transcript notice is suppressed"
+    );
+    assert!(matches!(&out[0], AppMutation::Oauth(_)));
+
+    let mut reconnect = state();
+    reconnect.handle(pending(), &facts_for("t1"));
+    let out = reconnect.take_outbox();
+    assert_eq!(
+        out.len(),
+        2,
+        "the reconnect flow discloses the URL in the transcript"
+    );
+    assert!(matches!(&out[0], AppMutation::Oauth(_)));
+    assert!(matches!(&out[1], AppMutation::NoticeDisclosure(_)));
+}
+
+#[test]
+fn on_demand_replies_are_scoped_to_the_viewed_session() {
+    let report = || AgentResponse::TokenUsageReport {
+        thread_id: "t1".to_string(),
+        report: Default::default(),
+    };
+    let mut state = state();
+    state.handle(report(), &facts_for("t2"));
+    assert!(
+        state.take_outbox().is_empty(),
+        "a reply that raced a session switch must not populate the modal"
+    );
+    state.handle(report(), &facts_for("t1"));
+    assert_eq!(state.take_outbox().len(), 1);
+}
+
+#[test]
+fn the_init_seeds_the_live_sessions_attribution() {
+    let mut state = state_with(TranslatorInit {
+        provider: "acme".to_string(),
+        model: "acme-1".to_string(),
+        round_count: 4,
+        live_session: "s1".to_string(),
+    });
+    state.handle(
+        session_round("s1", RoundEvent::Text("hello".to_string())),
+        &facts_for("s1"),
+    );
+    let out = state.take_outbox();
+    let message = out
+        .iter()
+        .find_map(|mutation| match mutation {
+            AppMutation::Transcript {
+                edit: TranscriptEdit::Append { message, .. },
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .expect("a Text event appends a transcript row");
+    assert_eq!(message.raw, "hello");
+    assert_eq!(message.provider.as_deref(), Some("acme"));
+    assert_eq!(message.model.as_deref(), Some("acme-1"));
+}
+
+#[test]
+fn a_server_exit_becomes_the_quit_mutation() {
+    let mut state = state();
+    state.handle(AgentResponse::Exit, &facts_for("t1"));
+    let out = state.take_outbox();
+    assert!(matches!(out.as_slice(), [AppMutation::Quit]));
+}
+
+#[test]
+fn a_thread_phase_update_is_projected_as_a_session_phase() {
+    let mut state = state();
+    state.handle(
+        AgentResponse::ThreadPhase(ThreadPhaseUpdate {
+            thread_id: "t1".to_string(),
+            phase: ThreadPhase::Ready,
+        }),
+        &facts_for("t1"),
+    );
+    let out = state.take_outbox();
+    assert_eq!(out.len(), 1);
+    assert!(matches!(
+        &out[0],
+        AppMutation::SessionPhase {
+            thread_id: Some(thread),
+            phase: ThreadPhase::Ready,
+        } if thread == "t1"
+    ));
+}

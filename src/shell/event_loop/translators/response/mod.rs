@@ -1,15 +1,26 @@
-//! Response translator: translates wire AgentResponse stream into AppMutations.
+//! Response translator: turns the wire `AgentResponse` stream into
+//! [`AppMutation`]s.
+//!
+//! Translation is a **pure, synchronous state machine** owned by the event
+//! loop. It holds only per-connection protocol-fold state (the current
+//! attribution, the per-thread harness cache, the live session id, generation
+//! bookkeeping) and appends `AppMutation`s to its outbox. The loop drains the
+//! outbox and applies it in the same pass, so there is no task boundary, no
+//! channel, and no cross-task wakeup protocol: the single-writer invariant is
+//! structural rather than enforced by a queue.
+//!
+//! Everything the translator needs to know about the *application* (which
+//! session the user is viewing, whether the OAuth add-flow modal is open)
+//! arrives as [`TranslateFacts`], read from `App` at translation time by the
+//! loop — the loop is the only `App` reader, so these facts need no mirror.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
-use tokio::sync::mpsc;
 
-use crate::shell::{STREAM_FRAME_INTERVAL, event_loop, is_coalescible_stream_update};
 use nuo_protocol::{AgentResponse, LoopStatus};
 
-/// Translator-side alias for the mutation type (formerly a `use` inside the
-/// event loop).
+use crate::shell::event_loop;
+
+/// Translator-side alias for the mutation type.
 type M = event_loop::mutations::AppMutation;
 /// Translator-side alias for the transcript edit type.
 type E = event_loop::mutations::TranscriptEdit;
@@ -22,15 +33,36 @@ mod round;
 mod session;
 mod tool;
 
-pub struct ResponseTranslatorConfig {
-    pub rx: mpsc::Receiver<AgentResponse>,
-    pub runtime: event_loop::UiRuntime,
-    pub link_lost: crate::shell::client::LinkLostMarker,
-    pub tui_config: Arc<nuo_view::tui_config::TuiConfig>,
-    pub initial_provider: String,
-    pub initial_model: String,
-    pub initial_round_count: u64,
-    pub live_session: String,
+#[cfg(test)]
+mod tests;
+
+/// The application facts the loop hands to the translator at translation
+/// time. The loop reads `App` for these (it is the sole `App` owner), so they
+/// are always the current values — never a frame-stale mirror.
+pub(crate) struct TranslateFacts<'a> {
+    /// The session the user is viewing right now. On-demand replies are
+    /// scoped against it so a reply that raced a session switch cannot
+    /// populate the wrong modal.
+    pub(crate) viewed_session_id: &'a str,
+    /// Whether the OAuth add-flow modal is open: it already shows the pending
+    /// connect URL, so only the reconnect flow also discloses it in the
+    /// transcript.
+    pub(crate) awaiting_oauth_add: bool,
+}
+
+/// The initial per-connection translation facts.
+///
+/// A supervisor-handled link starts [`TranslatorInit::default`]: the server's
+/// own frames (`ThreadSnapshot`, `ProviderSwitched`, …) supply the facts, and
+/// the translator starts empty exactly as the old per-connection translator
+/// task did. The unsupervised attach path seeds the provider/model/round count
+/// it already knows from the subscribe handshake.
+#[derive(Default)]
+pub(crate) struct TranslatorInit {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) round_count: u64,
+    pub(crate) live_session: String,
 }
 
 /// Per-thread translator state so multiple subscribed threads can stream
@@ -71,8 +103,8 @@ impl ThreadTranslatorState {
     }
 }
 
-/// Long-lived translator state, moved out of the `tokio::spawn` body.
-struct TranslatorState {
+/// Long-lived per-connection translator state, owned by the event loop.
+pub(crate) struct TranslatorState {
     /// Fallback attribution for global/un-scoped responses.
     current_provider: String,
     current_model: String,
@@ -87,10 +119,10 @@ struct TranslatorState {
     /// `[INV-INSTANCE-03]`: per-thread active generation (`0` = retired
     /// by an in-place re-key, `>= 1` = active). Replaces `SessionGate`.
     thread_generations: std::collections::HashMap<String, u64>,
-    mutations: event_loop::mutations::MutationSink,
+    /// Mutations produced by the current frame, drained by the loop and
+    /// applied in the same pass.
+    outbox: Vec<M>,
     tui_config: Arc<nuo_view::tui_config::TuiConfig>,
-    awaiting_oauth_add: Arc<std::sync::atomic::AtomicBool>,
-    viewed_session_id: Arc<tokio::sync::Mutex<Option<String>>>,
 }
 
 /// Turn position and send time carried by a turn-scoped round event.
@@ -101,110 +133,6 @@ struct TurnCtx {
     turn_sent_at: Option<u64>,
 }
 
-pub(crate) fn spawn_response_translator(config: ResponseTranslatorConfig) {
-    let ResponseTranslatorConfig {
-        mut rx,
-        runtime,
-        link_lost,
-        tui_config,
-        initial_provider,
-        initial_model,
-        initial_round_count,
-        live_session,
-    } = config;
-
-    let mutations = runtime.mutations.clone();
-    let link_lost_for_reader = link_lost.clone();
-    let dirty_clone = runtime.dirty.clone();
-    let dirty_notify_clone = runtime.dirty_notify.clone();
-    let ir_clone = runtime.is_responding.clone();
-    let awaiting_oauth_add_clone = runtime.awaiting_oauth_add.clone();
-    let viewed_session_id_clone = runtime.viewed_session_id.clone();
-    let tui_config_clone = tui_config.clone();
-    let live_session_for_translator = live_session.clone();
-    let initial_provider_for_translator = initial_provider.clone();
-    let initial_model_for_translator = initial_model.clone();
-
-    tokio::spawn(async move {
-        // Turn position and send time ride each turn-scoped event
-        // (`RoundScope::Turn`); the translator keeps no per-session
-        // position or timestamp map. A mid-stream attach is
-        // therefore as correct as a client that observed `TurnStarted`.
-        let mut initial_threads = std::collections::HashMap::new();
-        if !live_session_for_translator.is_empty() {
-            initial_threads.insert(
-                live_session_for_translator.clone(),
-                ThreadTranslatorState::new(
-                    initial_provider_for_translator.clone(),
-                    initial_model_for_translator.clone(),
-                    initial_round_count,
-                ),
-            );
-        }
-        let mut state = TranslatorState {
-            current_provider: initial_provider_for_translator.clone(),
-            current_model: initial_model_for_translator.clone(),
-            current_effort: None,
-            current_thinking: None,
-            threads: initial_threads,
-            live_session: live_session_for_translator.clone(),
-            thread_generations: std::collections::HashMap::new(),
-            mutations,
-            tui_config: tui_config_clone,
-            awaiting_oauth_add: awaiting_oauth_add_clone,
-            viewed_session_id: viewed_session_id_clone,
-        };
-
-        // High-frequency deltas are coalesced at the translator, not dropped:
-        // the first delta wakes the loop immediately, later deltas within the
-        // frame budget schedule exactly one trailing wake. The loop itself also
-        // enforces the same budget, so a burst of non-stream events cannot turn
-        // into a repaint storm.
-        let mut last_stream_wakeup: Option<Instant> = None;
-        let stream_wakeup_scheduled = Arc::new(AtomicBool::new(false));
-
-        while let Some(resp) = rx.recv().await {
-            dirty_clone.store(true, Ordering::Release);
-
-            let now = Instant::now();
-            let coalescible =
-                is_coalescible_stream_update(&resp) && ir_clone.load(Ordering::SeqCst);
-            let due = !coalescible
-                || last_stream_wakeup
-                    .is_none_or(|last| now.duration_since(last) >= STREAM_FRAME_INTERVAL);
-            if due {
-                last_stream_wakeup = Some(now);
-                dirty_notify_clone.notify_one();
-            } else if !stream_wakeup_scheduled.swap(true, Ordering::AcqRel) {
-                let wait = last_stream_wakeup
-                    .map(|last| STREAM_FRAME_INTERVAL.saturating_sub(now.duration_since(last)))
-                    .unwrap_or(STREAM_FRAME_INTERVAL);
-                let notify = dirty_notify_clone.clone();
-                let scheduled = Arc::clone(&stream_wakeup_scheduled);
-                tokio::spawn(async move {
-                    tokio::time::sleep(wait).await;
-                    scheduled.store(false, Ordering::Release);
-                    notify.notify_one();
-                });
-            }
-            state.handle(resp).await;
-        }
-        // The response stream ended. Only a *transport* failure is a
-        // fault: the reader records that case with its real error, so the
-        // disclosure names what actually happened instead of guessing
-        //. A clean close is a server instruction — `Exit`
-        // already delivered that, and inventing a fault here would
-        // contradict it.
-        let transport_failure = link_lost_for_reader
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(reason) = transport_failure {
-            state.mutations.send(M::LinkLost { reason }).await;
-        }
-    });
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -213,6 +141,44 @@ fn now_ms() -> u64 {
 }
 
 impl TranslatorState {
+    pub(crate) fn new(
+        tui_config: Arc<nuo_view::tui_config::TuiConfig>,
+        init: TranslatorInit,
+    ) -> Self {
+        let mut threads = std::collections::HashMap::new();
+        if !init.live_session.is_empty() {
+            threads.insert(
+                init.live_session.clone(),
+                ThreadTranslatorState::new(
+                    init.provider.clone(),
+                    init.model.clone(),
+                    init.round_count,
+                ),
+            );
+        }
+        Self {
+            current_provider: init.provider,
+            current_model: init.model,
+            current_effort: None,
+            current_thinking: None,
+            threads,
+            live_session: init.live_session,
+            thread_generations: std::collections::HashMap::new(),
+            outbox: Vec::new(),
+            tui_config,
+        }
+    }
+
+    /// Take everything produced since the last drain, preserving order.
+    pub(crate) fn take_outbox(&mut self) -> Vec<M> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Record one mutation for the loop to apply in this pass.
+    fn emit(&mut self, mutation: M) {
+        self.outbox.push(mutation);
+    }
+
     fn thread_mut(&mut self, thread_id: &str) -> &mut ThreadTranslatorState {
         let default_provider = self.current_provider.clone();
         let default_model = self.current_model.clone();
@@ -240,32 +206,28 @@ impl TranslatorState {
         self.current_effort.clone()
     }
 
-    async fn transcript(&self, thread_id: &str, edit: E) {
-        self.mutations
-            .send(M::Transcript {
-                thread_id: Some(thread_id.to_string()),
-                edit,
-            })
-            .await;
+    fn transcript(&mut self, thread_id: &str, edit: E) {
+        self.emit(M::Transcript {
+            thread_id: Some(thread_id.to_string()),
+            edit,
+        });
     }
 
-    async fn chrome(&self, thread_id: &str, edit: event_loop::mutations::ChromeEdit) {
-        self.mutations
-            .send(M::ChromeEdit {
-                thread_id: Some(thread_id.to_string()),
-                edit,
-            })
-            .await;
+    fn chrome(&mut self, thread_id: &str, edit: event_loop::mutations::ChromeEdit) {
+        self.emit(M::ChromeEdit {
+            thread_id: Some(thread_id.to_string()),
+            edit,
+        });
     }
 
     /// Route one wire response to its event-family handler.
-    async fn handle(&mut self, resp: AgentResponse) {
+    pub(crate) fn handle(&mut self, resp: AgentResponse, facts: &TranslateFacts<'_>) {
         match resp {
-            AgentResponse::Round { thread_id, scope } => self.handle_round(thread_id, scope).await,
+            AgentResponse::Round { thread_id, scope } => self.handle_round(thread_id, scope),
             AgentResponse::ConversationCleared { .. }
             | AgentResponse::ConversationReplaced { .. }
             | AgentResponse::ThreadSnapshot(_)
-            | AgentResponse::ThreadSubscribed { .. } => self.handle_thread_hydration(resp).await,
+            | AgentResponse::ThreadSubscribed { .. } => self.handle_thread_hydration(resp),
             AgentResponse::InputHistory(_)
             | AgentResponse::HistorySearch(_)
             | AgentResponse::ThreadsOverview(_)
@@ -281,7 +243,7 @@ impl TranslatorState {
             | AgentResponse::UsageStatsReport { .. }
             | AgentResponse::ComposerCompletions { .. }
             | AgentResponse::ThreadContext(_)
-            | AgentResponse::ThreadPhase(_) => self.handle_thread_metadata(resp).await,
+            | AgentResponse::ThreadPhase(_) => self.handle_thread_metadata(resp, facts),
             AgentResponse::RouteSettings { .. }
             | AgentResponse::PermissionsCleared
             | AgentResponse::ProviderKeys(_)
@@ -289,14 +251,14 @@ impl TranslatorState {
             | AgentResponse::ProviderSwitched { .. }
             | AgentResponse::ProviderQuotas(_)
             | AgentResponse::ConnectStatus(_)
-            | AgentResponse::StateDelta(_) => self.handle_provider_state(resp).await,
+            | AgentResponse::StateDelta(_) => self.handle_provider_state(resp, facts),
             AgentResponse::Error(_)
             | AgentResponse::TuiLayoutUpdated(_)
             | AgentResponse::TuiColorSchemeUpdated { .. }
-            | AgentResponse::WebSearchConfigSnapshot(_)
-            | AgentResponse::WebSearchConfigUpdated(_)
+            | AgentResponse::PluginConfigSnapshot(_)
+            | AgentResponse::PluginConfigUpdated(_)
             | AgentResponse::CopyToClipboard { .. }
-            | AgentResponse::Exit => self.handle_notice_and_client_ops(resp).await,
+            | AgentResponse::Exit => self.handle_notice_and_client_ops(resp),
         }
     }
 }

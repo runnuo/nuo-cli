@@ -30,7 +30,6 @@ fn disclose(
 ) {
     apply(
         app,
-        &runtime(),
         AppMutation::NoticeDisclosure(crate::shell::app::notice_catalog::RenderedNotice::for_test(
             severity, topic, text,
         )),

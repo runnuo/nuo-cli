@@ -24,7 +24,7 @@
 //!
 //! # Shape
 //!
-//! One JSON file per thread under `$XDG_STATE_HOME/nuo/drafts/`. Not one map for
+//! One JSON file per thread under `$XDG_STATE_HOME/nuo-cli/drafts/`. Not one map for
 //! everything: two `nuo` instances in different projects never rewrite each
 //! other's entries, deleting a draft is an `unlink` rather than a merge rule,
 //! and a truncated file costs exactly one draft instead of all of them.

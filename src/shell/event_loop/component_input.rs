@@ -293,35 +293,23 @@ fn handle_config_dropdown(app: &mut App, event: &Event) -> Option<input::InputAc
         }
         DropdownEventOutcome::Confirmed(payload) => {
             let ctx = dropdown.context.as_deref().unwrap_or("");
-            let revision = app
-                .surfaces
-                .websearch_config
-                .as_ref()
-                .map(|config| config.revision);
-            match ctx {
-                "websearch_provider" => {
-                    if let (Some(revision), Ok(provider)) = (revision, payload.parse()) {
-                        app.send_intent(nuo_protocol::AgentRequest::UpdateWebSearchConfig(
-                            Box::new(nuo_protocol::WebConfigUpdate {
-                                expected_revision: revision,
-                                provider: Some(provider),
-                                ..Default::default()
-                            }),
-                        ));
-                    }
-                }
-                "websearch_reader" => {
-                    if let (Some(revision), Ok(reader)) = (revision, payload.parse()) {
-                        app.send_intent(nuo_protocol::AgentRequest::UpdateWebSearchConfig(
-                            Box::new(nuo_protocol::WebConfigUpdate {
-                                expected_revision: revision,
-                                reader: Some(reader),
-                                ..Default::default()
-                            }),
-                        ));
-                    }
-                }
-                _ => {}
+            if let Some((plugin, field_id)) = ctx
+                .strip_prefix("plugin_config:")
+                .and_then(|rest| rest.split_once(':'))
+                && let Some(revision) = app
+                    .surfaces
+                    .plugin_configs
+                    .iter()
+                    .find(|view| view.plugin_id == plugin)
+                    .map(|view| view.revision)
+            {
+                super::actions::config::send_plugin_value(
+                    app,
+                    plugin,
+                    revision,
+                    field_id,
+                    serde_json::Value::String(payload),
+                );
             }
             app.surfaces.config_dropdown = None;
             Some(input::InputAction::None)

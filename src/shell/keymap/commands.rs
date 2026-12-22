@@ -15,7 +15,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Safe,
-        description: "Open unified command palette (Alt-k)",
+        description: "Search every verb of the surface you are on",
     },
     CommandSpec {
         id: CommandId::CancelOrBack,
@@ -41,7 +41,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_thread,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Safe,
-        description: "Cross between the composer and the transcript (peer planes)",
+        description: "Move the keyboard between the composer and the transcript",
     },
     CommandSpec {
         id: CommandId::InterruptTask,
@@ -54,7 +54,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_running,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Cautious,
-        description: "Interrupt currently executing turn / task",
+        description: "Stop the running turn; the thread is kept",
     },
     CommandSpec {
         id: CommandId::Quit,
@@ -67,7 +67,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Exit client gracefully (Detach without killing thread)",
+        description: "Detach the client; the thread keeps running",
     },
     CommandSpec {
         id: CommandId::CloseTab,
@@ -80,7 +80,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Close active tab (Detaches thread if attached)",
+        description: "Close the tab; an attached thread keeps running",
     },
     CommandSpec {
         id: CommandId::NewThread,
@@ -96,7 +96,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Start a fresh thread in a new tab (Alt-t / /new)",
+        description: "Start a fresh thread in a new tab",
     },
     CommandSpec {
         id: CommandId::SwitchTab,
@@ -114,7 +114,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Jump to a tab by ordinal index (Alt-1..9)",
+        description: "Jump to a tab by its ordinal",
     },
     CommandSpec {
         id: CommandId::TabHistoryBack,
@@ -127,7 +127,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Step back through this tab's scene history (Alt-[)",
+        description: "Step back through this tab's scenes",
     },
     CommandSpec {
         id: CommandId::TabHistoryForward,
@@ -140,7 +140,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Step forward through this tab's scene history (Alt-])",
+        description: "Step forward through this tab's scenes",
     },
     CommandSpec {
         id: CommandId::OpenHelp,
@@ -153,7 +153,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L3Reference,
         danger: DangerLevel::Safe,
-        description: "Show what the keys do right now; → lists every shortcut (F1 / Alt-h)",
+        description: "Show what the keys do right now, or list every shortcut",
     },
     CommandSpec {
         id: CommandId::OpenHelpReference,
@@ -166,7 +166,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_help_reference,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Open the complete shortcut reference (→ from the Help card)",
+        description: "Open the complete shortcut reference",
     },
     CommandSpec {
         id: CommandId::KillThread,
@@ -227,7 +227,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Review every notice, warning and error the client has surfaced (Alt-o / /notices)",
+        description: "Review every notice, warning and error the client has raised",
     },
     // Session & Composer Controls
     CommandSpec {
@@ -320,7 +320,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Open or focus session dashboard tab (Alt-0)",
+        description: "Open or focus the session dashboard tab",
     },
     CommandSpec {
         id: CommandId::NavigateSettings,
@@ -333,7 +333,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Open application and appearance settings tab (Alt-,)",
+        description: "Open the application and appearance settings tab",
     },
     CommandSpec {
         id: CommandId::OpenQueue,
@@ -450,7 +450,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Inspect and configure session tool capability pool",
+        description: "Choose which tools this session offers",
     },
     CommandSpec {
         id: CommandId::OpenMcp,
@@ -489,7 +489,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Review and revoke cached tool execution rules",
+        description: "Review and revoke the rules that allow tool calls",
     },
     CommandSpec {
         id: CommandId::OpenUsage,
@@ -528,7 +528,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "View DAG tree of session rounds and turns",
+        description: "View the session's rounds and turns as a tree",
     },
     CommandSpec {
         id: CommandId::ForkThread,
@@ -541,7 +541,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Fork current thread into a new sovereign tab",
+        description: "Fork this thread into its own tab",
     },
     CommandSpec {
         id: CommandId::OpenSessions,
@@ -557,7 +557,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Switch between saved project threads (/threads, Alt-s)",
+        description: "Switch between this project's saved threads",
     },
     // Management Actions
     CommandSpec {
@@ -571,7 +571,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Cautious,
-        description: "Toggle dispatch latch on outgoing follow-up messages",
+        description: "Stop dispatching queued follow-ups, or resume them",
     },
     CommandSpec {
         id: CommandId::ClearQueue,
@@ -584,7 +584,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_queue_nonempty,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Dangerous,
-        description: "Discard all staged outgoing messages in outbox",
+        description: "Discard every staged outgoing message",
     },
     CommandSpec {
         id: CommandId::WorkspaceTrust,
@@ -613,7 +613,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Dangerous,
-        description: "Clear all cached execution rules for workspace",
+        description: "Clear every cached execution rule for this workspace",
     },
     CommandSpec {
         id: CommandId::ProviderAddConnection,
@@ -639,7 +639,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Force full TUI terminal redraw and layout sync",
+        description: "Repaint the whole screen",
     },
 ];
 

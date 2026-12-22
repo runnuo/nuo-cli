@@ -337,14 +337,13 @@ pub fn draw_composer(
             image_count,
             paste_count,
             hints,
-            ghost_text: None,
         },
         None,
     )
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct ComposerDrawOptions<'a> {
+pub struct ComposerDrawOptions {
     pub focused: bool,
     pub show_caret: bool,
     /// Keep the viewport pinned to the logical caret. The live composer
@@ -357,11 +356,9 @@ pub struct ComposerDrawOptions<'a> {
     /// Owned meta-row inputs: what the buffer is and what Enter does. Built
     /// by the caller before the mutable composer borrow begins.
     pub hints: crate::shell::composer_hints::ComposerHints,
-    /// Optional ghost text preview (e.g. active history candidate).
-    pub ghost_text: Option<&'a str>,
 }
 
-impl<'a> Default for ComposerDrawOptions<'a> {
+impl Default for ComposerDrawOptions {
     fn default() -> Self {
         Self {
             focused: false,
@@ -371,7 +368,6 @@ impl<'a> Default for ComposerDrawOptions<'a> {
             image_count: 0,
             paste_count: 0,
             hints: crate::shell::composer_hints::ComposerHints::default(),
-            ghost_text: None,
         }
     }
 }
@@ -385,7 +381,7 @@ impl<'a> Default for ComposerDrawOptions<'a> {
 pub fn draw_composer_highlighted(
     props: ComposerProps<'_, '_>,
     text: ComposerText<'_>,
-    options: ComposerDrawOptions<'_>,
+    options: ComposerDrawOptions,
     highlight_len: usize,
 ) {
     draw_composer_impl(props, text, options, Some(highlight_len));
@@ -398,7 +394,7 @@ pub fn draw_composer_highlighted(
 pub fn draw_composer_with_options(
     props: ComposerProps<'_, '_>,
     text: ComposerText<'_>,
-    options: ComposerDrawOptions<'_>,
+    options: ComposerDrawOptions,
 ) {
     draw_composer_impl(props, text, options, None);
 }
@@ -406,7 +402,7 @@ pub fn draw_composer_with_options(
 fn draw_composer_impl(
     props: ComposerProps<'_, '_>,
     text: ComposerText<'_>,
-    options: ComposerDrawOptions<'_>,
+    options: ComposerDrawOptions,
     highlight_len: Option<usize>,
 ) {
     let ComposerDrawOptions {
@@ -417,7 +413,6 @@ fn draw_composer_impl(
         image_count,
         paste_count,
         hints,
-        ghost_text,
     } = options;
     let ComposerProps {
         frame,
@@ -470,21 +465,14 @@ fn draw_composer_impl(
     // position readout: how many wrapped rows sit above / below the visible
     // window once the caret-follow clamp in [`cursor_screen_pos`] has
     // settled the scroll offset for this frame.
-    let (hidden_above, hidden_below) = composer_hidden_rows(
-        input,
-        ghost_text,
-        geometry.text_width,
-        *input_scroll,
-        geometry.visible_rows,
-        wrapped.len(),
-    );
+    let (hidden_above, hidden_below) =
+        composer_hidden_rows(*input_scroll, geometry.visible_rows, wrapped.len());
 
     let paint = ComposerPaint {
         theme,
         hints: &hints,
         selection,
         input,
-        ghost_text,
         highlight_len,
         image_count,
         paste_count,
@@ -589,7 +577,6 @@ struct ComposerPaint<'a> {
     hints: &'a ComposerHints,
     selection: &'a SelectionState,
     input: &'a str,
-    ghost_text: Option<&'a str>,
     highlight_len: Option<usize>,
     image_count: usize,
     paste_count: usize,
@@ -626,55 +613,28 @@ impl ComposerPaint<'_> {
         }
     }
 
-    /// The empty draft still owns one text row: a bare prompt (or the wrapped
-    /// ghost candidate, dimmed and scrolling like real draft text).
+    /// The empty draft still owns one text row: a bare prompt on a panel-bg
+    /// band (an empty draft is still a row, so the box keeps its four-row
+    /// minimum and the caret has a cell to sit in).
     fn push_empty_draft_row(
         &self,
         lines: &mut Vec<Line>,
         prompt_glyph: &Span<'static>,
         prompt_gap: &Span<'static>,
-        indent: &Span<'static>,
+        _indent: &Span<'static>,
     ) {
-        if let Some(ghost) = self.ghost_text.filter(|g| !g.is_empty()) {
-            let ghost_style = Style::default()
-                .bg(self.panel_bg)
-                .fg(self.theme.muted())
-                .add_modifier(Modifier::DIM);
-            let ghost_grid = TextGrid::new(ghost, self.geometry.text_width);
-            let ghost_wrapped = ghost_grid.rows();
-            let start = self.scroll;
-            let end = (self.scroll + self.geometry.visible_rows).min(ghost_wrapped.len());
-            for (i, wl) in ghost_wrapped[start..end].iter().enumerate() {
-                let mut spans = if start + i == 0 {
-                    vec![prompt_glyph.clone(), prompt_gap.clone()]
-                } else {
-                    vec![indent.clone()]
-                };
-                spans.push(Span::styled(wl.text.clone(), ghost_style));
-                let used = COMPOSER_PROMPT_PREFIX_COLS + str_len(&wl.text);
-                let tail_cols = self.geometry.full_w.saturating_sub(used);
-                spans.push(Span::styled(
-                    " ".repeat(tail_cols),
-                    Style::default().bg(self.panel_bg),
-                ));
-                lines.push(Line::from(spans));
-            }
-        } else {
-            let used = COMPOSER_PROMPT_PREFIX_COLS;
-            // Suffix after the (empty) text: the row's remaining panel columns.
-            // used + tail = full_w.
-            let tail_cols = self.geometry.full_w.saturating_sub(used);
-            lines.push(Line::from(vec![
-                prompt_glyph.clone(),
-                prompt_gap.clone(),
-                Span::styled(" ".repeat(tail_cols), Style::default().bg(self.panel_bg)),
-            ]));
-        }
+        let used = COMPOSER_PROMPT_PREFIX_COLS;
+        // Suffix after the (empty) text: the row's remaining panel columns.
+        // used + tail = full_w.
+        let tail_cols = self.geometry.full_w.saturating_sub(used);
+        lines.push(Line::from(vec![
+            prompt_glyph.clone(),
+            prompt_gap.clone(),
+            Span::styled(" ".repeat(tail_cols), Style::default().bg(self.panel_bg)),
+        ]));
     }
 
-    /// Paint the non-empty draft's visible wrapped rows, plus any ghost
-    /// candidate that does not share the draft's prefix and therefore needs
-    /// preview rows of its own.
+    /// Paint the non-empty draft's visible wrapped rows.
     fn push_draft_text_rows(
         &self,
         lines: &mut Vec<Line>,
@@ -705,20 +665,17 @@ impl ComposerPaint<'_> {
             indent,
         };
         for (i, wl) in wrapped[start..end].iter().enumerate() {
-            let is_last_wrapped_row = start + i + 1 == wrapped.len();
-            self.push_draft_row(lines, wl, start + i == 0, is_last_wrapped_row, &row_paint);
+            self.push_draft_row(lines, wl, start + i == 0, &row_paint);
         }
-        self.push_ghost_preview_rows(lines, indent);
     }
 
-    /// Paint one wrapped draft row: prompt/indent prefix, styled text runs, the
-    /// inline ghost tail on the final wrapped row, and panel-bg air to the edge.
+    /// Paint one wrapped draft row: prompt/indent prefix, styled text runs, and
+    /// panel-bg air to the right edge.
     fn push_draft_row(
         &self,
         lines: &mut Vec<Line>,
         wl: &WrappedLine,
         first_row: bool,
-        is_last_wrapped_row: bool,
         paint: &DraftRowPaint<'_>,
     ) {
         let used = COMPOSER_PROMPT_PREFIX_COLS + str_len(&wl.text);
@@ -744,10 +701,9 @@ impl ComposerPaint<'_> {
             selected,
             &paint.styles,
         );
-        let ghost_cols = self.push_inline_ghost(&mut spans, is_last_wrapped_row, used);
         // Close the row with panel-bg air to the right edge.
         // used + tail = full_w.
-        let tail_cols = self.geometry.full_w.saturating_sub(used + ghost_cols);
+        let tail_cols = self.geometry.full_w.saturating_sub(used);
         spans.push(Span::styled(
             " ".repeat(tail_cols),
             Style::default().bg(self.panel_bg),
@@ -832,106 +788,6 @@ impl ComposerPaint<'_> {
         }
     }
 
-    /// Paint the ghost preview tail that shares the draft's last wrapped row,
-    /// returning the columns it consumed (zero when there is nothing to show).
-    fn push_inline_ghost(
-        &self,
-        spans: &mut Vec<Span<'static>>,
-        is_last_wrapped_row: bool,
-        used: usize,
-    ) -> usize {
-        if !is_last_wrapped_row {
-            return 0;
-        }
-        let Some(ghost) = self.ghost_text.filter(|g| !g.is_empty()) else {
-            return 0;
-        };
-        if let Some(suffix) = ghost.strip_prefix(self.input) {
-            let ghost_first_line = match suffix.find('\n') {
-                Some(pos) => &suffix[..pos],
-                None => suffix,
-            };
-            if ghost_first_line.is_empty() {
-                return 0;
-            }
-            let available = self.geometry.full_w.saturating_sub(used);
-            let to_show =
-                crate::shell::overlays::common::truncate_ellipsis(ghost_first_line, available);
-            let ghost_cols = str_len(&to_show);
-            spans.push(Span::styled(
-                to_show,
-                Style::default()
-                    .bg(self.panel_bg)
-                    .fg(self.theme.muted())
-                    .add_modifier(Modifier::DIM),
-            ));
-            return ghost_cols;
-        }
-        if self.geometry.visible_rows != 1 {
-            return 0;
-        }
-        let ghost_first_line = match ghost.find('\n') {
-            Some(pos) => &ghost[..pos],
-            None => ghost,
-        };
-        let available = self.geometry.full_w.saturating_sub(used);
-        if available <= 6 {
-            return 0;
-        }
-        let preview = format!("  ↳ {ghost_first_line}");
-        let to_show = crate::shell::overlays::common::truncate_ellipsis(&preview, available);
-        let ghost_cols = str_len(&to_show);
-        spans.push(Span::styled(
-            to_show,
-            Style::default()
-                .bg(self.panel_bg)
-                .fg(self.theme.muted())
-                .add_modifier(Modifier::DIM),
-        ));
-        ghost_cols
-    }
-
-    /// Append the multi-row ghost preview below a draft whose text is not a
-    /// prefix of the ghost candidate. Bounded by the visible text rows, exactly
-    /// like the draft's own slice.
-    fn push_ghost_preview_rows(&self, lines: &mut Vec<Line>, indent: &Span<'static>) {
-        let Some(ghost) = self.ghost_text.filter(|g| !g.is_empty()) else {
-            return;
-        };
-        if ghost.starts_with(self.input) {
-            return;
-        }
-        let ghost_grid = TextGrid::new(ghost, self.geometry.text_width);
-        let ghost_wrapped = ghost_grid.rows();
-        for (gi, gw) in ghost_wrapped.iter().enumerate() {
-            if lines.len() >= self.geometry.visible_rows {
-                break;
-            }
-            let prefix = if gi == 0 { "↳ " } else { "  " };
-            let preview_text = format!("{prefix}{}", gw.text);
-            let to_show = crate::shell::overlays::common::truncate_ellipsis(
-                &preview_text,
-                self.geometry.text_width,
-            );
-            let text_cols = str_len(&to_show);
-            let tail_cols = self
-                .geometry
-                .full_w
-                .saturating_sub(COMPOSER_PROMPT_PREFIX_COLS + text_cols);
-            lines.push(Line::from(vec![
-                indent.clone(),
-                Span::styled(
-                    to_show,
-                    Style::default()
-                        .bg(self.panel_bg)
-                        .fg(self.theme.muted())
-                        .add_modifier(Modifier::DIM),
-                ),
-                Span::styled(" ".repeat(tail_cols), Style::default().bg(self.panel_bg)),
-            ]));
-        }
-    }
-
     /// Paint the meta row: navigation/actions lead on the left, execution and
     /// submit anchors sit on the right, and the row closes with panel-bg air.
     /// While unfocused the active sentence is replaced with the one chord that
@@ -972,103 +828,117 @@ impl ComposerPaint<'_> {
     /// The focused composer's hint row: width ladder, Floor-1 collapse, and
     /// the position readout, in that order of precedence.
     fn push_focused_hint_row(&self, spans: &mut Vec<Span<'static>>, wrapped: &[WrappedLine]) {
-        let full_w = self.geometry.full_w;
-        let keys_width = full_w
-            .saturating_sub(COMPOSER_PROMPT_PREFIX_COLS + COMPOSER_RIGHT_PAD_COLS)
-            .max(8);
-        let density = ActionDensity::for_width(keys_width);
-        let position_label = if wrapped.len() > self.geometry.visible_rows {
+        let position_label = (wrapped.len() > self.geometry.visible_rows).then(|| {
             let first = self.scroll + 1;
             let last = (self.scroll + self.geometry.visible_rows).min(wrapped.len());
-            Some(format!("{first}–{last}/{} lines", wrapped.len()))
-        } else {
-            None
-        };
-        let pos_w = position_label.as_ref().map(|s| str_len(s) + 3).unwrap_or(0);
-
-        let prefix_w = COMPOSER_PROMPT_PREFIX_COLS;
-        let available = full_w.saturating_sub(COMPOSER_RIGHT_PAD_COLS);
-
-        // The row gives up affordances in a fixed order, and each rung is
-        // worth strictly more than the one below it: a denser rendering
-        // (Full → Compact) still *names* the crossing and the delivery
-        // verb, while the Floor-1 collapse (`F1 more`) names neither. So
-        // try the ladder first and collapse only if every rung overflows.
-        let rendered = |d: ActionDensity| {
-            let (left, right) = hint_row_parts(
-                self.hints.can_retry,
-                d,
-                self.hints.compose_target,
-                self.theme,
-                self.panel_bg,
-                self.hints.toggle_mode_key,
-                self.hints.focused_entry,
-            );
-            let left_w: usize = left.iter().map(|s| str_len(&s.content)).sum();
-            let right_w: usize = right.iter().map(|s| str_len(&s.content)).sum();
-            (left, left_w, right, right_w)
-        };
-        let ladder = density.ladder();
-        let fits = |d: ActionDensity| {
-            let (_, left_w, _, right_w) = rendered(d);
-            available >= prefix_w + left_w + right_w + pos_w
-        };
-        // Nothing fitting keeps the densest rung's row: the Floor-1 branch
-        // below re-checks the room it needs before drawing anything.
-        let chosen = ladder
-            .iter()
-            .copied()
-            .find(|&d| fits(d))
-            .unwrap_or_else(|| ladder.last().copied().unwrap_or(density));
-        let (left_spans, left_w, right_spans, right_w) = rendered(chosen);
-        let target_right_w = right_w + pos_w;
-        let needed = prefix_w + left_w + target_right_w;
-
-        if available >= needed {
-            spans.extend(left_spans);
-            let gap = available - needed;
-            spans.push(Span::styled(
-                " ".repeat(gap),
-                Style::default().bg(self.panel_bg),
-            ));
-        } else {
-            // Width constrained: apply Floor-1 rule ( [INV-AFFORDANCE-02]).
-            // If left hints overflow the available budget, collapse them to `F1 more`
-            // to guarantee non-destructive discovery without layout clipping.
-            let space_for_left = available.saturating_sub(prefix_w + target_right_w + 3);
-            let overflow_affordance =
-                nuo_ui_primitives::components::keycap::KeyAffordance::new("F1", "more");
-            let overflow_w = overflow_affordance.width();
-            if space_for_left >= overflow_w {
-                let [k, l] = overflow_affordance.render_spans(self.theme, self.panel_bg);
-                spans.push(k);
-                spans.push(l);
-                let gap = space_for_left - overflow_w + 3;
-                spans.push(Span::styled(
-                    " ".repeat(gap),
-                    Style::default().bg(self.panel_bg),
-                ));
-            } else {
-                let gap = available.saturating_sub(prefix_w + target_right_w);
-                spans.push(Span::styled(
-                    " ".repeat(gap),
-                    Style::default().bg(self.panel_bg),
-                ));
-            }
-        }
-
-        if let Some(pos) = position_label
-            && available > needed
-        {
-            spans.push(Span::styled(
-                pos,
-                Style::default().bg(self.panel_bg).fg(self.theme.muted()),
-            ));
-            spans.push(Span::styled("   ", Style::default().bg(self.panel_bg)));
-        }
-
-        spans.extend(right_spans);
+            format!("{first}–{last}/{} lines", wrapped.len())
+        });
+        fill_meta_row(
+            spans,
+            self.geometry.full_w,
+            self.panel_bg,
+            self.theme,
+            self.hints,
+            position_label,
+        );
     }
+}
+
+/// Fill one composer-slot meta row: the width-degraded hint sentence on the
+/// left, an optional `a–b/N lines` viewport readout, and the action verbs on
+/// the right, ending at the panel's right pad. The caller has already pushed
+/// the leading indent; this appends the rest of the row up to `full_w`.
+///
+/// Shared by the live composer and the history preview that borrows its slot,
+/// so the two surfaces degrade over the same width ladder and Floor-1 rule
+/// instead of drifting apart.
+pub(crate) fn fill_meta_row(
+    spans: &mut Vec<Span<'static>>,
+    full_w: usize,
+    panel_bg: Color,
+    theme: &Theme,
+    hints: &crate::shell::composer_hints::ComposerHints,
+    position_label: Option<String>,
+) {
+    let keys_width = full_w
+        .saturating_sub(COMPOSER_PROMPT_PREFIX_COLS + COMPOSER_RIGHT_PAD_COLS)
+        .max(8);
+    let density = ActionDensity::for_width(keys_width);
+    let pos_w = position_label.as_ref().map(|s| str_len(s) + 3).unwrap_or(0);
+
+    let prefix_w = COMPOSER_PROMPT_PREFIX_COLS;
+    let available = full_w.saturating_sub(COMPOSER_RIGHT_PAD_COLS);
+
+    // The row gives up affordances in a fixed order, and each rung is
+    // worth strictly more than the one below it: a denser rendering
+    // (Full → Compact) still *names* the crossing and the delivery
+    // verb, while the Floor-1 collapse (`F1 more`) names neither. So
+    // try the ladder first and collapse only if every rung overflows.
+    let rendered = |d: ActionDensity| {
+        let (left, right) = hint_row_parts(
+            hints.can_retry,
+            d,
+            hints.compose_target,
+            theme,
+            panel_bg,
+            hints.toggle_mode_key,
+            hints.focused_entry,
+        );
+        let left_w: usize = left.iter().map(|s| str_len(&s.content)).sum();
+        let right_w: usize = right.iter().map(|s| str_len(&s.content)).sum();
+        (left, left_w, right, right_w)
+    };
+    let ladder = density.ladder();
+    let fits = |d: ActionDensity| {
+        let (_, left_w, _, right_w) = rendered(d);
+        available >= prefix_w + left_w + right_w + pos_w
+    };
+    // Nothing fitting keeps the densest rung's row: the Floor-1 branch
+    // below re-checks the room it needs before drawing anything.
+    let chosen = ladder
+        .iter()
+        .copied()
+        .find(|&d| fits(d))
+        .unwrap_or_else(|| ladder.last().copied().unwrap_or(density));
+    let (left_spans, left_w, right_spans, right_w) = rendered(chosen);
+    let target_right_w = right_w + pos_w;
+    let needed = prefix_w + left_w + target_right_w;
+
+    if available >= needed {
+        spans.extend(left_spans);
+        let gap = available - needed;
+        spans.push(Span::styled(" ".repeat(gap), Style::default().bg(panel_bg)));
+    } else {
+        // Width constrained: apply Floor-1 rule ( [INV-AFFORDANCE-02]).
+        // If left hints overflow the available budget, collapse them to `F1 more`
+        // to guarantee non-destructive discovery without layout clipping.
+        let space_for_left = available.saturating_sub(prefix_w + target_right_w + 3);
+        let overflow_affordance =
+            nuo_ui_primitives::components::keycap::KeyAffordance::new("F1", "more");
+        let overflow_w = overflow_affordance.width();
+        if space_for_left >= overflow_w {
+            let [k, l] = overflow_affordance.render_spans(theme, panel_bg);
+            spans.push(k);
+            spans.push(l);
+            let gap = space_for_left - overflow_w + 3;
+            spans.push(Span::styled(" ".repeat(gap), Style::default().bg(panel_bg)));
+        } else {
+            let gap = available.saturating_sub(prefix_w + target_right_w);
+            spans.push(Span::styled(" ".repeat(gap), Style::default().bg(panel_bg)));
+        }
+    }
+
+    if let Some(pos) = position_label
+        && available >= needed
+    {
+        spans.push(Span::styled(
+            pos,
+            Style::default().bg(panel_bg).fg(theme.muted()),
+        ));
+        spans.push(Span::styled("   ", Style::default().bg(panel_bg)));
+    }
+
+    spans.extend(right_spans);
 }
 
 /// Per-row inputs for [`ComposerPaint::push_draft_row`]: the chips scanned from
@@ -1104,28 +974,10 @@ impl DraftRowPaint<'_> {
 }
 
 /// Count the wrapped rows hidden above / below the visible window after the
-/// caret-follow clamp has settled the scroll offset for this frame. The ghost
-/// candidate supplies the row count while the draft itself is empty.
-fn composer_hidden_rows(
-    input: &str,
-    ghost_text: Option<&str>,
-    text_width: usize,
-    scroll: usize,
-    visible_rows: usize,
-    wrapped_len: usize,
-) -> (usize, usize) {
+/// caret-follow clamp has settled the scroll offset for this frame.
+fn composer_hidden_rows(scroll: usize, visible_rows: usize, wrapped_len: usize) -> (usize, usize) {
     let hidden_above = scroll;
-    let hidden_below = if input.is_empty() {
-        if let Some(ghost) = ghost_text.filter(|g| !g.is_empty()) {
-            let ghost_grid = TextGrid::new(ghost, text_width);
-            let ghost_wrapped = ghost_grid.rows();
-            ghost_wrapped.len().saturating_sub(scroll + visible_rows)
-        } else {
-            0
-        }
-    } else {
-        wrapped_len.saturating_sub(scroll + visible_rows)
-    };
+    let hidden_below = wrapped_len.saturating_sub(scroll + visible_rows);
     (hidden_above, hidden_below)
 }
 

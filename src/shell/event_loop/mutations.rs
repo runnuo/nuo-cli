@@ -1,12 +1,13 @@
-//! The translator seam (M1): typed mutations from the response
-//! translator to the event loop.
+//! Loop inputs: the mutation vocabulary the applier executes, and the ordered
+//! inbox that carries work the loop cannot produce itself.
 //!
-//! The server-response listener (and the monitor client) own **no**
-//! application state. They consume `AgentResponse` / `MonitorEvent` frames
-//! and produce [`AppMutation`] values onto a bounded channel; the event loop
-//! — the sole writer of `App` — drains the channel between input batches and
-//! applies each mutation. There are no shared state cells and no per-frame
-//! mirroring: a mutation is the state change, delivered as data.
+//! Wire translation is **in-loop** (see
+//! [`crate::shell::event_loop::link`]): the loop owns the translators, drains
+//! their outbox and applies it in the same pass. What remains here is the
+//! `AppMutation` vocabulary itself plus [`LoopInput`] — the FIFO inbox for the
+//! few producers that genuinely live outside the loop: the connection
+//! supervisor (link lifecycle and the handoff of a connection's inbound
+//! streams), control-verb completions, and a clipboard/browser blocking task.
 //!
 //! Design rules:
 //! - Mutations are **semantic**, not raw cell pokes: `InsertAdmittedSeam` (a
@@ -16,9 +17,10 @@
 //! - Transcript payloads are **pre-built by the translator** (attribution,
 //!   effort, round/turn stamping, reasoning disclosure defaults) so the
 //!   applier stays a mechanical executor of document edits.
-//! - The channel is bounded. Overflow cannot happen silently: a full channel
-//!   applies backpressure to the translator (which is driven by the server
-//!   stream), and the loop drains eagerly each iteration.
+//! - The inbox is bounded and FIFO. A full inbox applies backpressure to the
+//!   out-of-loop producer; the loop drains it eagerly each iteration. FIFO is
+//!   what makes `LinkEstablished` land before the handed-off connection's
+//!   first frame (`[INV-SRVPHASE-09]`).
 use std::collections::HashMap;
 
 use nuo_protocol::{ProviderPickerSnapshot, StdinRequest, ThreadOverview};
@@ -264,7 +266,7 @@ pub(crate) enum ChromeEdit {
     TurnPerformance(Box<nuo_protocol::TurnPerformanceSnapshot>),
 }
 
-/// Everything the response translator (and monitor client) can ask the event
+/// Everything a wire translator or an out-of-loop producer can ask the event
 /// loop to do to `App`. One enum, one applier, one writer.
 // Payloads stay inline because this bounded channel is the ownership-transfer seam.
 #[allow(clippy::large_enum_variant)]
@@ -459,7 +461,8 @@ pub(crate) enum AppMutation {
     /// an ad-hoc topic string or a faked timestamp either.
     NoticeDisclosure(crate::shell::app::notice_catalog::RenderedNotice),
     Oauth(OauthAddSignal),
-    WebConfig(Option<nuo_protocol::WebConfigView>),
+    PluginConfig(Vec<nuo_protocol::PluginConfigView>),
+    PluginConfigUpdated(Box<nuo_protocol::PluginConfigView>),
     ServerEndpoints(Result<nuo_protocol::ServerEndpointsReport, String>),
     /// A failed workspace-trust round-trip: the server could not persist the
     /// decision, so the thread's review surface resumes with the cause on
@@ -503,8 +506,9 @@ pub(crate) enum AppMutation {
     /// same way it does for a thread switch. So this surfaces the fault and
     /// keeps the process alive.
     LinkLost {
-        /// The transport error, verbatim, for the notice log.
-        reason: String,
+        /// Why the link ended, typed: a transport fault and an orderly server
+        /// shutdown need different disclosures.
+        loss: crate::transport::LinkLoss,
     },
     HostSessions(Vec<nuo_protocol::MonitoredThread>),
     PersistenceHealth(Option<nuo_protocol::monitor::PersistenceHealth>),
@@ -530,28 +534,46 @@ pub(crate) enum AppMutation {
     HostConsole(crate::shell::overlays::ConsoleLine),
 }
 
-/// The translator's end of the mutation channel.
+/// One item on the loop's inbox: a mutation for the applier, or the handoff of
+/// a fresh connection's inbound streams from the supervisor.
+// Same rationale as `AppMutation`: the inbox is the ownership-transfer seam,
+// so payloads stay inline rather than paying an allocation per item.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum LoopInput {
+    Mutation(AppMutation),
+    /// A freshly established connection, handed to the loop as one unit so it
+    /// is installed after `LinkEstablished` and before any of its frames can
+    /// be read (`[INV-SRVPHASE-09]`).
+    LinkHandoff(crate::shell::event_loop::link::LinkInputs),
+}
+
+/// The out-of-loop producer's end of the loop inbox.
 #[derive(Clone)]
 pub(crate) struct MutationSink {
-    tx: tokio::sync::mpsc::Sender<AppMutation>,
+    tx: tokio::sync::mpsc::Sender<LoopInput>,
 }
 
 impl MutationSink {
-    pub(crate) fn new(tx: tokio::sync::mpsc::Sender<AppMutation>) -> Self {
+    pub(crate) fn new(tx: tokio::sync::mpsc::Sender<LoopInput>) -> Self {
         Self { tx }
     }
 
-    /// Send one mutation with bounded backpressure. A closed channel means
-    /// the event loop is gone (the TUI is exiting) — the translator has
-    /// nowhere to report to and simply stops mattering; that send error is
-    /// deliberately not escalated.
+    /// Send one mutation with bounded backpressure. A closed inbox means the
+    /// event loop is gone (the TUI is exiting) — the producer has nowhere to
+    /// report to and simply stops mattering; that send error is deliberately
+    /// not escalated.
     pub(crate) async fn send(&self, mutation: AppMutation) {
-        let _ = self.tx.send(mutation).await;
+        let _ = self.tx.send(LoopInput::Mutation(mutation)).await;
+    }
+
+    /// Hand a freshly established connection's inbound streams to the loop.
+    pub(crate) async fn handoff(&self, inputs: crate::shell::event_loop::link::LinkInputs) {
+        let _ = self.tx.send(LoopInput::LinkHandoff(inputs)).await;
     }
 
     /// Blocking-task counterpart to `Self::send`. This is only for
     /// producers already running on Tokio's blocking pool.
     pub(crate) fn blocking_send(&self, mutation: AppMutation) {
-        let _ = self.tx.blocking_send(mutation);
+        let _ = self.tx.blocking_send(LoopInput::Mutation(mutation));
     }
 }

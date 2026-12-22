@@ -80,7 +80,7 @@ fn now_hides_every_verb_whose_precondition_is_unmet() {
     let text = now_text(&fresh);
 
     for group in scene_verbs(SceneKind::Thread) {
-        for verb in group.iter() {
+        for verb in group.verbs.iter() {
             if verb.requires == Requires::Nothing {
                 continue;
             }
@@ -130,7 +130,7 @@ fn now_never_lists_a_binding_that_cannot_act() {
                 probe.state.is_responding = responding;
                 let text = now_text(&probe);
                 for group in scene_verbs(scene) {
-                    for verb in group.iter() {
+                    for verb in group.verbs.iter() {
                         if verb.requires.check(&probe) == Availability::Available {
                             continue;
                         }
@@ -176,7 +176,7 @@ fn all_lists_every_keycap_bearing_verb_of_the_scene() {
         let probe = ctx(scene);
         let text = all_text(&probe);
         for group in scene_verbs(scene) {
-            for verb in group.iter() {
+            for verb in group.verbs.iter() {
                 let Some(keycap) = verb.effective_keycap(&probe) else {
                     continue;
                 };

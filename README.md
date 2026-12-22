@@ -4,7 +4,7 @@ Standalone pure-protocol terminal client (CLI + interactive TUI) for [`runnuo/nu
 
 `nuo-cli` has **zero backend runtime dependencies**: it links Wire contracts and host primitives from `../nuo-lib`, and speaks the documented Wire Protocol over local IPC or WebSocket/HTTP. It never spawns or owns the server process.
 
-[Testing and local verification](docs/dev/testing.md)
+[Local verification](docs/dev/local-verification.md)
 
 ## Project setup
 
@@ -21,11 +21,12 @@ This command runs locally and does not require a daemon.
 cargo run --bin nuo
 ```
 
-To build and install this checkout into `${PREFIX:-$HOME/.local}/bin/nuo` and run it:
+To build and install this checkout into `${PREFIX:-$HOME/.local}/bin/nuo`:
 
 ```bash
-./scripts/dev/build-install-run.sh
-./scripts/dev/build-install-run.sh --no-build -- status --check --json
+./scripts/dev/build-and-install.sh            # dev_fast profile: seconds per edit
+./scripts/dev/build-and-install.sh --release  # shipping profile
+./scripts/dev/build-and-install.sh --no-build # install already-built binary
 ./scripts/dev/uninstall.sh
 ```
 
@@ -54,7 +55,6 @@ Shared crates are consumed from `../nuo-lib/crates/` (`nuo-protocol`, `nuo-host`
 - [Terminal UI Reference](docs/reference/tui/index.md)
 - [The Terminal UI](docs/explanation/tui.md)
 - [Terminal Shortcuts & Conflicts](docs/explanation/terminal-shortcuts-and-conflicts.md)
-- [Local Development](docs/dev/local-dev.md)
 - [Architectural Decision Records](docs/adr/README.md)
 
 ## Wire integration test

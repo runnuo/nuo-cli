@@ -67,6 +67,7 @@ fn subagent_view_groups_children_into_turn_bands() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     // `subagent_bar` drives footer suppression only;
                     // the head band's scene row is pre-resolved by the caller
@@ -186,6 +187,7 @@ fn subagent_step_and_view_render_without_panicking() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "running subagent",
                     awaiting_permission: false,
@@ -235,6 +237,7 @@ fn subagent_step_and_view_render_without_panicking() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,
@@ -368,6 +371,7 @@ fn height_cache_skip_path_matches_full_layout() {
                     layout: nuo_view::layout::Strategy::default(),
                     height_cache: Some(cache),
                     stage: StageProps {
+                        history_preview: false,
                         backoff: None,
                         activity: "",
                         awaiting_permission: false,
@@ -478,6 +482,7 @@ fn expanded_edit_diff_height_is_scroll_independent() {
                     layout: nuo_view::layout::Strategy::default(),
                     height_cache: Some(cache),
                     stage: StageProps {
+                        history_preview: false,
                         backoff: None,
                         activity: "",
                         awaiting_permission: false,
@@ -577,6 +582,7 @@ fn footer_stack_places_rows_where_the_legacy_offsets_did() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "responding",
                     awaiting_permission: false,
@@ -610,9 +616,10 @@ fn footer_stack_places_rows_where_the_legacy_offsets_did() {
             + nuo_ui_primitives::design::ACTIVITY_STRIP_ROWS
             + rendered.input_rect.height // composer
             + nuo_ui_primitives::design::MODEL_BAR_ROWS;
-    // The terminal is 30 rows; the head is absent here, so the footer
-    // band starts at 30 - footer_h.
-    let band_y = 30 - footer_h;
+    // The terminal is 30 rows; the head is absent here, so the scene surface
+    // ends above the global client bar and the footer band starts at
+    // `(30 - client bar) - footer_h`.
+    let band_y = 30 - nuo_ui_primitives::primitives::VIEWPORT_BOTTOM_MARGIN - footer_h;
     let footer_x = nuo_ui_primitives::design::FOOTER_H_INSET;
     let footer_w = 80 - 2 * nuo_ui_primitives::design::FOOTER_H_INSET;
     let status_y = band_y + nuo_ui_primitives::design::FOOTER_TOP_GAP_ROWS;
@@ -704,15 +711,17 @@ fn search_text_block_layers_title_and_content_backgrounds() {
         "search_text",
         r#"{"query":"foo","path":"src"}"#,
     );
-    let output =
-        "Found 3 match(es):\nsrc/a.rs:10:let foo = 1;\nsrc/a.rs:22:foo();\nsrc/b.rs:5:foo,";
-    if let nuo_view::model::document::MessageKind::ToolStep {
-        output: out,
-        expanded,
-        ..
-    } = &mut m.kind
-    {
-        *out = Some(output.to_string());
+    let output = "src/a.rs:10:let foo = 1;\nsrc/a.rs:22:foo();\nsrc/b.rs:5:foo,";
+    m.finish_tool_step(
+        "call_test",
+        output.to_string(),
+        nuo_protocol::ToolOutput::Matches {
+            pattern: "foo".into(),
+            lines: output.lines().map(str::to_string).collect(),
+        },
+        0,
+    );
+    if let nuo_view::model::document::MessageKind::ToolStep { expanded, .. } = &mut m.kind {
         *expanded = true;
     }
 
@@ -769,15 +778,17 @@ fn search_text_single_file_omits_count_band_and_renders_file_title() {
         r#"{"query":"enter_scene","path":"nuo-tui/src/event_loop/actions.rs"}"#,
     );
     // Post-fix tool output: the path is present (workspace-relative).
-    let output =
-        "Found 1 match(es):\nnuo-tui/src/event_loop/actions.rs:2452: pub(super) fn enter_scene(";
-    if let nuo_view::model::document::MessageKind::ToolStep {
-        output: out,
-        expanded,
-        ..
-    } = &mut m.kind
-    {
-        *out = Some(output.to_string());
+    let output = "nuo-tui/src/event_loop/actions.rs:2452: pub(super) fn enter_scene(";
+    m.finish_tool_step(
+        "call_test",
+        output.to_string(),
+        nuo_protocol::ToolOutput::Matches {
+            pattern: "enter_scene".into(),
+            lines: vec![output.to_string()],
+        },
+        0,
+    );
+    if let nuo_view::model::document::MessageKind::ToolStep { expanded, .. } = &mut m.kind {
         *expanded = true;
     }
 
@@ -847,6 +858,7 @@ fn checklist_tool_step_renders_with_active_selection_without_panic() {
                     layout: nuo_view::layout::Strategy::default(),
                     height_cache: None,
                     stage: StageProps {
+                        history_preview: false,
                         backoff: None,
                         activity: "",
                         awaiting_permission: false,

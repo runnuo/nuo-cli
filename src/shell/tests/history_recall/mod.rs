@@ -8,6 +8,7 @@ mod draft;
 mod entries;
 mod esc;
 mod modality;
+mod preview;
 mod recall;
 mod restore;
 mod search;

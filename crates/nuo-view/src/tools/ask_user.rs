@@ -13,10 +13,9 @@
 //! fall through to the generic code renderer, which dumped the answer JSON as a
 //! line-numbered blob. The questions were unrecoverable and the answers
 //! unreadable. This module owns the reader-facing summary and declares
-//! [`ResultKind::Questions`] so the body is drawn as a question→answer list
 //! instead.
 
-use super::{ResultKind, ToolPresenter, ToolView, truncate};
+use super::{ToolPresenter, ToolView, truncate};
 use serde_json::Value;
 
 /// Budget the collapsed summary is clamped to before the registry applies its
@@ -69,13 +68,6 @@ impl ToolPresenter for AskUserPresenter {
         }
         truncate(&summary, SUMMARY_BUDGET)
     }
-
-    /// The questions live in the arguments and the answers in the result text;
-    /// only a dedicated renderer can rejoin them, so this steers the body away
-    /// from the code default.
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Questions
-    }
 }
 
 #[cfg(test)]
@@ -92,11 +84,6 @@ mod tests {
             workspace_root: None,
         };
         AskUserPresenter.summary(&view)
-    }
-
-    #[test]
-    fn declares_the_questions_result_kind() {
-        assert_eq!(AskUserPresenter.result_kind(), ResultKind::Questions);
     }
 
     #[test]

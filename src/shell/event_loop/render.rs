@@ -100,6 +100,7 @@ fn compose_frame(
                     overlay,
                     None,
                     0,
+                    0,
                     &scene_theme,
                 ),
                 dashboard_list_body_height: None,
@@ -235,6 +236,7 @@ fn draw_startup_surface(
                 session_info_scroll: &mut sessions.info_scroll,
                 sessions_loading: sessions.loading,
                 running_sessions: Some(&app.session.running_sessions),
+                now_secs: crate::shell::overlays::dashboard::now_unix_secs(),
             },
             &app.surfaces.theme,
             &app.time_format,
@@ -489,6 +491,7 @@ fn draw_stage_surface(
     // paints between the head band and the footer; the chrome itself is not the
     // body's business.
     let stage_props = render::StageProps {
+        history_preview: app.active_dialog() == Some(DialogKind::HistorySearch),
         activity: &status,
         // The client's one wall-clock rule (`App::time_format`): the frame's
         // bodies project every timestamp through it rather than asking the
@@ -828,8 +831,8 @@ fn draw_model_bar_surface(
 }
 
 /// Composer family: the inline permission sheet that replaces the composer
-/// slot, or the live composer (resolved-command highlighting, ghost text,
-/// hints, images, and pastes).
+/// slot, the history search's read-only preview, or the live composer
+/// (resolved-command highlighting, hints, images, and pastes).
 fn draw_composer_surface(
     app: &mut App,
     f: &mut graticule::Frame<'_>,
@@ -963,22 +966,15 @@ fn draw_composer_surface(
             let busy = app.session.running_sessions.contains(viewed_session_id);
             let history_active =
                 app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch);
-            let (display_input, display_cursor, recall_draft_saved) = if history_active {
-                let q = &app
-                    .surfaces
-                    .surfaces
-                    .dlg::<crate::shell::surfaces::HistorySearchDialog>()
-                    .query;
-                let has_draft = !app.composer.input.is_empty()
-                    || !app.composer.pending_images.is_empty()
-                    || !app.composer.pending_text_pastes.is_empty();
-                (q.text.clone(), q.cursor.min(q.text.len()), has_draft)
+            let has_draft = !app.composer.input.is_empty()
+                || !app.composer.pending_images.is_empty()
+                || !app.composer.pending_text_pastes.is_empty();
+            // The preview badge reports whether unsent work survives behind the
+            // panel; the live composer's badge reports the stashed recall draft.
+            let recall_draft_saved = if history_active {
+                has_draft
             } else {
-                (
-                    app.composer.input.clone(),
-                    byte_cursor,
-                    !app.composer.stashed_draft.is_empty(),
-                )
+                !app.composer.stashed_draft.is_empty()
             };
             let composer_hints = {
                 use crate::shell::composer_hints::{ComposerHints, compose_target_for_extension};
@@ -1000,76 +996,113 @@ fn draw_composer_surface(
                     focused_entry: app.focused_entry_kind(),
                 }
             };
-            let history_ghost: Option<String> = if history_active {
+            if history_active {
+                // Ctrl+R turns the composer slot into the selected entry's
+                // read-only preview: the query field lives in the panel header
+                // above, and the draft stays saved behind the preview
+                // (`[INV-INPUT-01]`).
                 let ranked = app.history_rows();
-                let idx = app
+                let (dlg_index, mut preview) = {
+                    let d = app
+                        .surfaces
+                        .surfaces
+                        .dlg::<crate::shell::surfaces::HistorySearchDialog>();
+                    (d.index, d.preview)
+                };
+                let pick = if ranked.is_empty() {
+                    None
+                } else {
+                    ranked.get(dlg_index.min(ranked.len() - 1))
+                };
+                let selected = pick.and_then(|(orig_idx, m)| {
+                    app.composer
+                        .input_history
+                        .get(*orig_idx)
+                        .map(|entry| (entry.text.as_str(), m.positions.as_slice()))
+                });
+                let (text, matches, placeholder) = match selected {
+                    Some((text, matches)) => (Some(text), matches, ""),
+                    None if app.composer.input_history.is_empty() => {
+                        (None, &[][..], "(no history yet)")
+                    }
+                    None => (None, &[][..], "(no matching entry)"),
+                };
+                crate::shell::overlays::draw_history_preview(
+                    f,
+                    crate::shell::overlays::history::HistoryPreviewProps {
+                        text,
+                        matches,
+                        placeholder,
+                        preview: &mut preview,
+                        draft_saved: has_draft,
+                        hints: &composer_hints,
+                        input_rect,
+                    },
+                    theme,
+                );
+                app.surfaces
                     .surfaces
-                    .surfaces
-                    .dlg::<crate::shell::surfaces::HistorySearchDialog>()
-                    .index;
-                let pick = ranked.get(idx).or_else(|| ranked.first());
-                pick.and_then(|(orig_idx, _)| app.composer.input_history.get(*orig_idx))
-                    .map(|e| e.text.clone())
+                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+                    .preview = preview;
             } else {
-                None
-            };
-            let composer_options = render::ComposerDrawOptions {
-                focused: composer_focused,
-                show_caret,
-                follow_caret: app.composer.input_scroll_follow_cursor,
-                record: true,
-                image_count,
-                paste_count,
-                hints: composer_hints,
-                ghost_text: history_ghost.as_deref(),
-            };
-            let composer_text = ComposerText {
-                input: &display_input,
-                byte_cursor: display_cursor,
-            };
-            match slash_len {
-                Some(len) if !history_active => render::draw_composer_highlighted(
-                    ComposerProps {
-                        frame: f,
-                        input_rect,
-                        theme,
-                        layout_map,
-                        input_scroll: &mut app.composer.input_scroll,
-                        selection: &app.threads.selection,
-                    },
-                    composer_text,
-                    composer_options,
-                    len,
-                ),
-                _ if app.composer.input_scroll_follow_cursor => render::draw_composer(
-                    ComposerProps {
-                        frame: f,
-                        input_rect,
-                        theme,
-                        layout_map,
-                        input_scroll: &mut app.composer.input_scroll,
-                        selection: &app.threads.selection,
-                    },
-                    composer_text,
-                    composer_focused,
+                let display_input = app.composer.input.clone();
+                let composer_options = render::ComposerDrawOptions {
+                    focused: composer_focused,
                     show_caret,
-                    true,
+                    follow_caret: app.composer.input_scroll_follow_cursor,
+                    record: true,
                     image_count,
                     paste_count,
-                    composer_options.hints,
-                ),
-                _ => render::draw_composer_with_options(
-                    ComposerProps {
-                        frame: f,
-                        input_rect,
-                        theme,
-                        layout_map,
-                        input_scroll: &mut app.composer.input_scroll,
-                        selection: &app.threads.selection,
-                    },
-                    composer_text,
-                    composer_options,
-                ),
+                    hints: composer_hints,
+                };
+                let composer_text = ComposerText {
+                    input: &display_input,
+                    byte_cursor,
+                };
+                match slash_len {
+                    Some(len) => render::draw_composer_highlighted(
+                        ComposerProps {
+                            frame: f,
+                            input_rect,
+                            theme,
+                            layout_map,
+                            input_scroll: &mut app.composer.input_scroll,
+                            selection: &app.threads.selection,
+                        },
+                        composer_text,
+                        composer_options,
+                        len,
+                    ),
+                    _ if app.composer.input_scroll_follow_cursor => render::draw_composer(
+                        ComposerProps {
+                            frame: f,
+                            input_rect,
+                            theme,
+                            layout_map,
+                            input_scroll: &mut app.composer.input_scroll,
+                            selection: &app.threads.selection,
+                        },
+                        composer_text,
+                        composer_focused,
+                        show_caret,
+                        true,
+                        image_count,
+                        paste_count,
+                        composer_options.hints,
+                    ),
+                    _ => render::draw_composer_with_options(
+                        ComposerProps {
+                            frame: f,
+                            input_rect,
+                            theme,
+                            layout_map,
+                            input_scroll: &mut app.composer.input_scroll,
+                            selection: &app.threads.selection,
+                        },
+                        composer_text,
+                        composer_options,
+                    ),
+                }
             }
         }
     }
@@ -1290,6 +1323,15 @@ fn draw_recessed_surface(
         let activity_height =
             render::footer_rect(&transcript.footer, render::FooterRowId::ActivityStrip)
                 .map_or(0, |r| r.height);
+        // The head band's bottom edge is the ceiling a composer-anchored
+        // dropdown must stay below: the history search grows upward from the
+        // composer without ever covering the tab strip or the scene bar.
+        let overlay_ceiling = [transcript.tab_bar_rect, transcript.scene_bar_rect]
+            .into_iter()
+            .flatten()
+            .map(|r| r.bottom())
+            .max()
+            .unwrap_or(0);
         SurfaceDraw {
             modal_rect: draw_active_overlay(
                 app,
@@ -1300,6 +1342,7 @@ fn draw_recessed_surface(
                 overlay,
                 Some(transcript.input_rect),
                 activity_height,
+                overlay_ceiling,
                 transcript.paint.theme(),
             ),
             dashboard_list_body_height: None,
@@ -1330,6 +1373,7 @@ fn draw_active_overlay(
     overlay: OverlaySurface,
     input_rect: Option<graticule::Rect>,
     activity_height: u16,
+    overlay_ceiling: u16,
     theme: &render::Theme,
 ) -> Option<graticule::Rect> {
     let scope = overlay.scope();
@@ -1343,6 +1387,7 @@ fn draw_active_overlay(
         overlay,
         input_rect,
         activity_height,
+        overlay_ceiling,
         &tiered,
     );
     // The composer-anchored history dropdown has no modal header to label.
@@ -1366,6 +1411,7 @@ fn draw_overlay_body(
     overlay: OverlaySurface,
     input_rect: Option<graticule::Rect>,
     activity_height: u16,
+    overlay_ceiling: u16,
     theme: &render::Theme,
 ) -> Option<graticule::Rect> {
     let overlay_owns_caret =
@@ -1404,6 +1450,7 @@ fn draw_overlay_body(
                         startup_picker,
                         input_rect,
                         activity_height,
+                        overlay_ceiling,
                         overlay_owns_caret,
                     };
                     ent.render(f, available, &mut ctx)
@@ -1416,18 +1463,29 @@ fn draw_overlay_body(
         }
         OverlaySurface::Sheet(s) => match s {
             SheetKind::ModelEditor => {
-                if let Some(target) = app.provider_editor.editor_target.as_deref()
-                    && (target.starts_with("web_credential:")
-                        || target.starts_with("web_endpoint:"))
+                if let Some(rest) = app
+                    .provider_editor
+                    .editor_target
+                    .as_deref()
+                    .and_then(|target| target.strip_prefix("plugin_config:"))
+                    && let Some((plugin, field_id)) = rest.split_once(':')
                 {
-                    let endpoint = target.starts_with("web_endpoint:");
-                    Some(render::draw_web_value_editor(
+                    // A secret field is masked; a text field is shown as typed.
+                    let field = app
+                        .surfaces
+                        .plugin_configs
+                        .iter()
+                        .find(|view| view.plugin_id == plugin)
+                        .and_then(|view| view.field(field_id));
+                    let secret = field.is_some_and(|field| field.is_secret());
+                    let label = field.map(|field| field.label.as_str()).unwrap_or("Value");
+                    Some(render::draw_plugin_value_editor(
                         f,
                         &format!("Configure {}", app.provider_editor.editor_model),
-                        if endpoint { "Endpoint" } else { "API token" },
+                        label,
                         &app.composer.input,
                         app.composer.cursor_position,
-                        !endpoint,
+                        secret,
                         overlay_owns_caret,
                         theme,
                     ))
@@ -1502,11 +1560,10 @@ fn draw_overlay_body(
                 let title: &'static str = match &app.provider_editor.custom_auth {
                     nuo_protocol::ConnectionAuth::Negotiated { provider } => {
                         match provider.as_ref() {
-                            "chatgpt" => "ChatGPT Subscription",
-                            "copilot" => "Copilot",
+                            "openai-codex" | "chatgpt" => "OpenAI Codex",
+                            "github-copilot" | "copilot" => "Copilot",
                             "xai" => "xAI",
                             "google-antigravity" => "Google Antigravity",
-                            "qoder" => "Qoder",
                             _ => "Subscription",
                         }
                     }
@@ -1608,6 +1665,7 @@ fn draw_scene(
                 f,
                 crate::shell::overlays::dashboard::DashboardProps {
                     time_format: &app.time_format,
+                    now_secs: crate::shell::overlays::dashboard::now_unix_secs(),
                     rows: &app.session.host_sessions,
                     selected: app
                         .surfaces
@@ -1652,6 +1710,7 @@ fn draw_scene(
                     row,
                     &mut app.surfaces.host_preview_scroll,
                     &app.surfaces.theme,
+                    crate::shell::overlays::dashboard::now_unix_secs(),
                 );
             }
             Some(rects.area)
@@ -1671,7 +1730,7 @@ fn draw_scene(
                     focus: app.surfaces.config_focus,
                     color_scheme: &app.surfaces.color_scheme,
                     custom_color_scheme: &app.surfaces.custom_color_scheme,
-                    websearch: app.surfaces.websearch_config.as_ref(),
+                    plugin_configs: &app.surfaces.plugin_configs,
                     workspace: &app.threads.current_workspace,
                     theme_files: &app.surfaces.theme_files,
                     category_scroll: &mut app.surfaces.config_scroll,
@@ -1795,7 +1854,11 @@ fn draw_scene(
                 app.viewport.carousel_epoch.elapsed().as_millis(),
                 &carousel_keys,
             );
-            let context = nuo_view::chrome::tilde_home(&app.session.cwd);
+            let context = app
+                .session
+                .project_scope
+                .as_deref()
+                .map(nuo_view::chrome::tilde_home);
             let guidance = project_landing_guidance(app);
             let rects = crate::shell::overlays::home_scene::draw_home_scene(
                 f,
@@ -1805,7 +1868,7 @@ fn draw_scene(
                     activity,
                     carousel_index,
                     carousel_keys: &carousel_keys,
-                    context: Some(context.as_str()),
+                    context: context.as_deref(),
                     lifecycle_status: server_lifecycle.as_deref(),
                     tab_bar: Some(render::TabBarProps {
                         items: &tab_items,

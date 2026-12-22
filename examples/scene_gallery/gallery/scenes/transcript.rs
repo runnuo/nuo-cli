@@ -198,7 +198,6 @@ fn paint_footer(
                 image_count: 0,
                 paste_count: 0,
                 hints: ComposerHints::default(),
-                ghost_text: None,
             },
         );
     }

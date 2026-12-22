@@ -9,9 +9,9 @@ use graticule::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use crate::shell::render::{Theme, draw_scene_bar, draw_tab_bar};
-use nuo_ui_primitives::primitives::viewport_rect;
+use crate::shell::render::Theme;
 use nuo_view::disclosure::renderers::base::truncate_to_width;
+use nuo_view::scene_frame::{SceneHead, draw_scene_frame};
 use nuo_view::text_layout::padded_tail;
 use nuo_view::view_header::{TabBarNavRects, TabBarProps, ViewHints};
 
@@ -182,39 +182,15 @@ pub struct DiffSceneProps<'a> {
     pub lifecycle_status: Option<&'a str>,
 }
 
+/// The Diff scene's footer band: the single bottom status row.
+const DIFF_FOOTER_ROWS: u16 = 1;
+
 /// Render the fullscreen diff viewer scene.
 pub fn draw_diff_scene(
     frame: &mut Frame,
     props: DiffSceneProps<'_>,
     theme: &Theme,
 ) -> DiffSceneRects {
-    // Fullscreen surface: clear and paint the app backdrop directly so Diff
-    // never relies on an underlying transcript pass.
-    frame.render_widget(&mut graticule::Clear::default(), frame.area());
-    frame.render_widget(
-        &mut graticule::Block::default().style(Style::default().bg(theme.app_bg)),
-        frame.area(),
-    );
-    let area = viewport_rect(frame);
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .split(area);
-    let (head, _rule, file_bar, body, footer) =
-        (chunks[0], chunks[1], chunks[2], chunks[3], chunks[4]);
-
-    let tab_bar_rect = props.tab_bar.as_ref().map(|_| Rect { height: 1, ..head });
-    let tab_rects = match props.tab_bar {
-        Some(tab_props) => draw_tab_bar(frame, Rect { height: 1, ..head }, &tab_props, theme),
-        None => TabBarNavRects::default(),
-    };
-
     let (context, file_header) = match props.state.as_deref() {
         Some(state) if !state.files.is_empty() => {
             let file = &state.files[state.selected_file.min(state.files.len() - 1)];
@@ -237,18 +213,13 @@ pub fn draw_diff_scene(
         ),
     };
 
-    let (scene_context, scene_warn) = match props.lifecycle_status {
-        Some(status) => (status, true),
-        None => (context.as_str(), false),
+    let (scene_context, scene_warn) = match props.lifecycle_status.map(str::trim) {
+        Some(status) if !status.is_empty() => (status, true),
+        _ => (context.as_str(), false),
     };
-    draw_scene_bar(
-        frame,
-        Rect {
-            y: head.y.saturating_add(1),
-            height: 1,
-            ..head
-        },
-        &ViewHints {
+    let head = SceneHead {
+        tab_bar: props.tab_bar,
+        hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Diff,
             role: None,
             context: Some(scene_context),
@@ -256,10 +227,22 @@ pub fn draw_diff_scene(
             breadcrumbs: None,
             can_back: false,
             can_forward: false,
-        },
-        None,
-        theme,
-    );
+        }),
+        thread_context: None,
+    };
+    let skeleton = draw_scene_frame(frame, head, DIFF_FOOTER_ROWS, theme);
+    let footer = skeleton.footer;
+    // Inside the body: a breathing rule, the focused file header, then the diff
+    // lines. The footer band is the bottom status row the skeleton reserved.
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(1),
+        ])
+        .split(skeleton.body);
+    let (_rule, file_bar, body) = (chunks[0], chunks[1], chunks[2]);
 
     let panel_bg = theme.panel();
     let hdr_trunc = truncate_to_width(&file_header, file_bar.width as usize);
@@ -351,9 +334,9 @@ pub fn draw_diff_scene(
     );
 
     DiffSceneRects {
-        area,
+        area: skeleton.area,
         body,
-        tab_bar_rect,
-        tab_bar: tab_rects,
+        tab_bar_rect: skeleton.tab_bar,
+        tab_bar: skeleton.tab_bar_nav,
     }
 }

@@ -1,9 +1,9 @@
 //! TUI presentation configuration and state.
 //!
-//! Stored in the unified `nuo` namespace at `$XDG_CONFIG_HOME/nuo/terminal.toml`
-//! — a sibling of the server's `server.toml`, not a field inside it — so the
-//! frontend's presentation state and the server's behavioural policy stay
-//! cleanly decoupled while both live under one application directory
+//! Stored in the CLI's own `nuo-cli` XDG namespace at
+//! `$XDG_CONFIG_HOME/nuo-cli/terminal.toml`, never in the server's
+//! `nuo-server` directory. Presentation preferences are local to the client
+//! process; server behavior stays under `nuo-server`.
 use std::fs;
 use std::path::{Path, PathBuf};
 

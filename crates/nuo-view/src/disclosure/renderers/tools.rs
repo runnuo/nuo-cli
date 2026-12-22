@@ -24,7 +24,8 @@ use crate::message_body::draw_message_body;
 use crate::model::document::TranscriptMessage;
 use crate::model::selection::{CellDragInfo, SelectionState};
 use crate::text_layout::{padded_tail, wrap_text};
-use crate::tools::{ArgLayout, DiffCache, ToolStatus};
+use crate::tools::shell_output::ShellOutput;
+use crate::tools::{DiffCache, ToolStatus};
 use nuo_ui_primitives::design::{
     STEP_MIN_WIDTH, TOOL_STEP_BODY_INDENT_COLS, TOOL_STEP_BODY_TOP_GAP_ROWS,
     TOOL_STEP_CHILDREN_GAP_ROWS,
@@ -150,6 +151,39 @@ pub fn draw_tool_step(
         }
     };
 
+    // Collapsed running commands still show a short live tail so a long
+    // command never looks frozen behind a header. The rows are display-only
+    // chrome (not selectable) — expanding reveals the full body.
+    if !expanded
+        && status == ToolStatus::Executing
+        && let crate::model::document::MessageKind::ToolStep {
+            output, structured, ..
+        } = &msg.kind
+        && let Some(structured) = structured.as_deref()
+    {
+        let live = ShellOutput::derive(output.as_deref().unwrap_or(""), Some(structured));
+        if !live.rows.is_empty() {
+            const LIVE_TAIL_ROWS: usize = 3;
+            let start = live.rows.len().saturating_sub(LIVE_TAIL_ROWS);
+            let bg = ctx.theme.code_surface();
+            let pad = Style::default().bg(bg);
+            let row_style = Style::default().bg(bg).fg(ctx.theme.code_text());
+            let indent = TOOL_STEP_BODY_INDENT_COLS;
+            let wrap_w = inner_width.saturating_sub(indent).max(1);
+            for row in &live.rows[start..] {
+                for wl in nonempty_wrapped(wrap_text(row, wrap_w)) {
+                    let used = indent + wl.text.width();
+                    let line = Line::from(vec![
+                        Span::styled(" ".repeat(indent), pad),
+                        Span::styled(wl.text.clone(), row_style),
+                        Span::styled(padded_tail(ctx.full_width, used), pad),
+                    ]);
+                    let _ = ctx.paint(line);
+                }
+            }
+        }
+    }
+
     // Body region (only when expanded). Tool steps are flat — no band, no
     // Tool/Arguments/Result labels — so an expanded step reads like a log entry:
     // the tool-specific content directly under the summary (bash → `$ cmd` +
@@ -181,12 +215,13 @@ pub fn draw_tool_step(
                     structured.as_deref(),
                     Some(nuo_protocol::ToolOutput::View { .. })
                 );
-                if !has_explicit_view
-                    && matches!(
-                        crate::tools::presenter_for(name).arg_layout(),
-                        ArgLayout::KeyValue
-                    )
-                {
+                let show_arguments = crate::tools::component_for(name)
+                    .map(|component| component.show_arguments)
+                    .or_else(|| {
+                        crate::tools::declared_tool_display(name).map(|spec| spec.show_arguments)
+                    })
+                    .unwrap_or(true);
+                if !has_explicit_view && show_arguments {
                     let kv = crate::model::document::parse_arguments_kv(arguments);
                     if !kv.is_empty() {
                         let kv_style = Style::default().bg(surface).fg(ctx.theme.muted());
@@ -210,19 +245,12 @@ pub fn draw_tool_step(
                 // output; others their block. A streaming or freshly-spawned command
                 // step renders its `$ cmd` and live streaming output.
                 let has_output = output.as_deref().is_some_and(|s| !s.is_empty());
-                let is_command = name.as_str() == "execute_command";
                 let has_structured = structured.is_some();
-                let is_diff = matches!(
-                    crate::tools::presenter_for(name).result_kind(),
-                    crate::tools::ResultKind::Diff
-                ) && !msg.tool_step_status().is_some_and(|s| s.is_ingesting())
-                    && !arguments.trim().is_empty();
-                if has_output || is_command || has_structured || is_diff {
+                if has_output || has_structured {
                     draw_tool_result(
                         ctx,
                         mi,
                         msg.id,
-                        name,
                         arguments,
                         output.as_deref().unwrap_or(""),
                         structured.as_deref(),

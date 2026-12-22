@@ -497,8 +497,8 @@ impl App {
     ///
     /// The input hierarchy strictly dictates which surface owns the physical cursor:
     /// 1. If an Overlay (Dialog/Sheet) is mounted in the overlay stack:
-    ///    - If it accepts text input (Palette, search bar, editor form), it owns `CaretOwner::Overlay`.
-    ///    - If it delegates to the composer (`HistorySearch`), it owns `CaretOwner::Composer`.
+    ///    - If it accepts text input (Palette, search bar, editor form, the
+    ///      history search's query row), it owns `CaretOwner::Overlay`.
     ///    - Otherwise (browse dialogs, list navigation, delete confirmation), cursor is suppressed (`CaretOwner::None`).
     /// 2. If no overlay is mounted, the active root Scene owns the terminal:
     ///    - In `ThreadScene`, the composer and the transcript are **peer
@@ -527,13 +527,14 @@ impl App {
             if self.surfaces.pending_provider_delete.is_some() {
                 return CaretOwner::None;
             }
-            // The history panel is a composer extension:
-            // the composer is the single input and physical caret owner.
+            // The history search's query field is painted in the panel
+            // header, so the overlay owns the physical caret. The composer
+            // slot below is its read-only preview and takes no text.
             if self.active_dialog() == Some(DialogKind::HistorySearch) {
                 return if self.in_subagent_view() {
                     CaretOwner::None
                 } else {
-                    CaretOwner::Composer
+                    CaretOwner::Overlay
                 };
             }
             // Models and Connections search rows claim overlay caret
@@ -621,6 +622,26 @@ impl App {
     /// Whether the composer currently has input focus (owns the caret).
     pub fn is_composer_focused(&self) -> bool {
         self.caret_owner() == CaretOwner::Composer
+    }
+
+    /// Whether the chat scene's composer plane currently owns the keyboard as
+    /// a typing surface — the thread scene is up, the composer peer plane holds
+    /// focus, no subagent zoom or sheet is up, and the only overlay that may
+    /// be active is the history search itself (its query field borrows the
+    /// composer plane's typing).
+    ///
+    /// This is the precondition for opening Ctrl+R and the reason it is not
+    /// spelled `is_composer_focused`: once the history search is open, the
+    /// physical caret lives in the panel's query row (`CaretOwner::Overlay`),
+    /// while the composer *plane* still owns the keyboard.
+    pub fn composer_plane_owns_keyboard(&self) -> bool {
+        use crate::shell::surfaces::{DialogKind, SceneKind};
+        self.current_scene() == SceneKind::Thread
+            && self.threads.focus.is_composer()
+            && !self.in_subagent_view()
+            && self.active_sheet().is_none()
+            && (self.surfaces.surfaces.active_overlay().is_none()
+                || self.active_dialog() == Some(DialogKind::HistorySearch))
     }
 
     /// Whether the composer has any draft text, active history recall, or staged attachments.

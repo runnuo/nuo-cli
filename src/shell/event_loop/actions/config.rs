@@ -131,20 +131,21 @@ pub(crate) fn handle_config_activate(app: &mut App) {
     if app.current_scene() != SceneKind::Settings {
         return;
     }
-    let active_category =
-        crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category);
+    let Some(page) = app.active_settings_page() else {
+        return;
+    };
     match app.surfaces.config_focus {
         crate::shell::overlays::ConfigFocus::Categories => {
             app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Detail;
-            if active_category == crate::shell::overlays::ConfigCategory::Appearance {
+            if page.is_appearance() {
                 app.surfaces.config_detail_index =
                     crate::shell::config::color_scheme_index(&app.surfaces.color_scheme);
             } else {
                 app.surfaces.config_detail_index = 0;
             }
         }
-        crate::shell::overlays::ConfigFocus::Detail => match active_category {
-            crate::shell::overlays::ConfigCategory::Appearance => {
+        crate::shell::overlays::ConfigFocus::Detail => match &page.id {
+            nuo_view::views::SettingsCategoryId::Appearance => {
                 if app.surfaces.profile.supports_color_themes() {
                     let schemes = crate::shell::config::available_color_schemes();
                     let sel_idx = app.surfaces.config_detail_index % schemes.len().max(1);
@@ -165,7 +166,7 @@ pub(crate) fn handle_config_activate(app: &mut App) {
                     }
                 }
             }
-            crate::shell::overlays::ConfigCategory::Components => {
+            nuo_view::views::SettingsCategoryId::Components => {
                 use nuo_view::views::settings::components::{ComponentRowId, row_for_index};
                 match row_for_index(app.surfaces.config_detail_index) {
                     Some(ComponentRowId::Reasoning) => {
@@ -206,122 +207,129 @@ pub(crate) fn handle_config_activate(app: &mut App) {
                     None => {}
                 }
             }
-            crate::shell::overlays::ConfigCategory::WebSearch
-            | crate::shell::overlays::ConfigCategory::WebReader => {
-                let Some(revision) = app
-                    .surfaces
-                    .websearch_config
-                    .as_ref()
-                    .map(|config| config.revision)
-                else {
-                    return;
-                };
-                let is_search =
-                    active_category == crate::shell::overlays::ConfigCategory::WebSearch;
-                match app.surfaces.config_detail_index {
-                    0 => {
-                        let anchor = if let Some(target_rect) = app.surfaces.config_selected_rect {
-                            nuo_ui_primitives::components::dropdown::DropdownAnchor::anchored(
-                                target_rect,
-                                nuo_ui_primitives::components::dropdown::DropdownPlacement::Auto,
-                            )
-                        } else {
-                            nuo_ui_primitives::components::dropdown::DropdownAnchor::center_screen()
-                        };
-                        if is_search {
-                            let current = app
-                                .surfaces
-                                .websearch_config
-                                .as_ref()
-                                .map(|ws| ws.provider.as_str())
-                                .unwrap_or("exa");
-                            let dropdown =
-                                nuo_view::views::settings::build_websearch_provider_dropdown(
-                                    current,
-                                    app.surfaces.websearch_config.as_ref(),
-                                );
-                            app.surfaces.config_dropdown = Some((dropdown, anchor));
-                        } else {
-                            let current = app
-                                .surfaces
-                                .websearch_config
-                                .as_ref()
-                                .map(|ws| ws.reader.as_str())
-                                .unwrap_or("disabled");
-                            let dropdown =
-                                nuo_view::views::settings::build_websearch_reader_dropdown(
-                                    current,
-                                    app.surfaces.websearch_config.as_ref(),
-                                );
-                            app.surfaces.config_dropdown = Some((dropdown, anchor));
-                        }
-                    }
-                    1 => {
-                        let current = app
-                            .surfaces
-                            .websearch_config
-                            .as_ref()
-                            .map(|ws| ws.timeout_secs)
-                            .unwrap_or(20);
-                        let next = if current >= 120 {
-                            5
-                        } else {
-                            (current + 5).max(5)
-                        };
-                        app.send_intent(AgentRequest::UpdateWebSearchConfig(Box::new(
-                            nuo_protocol::WebConfigUpdate {
-                                expected_revision: revision,
-                                timeout_secs: Some(next),
-                                ..Default::default()
-                            },
-                        )));
-                    }
-                    2 => {
-                        let editor = app.surfaces.websearch_config.as_ref().and_then(|ws| {
-                            let (axis, id) = if is_search {
-                                ("search", ws.provider.id())
-                            } else {
-                                ("reader", ws.reader.id())
-                            };
-                            let capability = ws.capabilities.iter().find(|capability| {
-                                capability.id == id
-                                    && capability.axis
-                                        == if is_search {
-                                            nuo_protocol::WebProviderAxis::Search
-                                        } else {
-                                            nuo_protocol::WebProviderAxis::Reader
-                                        }
-                            })?;
-                            let endpoint = capability.endpoint
-                                == nuo_protocol::WebEndpointRequirement::UserSupplied;
-                            let target = if endpoint {
-                                format!("web_endpoint:{id}")
-                            } else {
-                                format!("web_credential:{axis}:{id}")
-                            };
-                            let initial = if endpoint {
-                                ws.searxng_url.clone().unwrap_or_default()
-                            } else {
-                                String::new()
-                            };
-                            Some((target, capability.display_name.clone(), initial))
-                        });
-                        if let Some((target, display_name, initial)) = editor {
-                            app.surfaces.surfaces.present_sheet(SheetKind::ModelEditor);
-                            app.provider_editor.editor_target = Some(target);
-                            app.provider_editor.editor_model = display_name;
-                            app.provider_editor.editor_key.clear();
-                            app.provider_editor.editor_field = 0;
-                            app.composer.input = initial;
-                            app.set_cursor(app.composer.input.len());
-                        }
-                    }
-                    _ => {}
-                }
+            nuo_view::views::SettingsCategoryId::Plugin { plugin, group } => {
+                activate_plugin_field(app, plugin, group);
             }
-            _ => {}
+            nuo_view::views::SettingsCategoryId::System => {}
         },
     }
+}
+
+/// Activate the selected row of a plugin settings page.
+///
+/// The row list is the page's visible fields, in schema order — the same list
+/// the renderer draws — so the cursor can never address a different field than
+/// the one under it.
+fn activate_plugin_field(app: &mut App, plugin: &str, group: &str) {
+    use nuo_protocol::PluginConfigFieldKind;
+
+    let Some(view) = app
+        .surfaces
+        .plugin_configs
+        .iter()
+        .find(|view| view.plugin_id == plugin)
+        .cloned()
+    else {
+        return;
+    };
+    let fields = nuo_view::views::settings::plugin::visible_fields(&view, group);
+    let Some(field) = fields
+        .get(app.surfaces.config_detail_index)
+        .copied()
+        .cloned()
+    else {
+        return;
+    };
+    let target = format!("plugin_config:{plugin}:{}", field.id);
+    match field.kind {
+        PluginConfigFieldKind::Enum => {
+            let current = view
+                .values
+                .get(&field.id)
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let dropdown =
+                nuo_view::views::settings::plugin::build_option_dropdown(&field, &current, &target);
+            let anchor = if let Some(target_rect) = app.surfaces.config_selected_rect {
+                nuo_ui_primitives::components::dropdown::DropdownAnchor::anchored(
+                    target_rect,
+                    nuo_ui_primitives::components::dropdown::DropdownPlacement::Auto,
+                )
+            } else {
+                nuo_ui_primitives::components::dropdown::DropdownAnchor::center_screen()
+            };
+            app.surfaces.config_dropdown = Some((dropdown, anchor));
+        }
+        PluginConfigFieldKind::Number => {
+            let current = view
+                .values
+                .get(&field.id)
+                .and_then(|value| value.as_f64())
+                .unwrap_or_else(|| field.min.unwrap_or(0.0));
+            let next = nuo_view::views::settings::plugin::next_number_value(&field, current);
+            // An integral step is stored as an integer so a hand-edited
+            // `agent.toml` reads `timeout_secs = 25`, not `25.0`.
+            let value = if next.fract() == 0.0 {
+                serde_json::json!(next as i64)
+            } else {
+                serde_json::json!(next)
+            };
+            send_plugin_value(app, plugin, view.revision, &field.id, value);
+        }
+        PluginConfigFieldKind::Bool => {
+            let current = view
+                .values
+                .get(&field.id)
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            send_plugin_value(
+                app,
+                plugin,
+                view.revision,
+                &field.id,
+                serde_json::json!(!current),
+            );
+        }
+        PluginConfigFieldKind::Secret | PluginConfigFieldKind::Text => {
+            // A secret is edited blank (the stored value is never echoed back);
+            // a text field opens on its current value.
+            let initial = if field.is_secret() {
+                String::new()
+            } else {
+                view.values
+                    .get(&field.id)
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            app.surfaces.surfaces.present_sheet(SheetKind::ModelEditor);
+            app.provider_editor.editor_target = Some(target);
+            app.provider_editor.editor_model = field.label.clone();
+            app.provider_editor.editor_key.clear();
+            app.provider_editor.editor_field = 0;
+            app.composer.input = initial;
+            app.set_cursor(app.composer.input.len());
+        }
+    }
+}
+
+/// Send one plugin setting change, returning the revision the client saw.
+pub(crate) fn send_plugin_value(
+    app: &mut App,
+    plugin: &str,
+    expected_revision: u64,
+    field_id: &str,
+    value: serde_json::Value,
+) {
+    app.send_intent(AgentRequest::UpdatePluginConfig(Box::new(
+        nuo_protocol::PluginConfigUpdate {
+            plugin_id: plugin.to_string(),
+            expected_revision,
+            values: std::collections::BTreeMap::from([(field_id.to_string(), value)]),
+            secrets: Vec::new(),
+        },
+    )));
 }
 
 pub(crate) fn cycle_tri_state(v: Option<bool>) -> Option<bool> {

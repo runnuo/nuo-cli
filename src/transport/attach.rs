@@ -100,8 +100,39 @@ impl From<AttachError> for String {
 }
 
 pub use nuo_protocol::wire::ServerHelloInfo;
+
+/// Why the link ended — the fact a disclosure branches on, as opposed to the
+/// text it prints.
+///
+/// The two kinds need different sentences: a transport drop leaves the session
+/// running on the server, an orderly server shutdown does not. Collapsing them
+/// into one string forced the notice to claim the session was safe even while
+/// the server was draining.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkLoss {
+    /// The connection failed or closed without the server saying why.
+    Transport(String),
+    /// The server closed the link because it is draining or shutting down.
+    ServerShutdown(String),
+}
+
+impl LinkLoss {
+    /// The transport's own detail text, for diagnostics and detail rows.
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Transport(detail) | Self::ServerShutdown(detail) => detail,
+        }
+    }
+}
+
+impl std::fmt::Display for LinkLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.detail())
+    }
+}
+
 /// Where an attached reader records the *transport* or *drain* failure that ended it.
-pub type LinkLostMarker = Arc<Mutex<Option<String>>>;
+pub type LinkLostMarker = Arc<Mutex<Option<LinkLoss>>>;
 
 /// Structured link-level events delivered from a live unified connection
 /// alongside `AgentResponse` and `MonitorEvent` ( `[INV-ATTACH-01]`).
@@ -174,9 +205,18 @@ pub async fn send_control_over_link(
     request: ControlRequest,
 ) -> Result<ControlOutcome, String> {
     let (reply_tx, reply_rx) = oneshot::channel();
-    tx.try_send(ClientOutbound::Control { request, reply_tx })
-        .map_err(|e| format!("server control queue: {e}"))?;
-    tokio::time::timeout(CONTROL_REPLY_TIMEOUT, reply_rx)
+    // The outbound path is backpressured, never dropped: a full outbox parks
+    // the caller until the link task drains one frame, and queueing + reply
+    // share one deadline.
+    let deadline = tokio::time::Instant::now() + CONTROL_REPLY_TIMEOUT;
+    tokio::time::timeout_at(
+        deadline,
+        tx.send(ClientOutbound::Control { request, reply_tx }),
+    )
+    .await
+    .map_err(|_| "timed out queueing a control request to the server".to_string())?
+    .map_err(|_| "server closed connection before queueing the control request".to_string())?;
+    tokio::time::timeout_at(deadline, reply_rx)
         .await
         .map_err(|_| "timed out waiting for control reply from server".to_string())?
         .map_err(|_| "server closed connection before answering control request".to_string())?
@@ -192,9 +232,9 @@ pub struct ServerLink {
     pub monitor_rx: mpsc::Receiver<MonitorEvent>,
     pub link_event_rx: mpsc::Receiver<LinkEvent>,
     /// Resolves immediately when the underlying connection reader ends:
-    /// `None` after an explicit `AgentResponse::Exit`, or `Some(reason)` on a
-    /// transport drop or server drain.
-    pub closed_rx: oneshot::Receiver<Option<String>>,
+    /// `None` after an explicit `AgentResponse::Exit`, or `Some(loss)` on a
+    /// transport drop or an orderly server shutdown.
+    pub closed_rx: oneshot::Receiver<Option<LinkLoss>>,
     pub link_lost: LinkLostMarker,
 }
 
@@ -264,13 +304,13 @@ pub(super) async fn finish_server_hello(
     let (resp_in_tx, resp_in_rx) = mpsc::channel::<AgentResponse>(256);
     let (mon_in_tx, mon_in_rx) = mpsc::channel::<MonitorEvent>(256);
     let (link_ev_tx, link_ev_rx) = mpsc::channel::<LinkEvent>(256);
-    let (closed_tx, closed_rx) = oneshot::channel::<Option<String>>();
+    let (closed_tx, closed_rx) = oneshot::channel::<Option<LinkLoss>>();
 
     if let Some(snap) = hello_info.monitor.clone() {
         let _ = mon_in_tx.try_send(MonitorEvent::Snapshot(snap));
     }
 
-    let link_lost_marker = Arc::new(Mutex::new(None::<String>));
+    let link_lost_marker: LinkLostMarker = Arc::new(Mutex::new(None));
     spawn_link(
         wire_sink,
         wire_source,
@@ -405,11 +445,11 @@ pub(super) async fn finish_handshake_with_options(
                         ));
                     }
                     Wire::Monitor { event } => {
-                        if buffered_monitor.len() >= 256 {
-                            return Err(AttachError::transport(
-                                "monitor queue full during subscription",
-                            ));
-                        }
+                        // The handshake owns these frames (there is no consumer
+                        // to stall yet), so buffering them cannot be a queue
+                        // overflow — only a server that floods a handshake is
+                        // a problem, and that is the server's failure, not the
+                        // consumer's (`[INV-FLOW-02]`).
                         buffered_monitor.push(event);
                     }
                     other => {
@@ -463,7 +503,7 @@ pub(super) async fn finish_handshake_with_options(
             .map_err(|_| AttachError::transport("too many monitor events before subscription"))?;
     }
 
-    let link_lost_marker = Arc::new(Mutex::new(None::<String>));
+    let link_lost_marker: LinkLostMarker = Arc::new(Mutex::new(None));
     spawn_link(
         wire_sink,
         wire_source,
@@ -532,14 +572,14 @@ fn spawn_link(
     resp_in_tx: mpsc::Sender<AgentResponse>,
     mon_in_tx: mpsc::Sender<MonitorEvent>,
     link_ev_tx: Option<mpsc::Sender<LinkEvent>>,
-    closed_tx: Option<oneshot::Sender<Option<String>>>,
+    closed_tx: Option<oneshot::Sender<Option<LinkLoss>>>,
     link_lost_marker: LinkLostMarker,
     initial_thread: Option<(String, u64)>,
     initial_request_id: u64,
 ) {
     tokio::spawn(async move {
         let mut exit_seen = false;
-        let mut drain_msg = None;
+        let mut drain_msg: Option<LinkLoss> = None;
         let mut next_req_id = initial_request_id;
         let mut pending_controls =
             HashMap::<u64, oneshot::Sender<Result<ControlOutcome, AttachError>>>::new();
@@ -549,12 +589,20 @@ fn spawn_link(
         }
         let mut failure = None;
         loop {
-            // A dropped optional view is harmless. A full live queue is a
-            // visible terminal error; never silently discard the last update.
+            // The wire → consumer path is **lossless and backpressured**
+            // (`[INV-FLOW-01]`): a consumer that cannot keep up slows this task
+            // down, which stops reading the socket, which fills the server's
+            // write buffer, which stops the server. That is the entire
+            // flow-control story — no frame is dropped, and a slow consumer is
+            // never a link failure.
+            //
+            // The only way `send` fails is a *closed* receiver: the consumer is
+            // gone because this client is shutting down. That is a clean exit,
+            // not a transport fault.
             macro_rules! deliver {
                 ($tx:expr,$value:expr) => {
-                    if let Err(mpsc::error::TrySendError::Full(_)) = $tx.try_send($value) {
-                        failure = Some("Wire consumer stalled: event queue full".into());
+                    if $tx.send($value).await.is_err() {
+                        exit_seen = true;
                         break;
                     }
                 };
@@ -614,8 +662,11 @@ fn spawn_link(
                     };
                     match tokio::time::timeout(CONTROL_REPLY_TIMEOUT, wire_sink.send(wire)).await {
                         Ok(Ok(())) => continue,
-                        Ok(Err(error)) => failure = Some(format!("wire send failed: {error}")),
-                        Err(_) => failure = Some("wire send timed out".into()),
+                        Ok(Err(error)) => {
+                            failure =
+                                Some(LinkLoss::Transport(format!("wire send failed: {error}")))
+                        }
+                        Err(_) => failure = Some(LinkLoss::Transport("wire send timed out".into())),
                     }
                     break;
                 }
@@ -695,7 +746,7 @@ fn spawn_link(
                             }
                             _ => "server is shutting down".to_string(),
                         };
-                        drain_msg = Some(msg);
+                        drain_msg = Some(LinkLoss::ServerShutdown(msg));
                     }
                     deliver!(mon_in_tx, event);
                 }
@@ -735,7 +786,7 @@ fn spawn_link(
                     );
                     let notice = AgentResponse::Error(format!(
                         "The server sent a message this client does not understand{}. \
-                         The connection is still live — run `nuo-server service stop` so both \
+                         The connection is still live — stop the `nuo-server` supervisor unit so both \
                          sides come up on the same build.",
                         envelope
                             .map(|tag| format!(" (envelope `{tag}`)"))
@@ -748,19 +799,21 @@ fn spawn_link(
                 }
                 Err(error) => {
                     tracing::warn!(%error, "attach: wire recv failed; link is down");
-                    failure = Some(error.to_string());
+                    failure = Some(LinkLoss::Transport(error.to_string()));
                     break;
                 }
             }
         }
         req_out_rx.close();
-        let closed_reason = drain_msg
-            .or(failure)
-            .or_else(|| (!exit_seen).then(|| "server closed connection unexpectedly".into()));
+        let closed_reason = drain_msg.or(failure).or_else(|| {
+            (!exit_seen)
+                .then(|| LinkLoss::Transport("server closed connection unexpectedly".into()))
+        });
         *link_lost_marker.lock().unwrap_or_else(|e| e.into_inner()) = closed_reason.clone();
         // Fail any in-flight control requests immediately so callers never hang.
         let err_msg = closed_reason
-            .clone()
+            .as_ref()
+            .map(|loss| loss.detail().to_string())
             .unwrap_or_else(|| "server connection closed".to_string());
         for (_, tx) in pending_controls.drain() {
             let _ = tx.send(Err(AttachError::transport(err_msg.clone())));

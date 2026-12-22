@@ -17,6 +17,7 @@ fn dashboard_head_renders_the_shared_three_tier_band() {
             f,
             DashboardProps {
                 time_format: &nuo_ui_primitives::time::TimeFormat::utc(),
+                now_secs: 200,
                 rows: &rows,
                 selected: 0,
                 focus: DashboardFocus::List,
@@ -92,7 +93,7 @@ fn row(id: &str, created_at: u64, project_root: &str, status: ThreadActivity) ->
         round: 1,
         turn: None,
         output_tokens: 120,
-        elapsed_ms: 5_000,
+        round_started_at_ms: None,
         current_tool: None,
         activity: None,
         context_tokens: None,
@@ -491,7 +492,7 @@ fn session_detail_lines_renders_cognitive_digest_intent_and_milestones() {
     });
     r.current_tool = Some("execute_command".to_string());
 
-    let lines = session_detail_lines(&r, 80, &theme);
+    let lines = session_detail_lines(&r, 80, &theme, 200);
     let rendered: String = lines
         .iter()
         .map(|line| {
@@ -532,7 +533,7 @@ fn session_detail_lines_falls_back_to_overview_when_no_digest() {
     r.overview = "Plain user prompt without digest".to_string();
     r.digest = None;
 
-    let lines = session_detail_lines(&r, 80, &theme);
+    let lines = session_detail_lines(&r, 80, &theme, 200);
     let rendered: String = lines
         .iter()
         .map(|line| {

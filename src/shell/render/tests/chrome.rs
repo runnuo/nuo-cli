@@ -50,6 +50,7 @@ fn redesigned_components_render_without_panicking() {
                         layout: nuo_view::layout::Strategy::default(),
                         height_cache: None,
                         stage: StageProps {
+                            history_preview: false,
                             backoff: None,
                             activity: "waiting for model",
                             awaiting_permission: false,
@@ -174,16 +175,17 @@ fn redesigned_components_render_without_panicking() {
         let ranked: Vec<(usize, nuo_ui_primitives::fuzzy::FuzzyMatch)> =
             nuo_ui_primitives::fuzzy::rank(&["a"], "");
         let input_rect = graticule::Rect::new(0, 20, 80, 3);
+        let mut dialog = crate::shell::surfaces::HistorySearchDialog::default();
         let _ = draw_history_panel(
             f,
             crate::shell::overlays::history::HistoryPanelProps {
                 history: &history_roster,
                 ranked: &ranked,
-                modal_index: 0,
-                scroll: &mut 0,
-                follow_selection: true,
+                dialog: &mut dialog,
+                show_caret: false,
                 input_rect,
                 activity_height: 0,
+                ceiling: 0,
             },
             &theme,
         );
@@ -279,6 +281,7 @@ fn redesigned_components_render_without_panicking() {
                 session_info_scroll: &mut 0,
                 sessions_loading: false,
                 running_sessions: None,
+                now_secs: 200,
             },
             &theme,
             crate::shell::render::test_time_format(),
@@ -385,7 +388,7 @@ fn config_appearance_pages_render_at_minimum_terminal_size() {
                 focus: ConfigFocus::Categories,
                 color_scheme: "zen",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "~/workspace",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -421,7 +424,7 @@ fn config_appearance_pages_render_at_minimum_terminal_size() {
                 focus: ConfigFocus::Detail,
                 color_scheme: "custom",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "~/workspace",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -460,7 +463,7 @@ fn settings_view_has_padded_panes_and_distinct_zone_tones_without_a_prose_header
                 focus: ConfigFocus::Detail,
                 color_scheme: "zen",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -536,21 +539,13 @@ fn settings_view_has_padded_panes_and_distinct_zone_tones_without_a_prose_header
 fn settings_scene_renders_without_chevron_indicators_and_with_clean_alignment() {
     let theme = Theme::default();
     let custom = nuo_ui_primitives::ColorSchemeConfig::default();
-    let web = nuo_protocol::WebConfigView {
-        revision: 0,
-        provider: nuo_protocol::WebSearchProvider::Exa,
-        reader: nuo_protocol::WebReaderProvider::Jina,
-        timeout_secs: 20,
-        searxng_url: None,
-        search_credential: nuo_protocol::WebCredentialStatus::Stored,
-        reader_credential: nuo_protocol::WebCredentialStatus::Stored,
-        capabilities: nuo_protocol::web_provider_capabilities(),
-    };
+    let web = crate::shell::tests::plugin_config_fixture(0);
 
     let mut terminal = graticule::TestTerminal::new(80, 24);
     let tui_config = nuo_view::tui_config::TuiConfig::default();
+    let page_count = nuo_view::views::settings_categories(std::slice::from_ref(&web)).len();
 
-    for cat_idx in 0..ConfigCategory::ALL.len() {
+    for cat_idx in 0..page_count {
         for focus in [ConfigFocus::Categories, ConfigFocus::Detail] {
             terminal.draw(|frame| {
                 draw_settings_view(
@@ -562,7 +557,7 @@ fn settings_scene_renders_without_chevron_indicators_and_with_clean_alignment() 
                         focus,
                         color_scheme: "zen",
                         custom_color_scheme: &custom,
-                        websearch: Some(&web),
+                        plugin_configs: std::slice::from_ref(&web),
                         workspace: "",
                         theme_files: &[],
                         category_scroll: &mut 0,
@@ -597,8 +592,13 @@ fn settings_view_adapts_to_terminal_profile_capabilities() {
     // 1. DirectColor profile: Appearance shows chromatic presets
     let direct_profile = graticule::TerminalProfile::direct_color();
     assert!(direct_profile.supports_color_themes());
-    assert_eq!(ConfigCategory::ALL.len(), 5);
-    assert_eq!(ConfigCategory::from_index(0), ConfigCategory::Appearance);
+    let pages = nuo_view::views::settings_categories(&[]);
+    assert_eq!(
+        pages.len(),
+        3,
+        "appearance, components, system without plugins"
+    );
+    assert!(pages[0].is_appearance());
 
     let theme_direct = Theme::default();
     let mut term_direct = graticule::TestTerminal::new(80, 24);
@@ -612,7 +612,7 @@ fn settings_view_adapts_to_terminal_profile_capabilities() {
                 focus: ConfigFocus::Detail,
                 color_scheme: "zen",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -651,7 +651,7 @@ fn settings_view_adapts_to_terminal_profile_capabilities() {
                 focus: ConfigFocus::Detail,
                 color_scheme: "monochrome",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -704,7 +704,7 @@ fn appearance_rows_use_text_and_palette_band_not_selection_dots() {
                     focus: ConfigFocus::Detail,
                     color_scheme: "zen",
                     custom_color_scheme: custom,
-                    websearch: None,
+                    plugin_configs: &[],
                     workspace: "",
                     theme_files: &[],
                     category_scroll: &mut 0,
@@ -802,7 +802,7 @@ fn components_rows_use_text_and_band_not_selection_dots_with_description_below()
                 focus: ConfigFocus::Detail,
                 color_scheme: "zen",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -849,23 +849,22 @@ fn components_rows_use_text_and_band_not_selection_dots_with_description_below()
 }
 
 #[test]
-fn web_settings_split_search_and_reader_into_clear_panels() {
+fn each_plugin_group_renders_its_own_page_of_declared_fields() {
     let theme = Theme::default();
     let custom = nuo_ui_primitives::ColorSchemeConfig::default();
     let tui_config = nuo_view::tui_config::TuiConfig::default();
-    let web = nuo_protocol::WebConfigView {
-        revision: 0,
-        provider: nuo_protocol::WebSearchProvider::Exa,
-        reader: nuo_protocol::WebReaderProvider::Jina,
-        timeout_secs: 20,
-        searxng_url: None,
-        search_credential: nuo_protocol::WebCredentialStatus::Stored,
-        reader_credential: nuo_protocol::WebCredentialStatus::Stored,
-        capabilities: nuo_protocol::web_provider_capabilities(),
-    };
+    let plugin = crate::shell::tests::plugin_config_fixture(0);
+    let pages = nuo_view::views::settings_categories(std::slice::from_ref(&plugin));
 
     let mut terminal = graticule::TestTerminal::new(80, 24);
-    for (category_index, expected_axis) in [(2, "Used by search_web"), (3, "Used by read_url")] {
+    let search = nuo_view::views::settings::resolve_category("demo/search", &pages)
+        .expect("search page exists");
+    let reader = nuo_view::views::settings::resolve_category("demo/reader", &pages)
+        .expect("reader page exists");
+    for (category_index, expected_title, expected_field) in [
+        (search, "Demo Search", "Provider"),
+        (reader, "Demo Reader", "Enabled"),
+    ] {
         terminal.draw(|frame| {
             draw_settings_view(
                 frame,
@@ -876,7 +875,7 @@ fn web_settings_split_search_and_reader_into_clear_panels() {
                     focus: ConfigFocus::Detail,
                     color_scheme: "zen",
                     custom_color_scheme: &custom,
-                    websearch: Some(&web),
+                    plugin_configs: std::slice::from_ref(&plugin),
                     workspace: "~/workspace",
                     theme_files: &[],
                     category_scroll: &mut 0,
@@ -894,13 +893,12 @@ fn web_settings_split_search_and_reader_into_clear_panels() {
             .map(|y| grid_row(&terminal, y))
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(screen.contains("Web Search"));
-        assert!(screen.contains("Web Reader"));
-        assert!(screen.contains(expected_axis));
-        assert!(screen.contains("PROVIDER"));
-        assert!(screen.contains("NETWORK"));
-        assert!(screen.contains("Provider"));
-        assert!(screen.contains("Timeout"));
+        assert!(screen.contains(expected_title), "{screen}");
+        assert!(screen.contains(expected_field), "{screen}");
+        // The nav lists every declared page, so both plugin pages are visible
+        // whichever one is open.
+        assert!(screen.contains("Demo Search"), "{screen}");
+        assert!(screen.contains("Demo Reader"), "{screen}");
     }
 }
 
@@ -922,7 +920,7 @@ fn settings_view_reports_selected_row_rect_for_popover_anchoring() {
                 focus: ConfigFocus::Detail,
                 color_scheme: "zen",
                 custom_color_scheme: &custom,
-                websearch: None,
+                plugin_configs: &[],
                 workspace: "",
                 theme_files: &[],
                 category_scroll: &mut 0,
@@ -973,6 +971,7 @@ fn footer_keeps_one_blank_row_below_transcript_when_active_or_idle() {
                     layout: nuo_view::layout::Strategy::default(),
                     height_cache: None,
                     stage: StageProps {
+                        history_preview: false,
                         backoff,
                         activity,
                         awaiting_permission: false,
@@ -1003,10 +1002,11 @@ fn footer_keeps_one_blank_row_below_transcript_when_active_or_idle() {
         });
 
         // The footer stack attaches directly below the transcript viewport
-        // (FOOTER_TOP_GAP_ROWS = 0). The queue bar in this fixture is empty,
-        // so the leading footer element is the activity bar when responding
-        // or the input box when idle.
-        let expected_anchor = 1 + transcript_height + FOOTER_TOP_GAP_ROWS;
+        // (`FOOTER_TOP_GAP_ROWS = 0`), which itself starts at the terminal's top
+        // edge when no head band is present. The queue bar in this fixture is
+        // empty, so the leading footer element is the activity bar when
+        // responding or the input box when idle.
+        let expected_anchor = transcript_height + FOOTER_TOP_GAP_ROWS;
         assert_eq!(footer_anchor_y, expected_anchor);
     }
 
@@ -1041,6 +1041,7 @@ fn too_small_terminal_shows_notice_and_zeroed_render() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,
@@ -1136,6 +1137,7 @@ fn project_landing_renders_hero_with_nonzero_height_and_no_transcript_wash() {
                 carousel_index: 0,
                 carousel_keys: &keys,
                 stage: StageProps {
+                    history_preview: false,
                     activity: "idle",
                     chrome_hidden: false,
                     backoff: None,
@@ -1204,6 +1206,7 @@ fn nonempty_session_does_not_render_empty_state() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "idle",
                     chrome_hidden: false,
@@ -1266,6 +1269,7 @@ fn project_landing_uses_user_logo_and_reports_its_height() {
                 carousel_index: 0,
                 carousel_keys: &keys,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "idle",
                     chrome_hidden: false,
@@ -1427,6 +1431,7 @@ fn project_landing_tour_renders_the_current_carousel_page() {
                 carousel_index: 3,
                 carousel_keys: &keys,
                 stage: StageProps {
+                    history_preview: false,
                     activity: "",
                     chrome_hidden: false,
                     backoff: None,
@@ -1501,6 +1506,7 @@ fn h1_underline_clamps_to_text_extent() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,
@@ -1599,6 +1605,7 @@ fn h1_underline_emits_wide_glyph_in_underlined_run() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,
@@ -1682,6 +1689,7 @@ fn h1_underline_excludes_prefix_indent_on_wrapped_rows() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,

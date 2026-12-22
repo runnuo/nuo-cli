@@ -14,6 +14,11 @@ pub(crate) enum Section {
     Dialog(DialogKind),
     /// Verbs of the current scene.
     Scene(SceneKind),
+    /// A narrower group of the surface under the palette: verbs that act on one
+    /// object inside the scene rather than on the scene (`Entry`: the highlighted
+    /// transcript entry). `order` is its index among the scene's groups, so the
+    /// browse view keeps each group contiguous.
+    Subgroup { label: &'static str, order: u8 },
     /// Presentation-only group for recently run entries (grouped view).
     Recent,
     /// Other open tabs.
@@ -33,7 +38,7 @@ impl Section {
     pub(crate) fn rank(self) -> u8 {
         match self {
             Section::Dialog(_) => 0,
-            Section::Scene(_) => 1,
+            Section::Scene(_) | Section::Subgroup { .. } => 1,
             Section::Recent => 2,
             Section::Tabs => 3,
             Section::GoTo => 4,
@@ -43,9 +48,22 @@ impl Section {
         }
     }
 
+    /// Position inside this rank, for the groups of one surface. Pegs the whole
+    /// group together: without it, a blocked entry of the first group would sort
+    /// below the second group's runnable rows and split the heading.
+    pub(crate) fn order(self) -> u8 {
+        match self {
+            Section::Subgroup { order, .. } => order,
+            _ => 0,
+        }
+    }
+
     /// Whether this section describes the surface under the palette.
     pub(crate) fn is_here(self) -> bool {
-        matches!(self, Section::Dialog(_) | Section::Scene(_))
+        matches!(
+            self,
+            Section::Dialog(_) | Section::Scene(_) | Section::Subgroup { .. }
+        )
     }
 
     /// Whether entries here are places to go rather than things to do.
@@ -57,6 +75,7 @@ impl Section {
         match self {
             Section::Dialog(kind) => kind.label(),
             Section::Scene(kind) => kind.label(),
+            Section::Subgroup { label, .. } => label,
             Section::Recent => "Recent",
             Section::Tabs => "Tabs",
             Section::GoTo => "Go to",

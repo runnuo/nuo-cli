@@ -963,7 +963,6 @@ async fn open_active_connection_detail_opens_scene_dialog_and_closes_to_none() {
     };
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ConnectionDetail(detail),
     );
     assert_eq!(
@@ -1016,7 +1015,6 @@ async fn active_connection_detail_unwinds_when_the_scene_is_left() {
 #[tokio::test]
 async fn connection_detail_quota_update_preserves_scroll_position() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.open_dialog(crate::shell::surfaces::DialogKind::Connections);
     app.surfaces
         .surfaces
@@ -1046,7 +1044,6 @@ async fn connection_detail_quota_update_preserves_scroll_position() {
 
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ConnectionDetail(detail_phase1.clone()),
     );
 
@@ -1079,7 +1076,6 @@ async fn connection_detail_quota_update_preserves_scroll_position() {
 
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ConnectionDetail(detail_phase2),
     );
 
@@ -1089,7 +1085,6 @@ async fn connection_detail_quota_update_preserves_scroll_position() {
     stray.name = "anthropic-prod".to_string();
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ConnectionDetail(stray),
     );
     assert_eq!(
@@ -1247,7 +1242,6 @@ async fn models_modal_refresh_action_provides_feedback_and_deduplicates() {
     // When ProviderPicker snapshot arrives, models_refreshing resets to false
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ProviderPicker(
             nuo_protocol::ProviderPickerSnapshot::default(),
         ),
@@ -1266,7 +1260,6 @@ async fn models_modal_refresh_action_provides_feedback_and_deduplicates() {
         Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::NoticeDisclosure(
             crate::shell::app::notice_catalog::ClientNotice::LocalAck {
                 topic: crate::shell::app::notice_catalog::ClientTopic::Models,
@@ -1683,7 +1676,6 @@ async fn open_models_panel_triggers_silent_quota_query_and_updates_model_availab
 
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ProviderQuotas(quotas),
     );
 
@@ -1745,7 +1737,6 @@ async fn active_connection_detail_refresh_queries_its_own_target() {
     let _ = rx.try_recv();
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ConnectionDetail(nuo_protocol::ConnectionDetail {
             name: "anthropic-prod".to_string(),
             usage: nuo_protocol::ConnectionUsageState::Unsupported,
@@ -1799,4 +1790,64 @@ async fn the_help_card_refused_beneath_an_app_sheet_says_why() {
             .copy_toast_message
             .contains("Close the open dialog")
     );
+}
+
+#[test]
+fn live_catalog_submits_from_the_token_field_without_seed_models() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let mut template = openai_template().clone();
+    template.id = "opencode-go".into();
+    template.models.clear();
+    app.open_dialog(crate::shell::surfaces::DialogKind::Connections);
+    app.open_custom_provider_editor(&template);
+    app.composer.input = "go".into();
+    app.cycle_custom_field(true);
+    assert_eq!(app.current_custom_field(), Some(crate::CustomField::Token));
+    app.composer.input = "test-token".into();
+    let (tx, mut rx) = mpsc::channel(4);
+    app.link.tx = tx;
+
+    crate::shell::event_loop::actions::handle_submit_custom_provider(&mut app);
+
+    let Some(nuo_protocol::AgentRequest::AddConnection {
+        provider,
+        name,
+        models,
+        api_key,
+        ..
+    }) = rx.try_recv().unwrap().into_request()
+    else {
+        panic!("expected AddConnection");
+    };
+    assert_eq!(provider, "opencode-go");
+    assert_eq!(name, "go");
+    assert!(models.is_empty());
+    assert_eq!(api_key.expose_secret(), "test-token");
+    assert!(app.surfaces.surfaces.active_sheet().is_none());
+}
+
+#[test]
+fn missing_connection_fields_show_a_fault_and_keep_the_draft() {
+    use crate::CustomField;
+    use crate::shell::event_loop::actions::handle_submit_custom_provider;
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    app.open_dialog(crate::shell::surfaces::DialogKind::Connections);
+    app.open_custom_provider_editor(&nuo_view::providers::CUSTOM_TEMPLATE);
+    let (tx, mut rx) = mpsc::channel(4);
+    app.link.tx = tx;
+    app.cycle_custom_field(true);
+    app.cycle_custom_field(true);
+    app.composer.input = "test-token".into();
+    for (field, message, value) in [
+        (CustomField::Name, "connection name", "work"),
+        (CustomField::BaseUrl, "base URL", "https://mock.invalid/v1"),
+        (CustomField::Model, "model ID", "sample"),
+    ] {
+        handle_submit_custom_provider(&mut app);
+        assert_eq!(app.current_custom_field(), Some(field));
+        assert!(app.surfaces.notice_toast_message.contains(message));
+        assert_eq!(app.provider_editor.custom_token, "test-token");
+        assert!(rx.try_recv().is_err());
+        app.composer.input = value.into();
+    }
 }

@@ -9,6 +9,11 @@ on:
 env:
   RUSTDOCFLAGS: "-D warnings"
   CARGO_INCREMENTAL: "0"
+  # sccache keeps per-crate objects in the GitHub Actions cache; rust-cache
+  # restores the workspace `target/` directory. Both share the repository cache
+  # budget, and the pair covers both exact repeats and lockfile churn.
+  RUSTC_WRAPPER: "sccache"
+  SCCACHE_GHA_ENABLED: "true"
 
 permissions:
   contents: read
@@ -36,6 +41,11 @@ jobs:
           path: nuo-lib
           persist-credentials: false
       - run: rustup show active-toolchain
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            nuo-cli -> target
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-machete,cargo-deny,cargo-nextest
@@ -50,6 +60,8 @@ jobs:
       - run: cargo test --locked --workspace --doc
       - run: cargo test --locked -p nuo-cli --no-default-features
       - run: cargo doc --locked --workspace --no-deps
+      - name: Build is stable (no phantom rebuilds)
+        run: ./scripts/dev/check-build-cache.sh
 
   wire:
     runs-on: ubuntu-latest
@@ -80,7 +92,12 @@ jobs:
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || 'refs/heads/main' }}
           path: nuo-server
           persist-credentials: false
-      - run: cargo build --locked --bin nuo
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            nuo-cli -> target
+            nuo-server -> target
       - run: cargo build --locked --bin nuo-server
         working-directory: nuo-server
       - run: python3 ../nuo-server/scripts/check_wire.py --peer python3 scripts/check_wire.py

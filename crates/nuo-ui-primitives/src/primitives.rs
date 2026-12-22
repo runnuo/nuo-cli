@@ -76,6 +76,10 @@ impl LayoutTier {
 
 /// Reserve the lower edge for the global client status row.
 pub const VIEWPORT_H_MARGIN: u16 = 0;
+/// Top margin applied by [`viewport_rect`] to floating surfaces (modals,
+/// completion menus). Full-screen scenes are composed on
+/// `nuo_view::scene_frame`, which starts at the terminal's top edge and
+/// reserves only [`VIEWPORT_BOTTOM_MARGIN`].
 pub const VIEWPORT_TOP_MARGIN: u16 = 1;
 pub const VIEWPORT_BOTTOM_MARGIN: u16 = 1;
 

@@ -1,7 +1,7 @@
 //! Presenters for orchestration / meta tools that act on session state rather
 //! than the filesystem: `todo`, `subagent`.
 
-use super::{ResultKind, ToolPresenter, ToolView, truncate};
+use super::{ToolPresenter, ToolView, truncate};
 use serde_json::Value;
 
 pub struct TodoPresenter;
@@ -53,10 +53,6 @@ impl ToolPresenter for TodoPresenter {
         "Update todo list".to_string()
     }
 
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Checklist
-    }
-
     /// Expanded by default: task checklists and progress status updates
     /// are immediately visible so the operator can track plan execution.
     fn default_expanded(&self) -> bool {
@@ -80,13 +76,12 @@ impl ToolPresenter for SubagentPresenter {
 #[cfg(test)]
 mod tests {
     use super::TodoPresenter;
-    use crate::tools::{ResultKind, ToolPresenter, ToolView};
+    use crate::tools::{ToolPresenter, ToolView};
     use serde_json::json;
 
     #[test]
     fn todo_presenter_formats_progress_summary() {
         let presenter = TodoPresenter;
-        assert_eq!(presenter.result_kind(), ResultKind::Checklist);
         assert!(
             presenter.default_expanded(),
             "a checklist expands by default so tasks and steps are immediately visible"

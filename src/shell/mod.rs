@@ -19,7 +19,6 @@
 
 pub mod action_routes;
 pub mod app;
-pub mod bench_session;
 pub mod browser;
 pub mod chrome;
 pub mod cli;
@@ -54,6 +53,7 @@ pub mod step_interaction;
 pub mod supervisor;
 pub mod surfaces;
 pub mod terminal;
+mod thoughts;
 pub mod transcript;
 pub mod trust_review;
 pub mod ui;
@@ -97,7 +97,7 @@ use nuo_protocol::{Message, Role};
 
 use graticule::{Backend, Terminal};
 use std::{collections::HashMap, error::Error, io, sync::Arc, sync::atomic::AtomicBool};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::mpsc;
 
 use nuo_view::model::document::{DeliveryStatus, MessageKind, TranscriptMessage};
 #[cfg(test)]
@@ -134,7 +134,7 @@ impl HookStartSource {
 /// it quits the program rather than dropping into an empty chat (mirrors how
 /// `nuo attach`'s picker behaves). Distinct from `None`, where the TUI
 /// opens directly onto a thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartupOverlay {
     /// Ordinary startup: land on the thread.
     None,
@@ -142,8 +142,10 @@ pub enum StartupOverlay {
     SessionsPicker,
     /// `nuo dashboard`: open the session dashboard over the carrier session.
     Dashboard,
-    /// `nuo settings`: open the settings view directly (optional category index).
-    Settings { category: Option<usize> },
+    /// `nuo settings [PAGE]`: open the settings view directly on an optional
+    /// page name. The name is resolved once the server reports which plugin
+    /// pages exist, because the page list is dynamic.
+    Settings { category: Option<String> },
 }
 
 impl StartupOverlay {
@@ -179,15 +181,13 @@ impl StartupOverlay {
                 || lower.starts_with("config/")
             {
                 let suffix_cat = lower.split_once([':', '/', '.']).map(|(_, s)| s);
-                let cat = suffix_cat
-                    .or(nav_val.as_deref())
-                    .and_then(nuo_view::views::ConfigCategory::from_name)
-                    .map(|c| c as usize);
+                let cat = suffix_cat.or(nav_val.as_deref()).map(str::to_string);
                 return Some(StartupOverlay::Settings { category: cat });
             }
         } else if let Some(nav) = nav_val {
-            let cat = nuo_view::views::ConfigCategory::from_name(&nav).map(|c| c as usize);
-            return Some(StartupOverlay::Settings { category: cat });
+            return Some(StartupOverlay::Settings {
+                category: Some(nav),
+            });
         }
 
         None
@@ -411,52 +411,46 @@ async fn start_ui_runtime(
     event_loop::UiRuntime,
     String,
     Arc<AtomicBool>,
-    tokio::sync::mpsc::Receiver<event_loop::AppMutation>,
+    event_loop::LinkTranslation,
+    tokio::sync::mpsc::Receiver<event_loop::LoopInput>,
 ) {
     let tui_config = Arc::new(tui_config);
-    // M1: the response translator and the server-event translator own **no**
-    // application state. They consume wire frames from the single unified
-    // connection ( `[INV-SRVPHASE-04]`) and produce typed
-    // `AppMutation`s onto a bounded channel; the event loop — the sole `App`
-    // writer — drains and applies them each iteration.
-    let (mutation_tx, mutation_rx) = tokio::sync::mpsc::channel::<event_loop::AppMutation>(1024);
+    // Translation is in-loop: the launcher hands the connection's inbound
+    // streams to the event loop, which owns the translator state and applies
+    // every frame's mutations in the same pass ( `[INV-SRVPHASE-04]`). The
+    // inbox carries only out-of-loop work — link lifecycle, control-verb
+    // receipts, blocking tasks.
+    let (mutation_tx, mutation_rx) = tokio::sync::mpsc::channel::<event_loop::LoopInput>(1024);
     let mutations = event_loop::mutations::MutationSink::new(mutation_tx);
 
-    // Stage 3 redraw signal + Stage 4 wakeup: translators flip/notify so the
-    // loop's `select!` wakes immediately on a response; high-frequency
-    // stream deltas deliberately rely on the loop's 10fps heartbeat to
-    // coalesce into a smooth stream.
+    // Redraw signal + wakeup for out-of-loop producers: they flip/notify so
+    // the loop's `select!` wakes immediately instead of waiting for its poll
+    // interval.
     let dirty = Arc::new(AtomicBool::new(true));
     let dirty_notify = Arc::new(tokio::sync::Notify::new());
     let should_quit = Arc::new(AtomicBool::new(false));
-
-    // Loop → translator coordination facts (see `event_loop::runtime`).
-    let is_responding = Arc::new(AtomicBool::new(false));
-    let awaiting_oauth_add = Arc::new(AtomicBool::new(false));
-    let viewed_session_id = Arc::new(Mutex::new(None::<String>));
 
     let live_session_init = session.session_id().await;
 
     let runtime = event_loop::UiRuntime {
         dirty,
         dirty_notify,
-        is_responding,
-        awaiting_oauth_add,
-        viewed_session_id,
         mutations,
     };
 
-    event_loop::translators::spawn_monitor_translator(&runtime, monitor_rx);
-    event_loop::translators::spawn_response_translator(
-        event_loop::translators::ResponseTranslatorConfig {
-            rx,
-            runtime: runtime.clone(),
-            link_lost,
-            tui_config: tui_config.clone(),
-            initial_provider: initial_provider.to_string(),
-            initial_model: initial_model.to_string(),
-            initial_round_count,
+    let link = event_loop::LinkTranslation::attached(
+        tui_config.clone(),
+        event_loop::translators::TranslatorInit {
+            provider: initial_provider.to_string(),
+            model: initial_model.to_string(),
+            round_count: initial_round_count,
             live_session: live_session_init.clone(),
+        },
+        event_loop::link::LinkInputs {
+            resp_rx: rx,
+            monitor_rx,
+            link_event_rx: None,
+            link_lost,
         },
     );
 
@@ -465,6 +459,7 @@ async fn start_ui_runtime(
         runtime,
         live_session_init,
         should_quit,
+        link,
         mutation_rx,
     )
 }
@@ -506,10 +501,11 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
         boot.session_phase_init.clone(),
     );
     initial_thread.messages = boot.restored;
+    let mut thoughts = thoughts::Thoughts::local();
+    thoughts.restore(&initial_thread.key.id, &mut initial_thread.messages);
     initial_thread.current_provider = boot.initial_provider;
     initial_thread.current_model = boot.initial_model;
 
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let theme_files = crate::shell::config::load_all_theme_files();
 
     let global_key_overrides = crate::shell::config::global_key_overrides(&boot.tui_config);
@@ -528,7 +524,6 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             live_session_id: boot.live_session_init.clone(),
             tui_config: (*boot.tui_config).clone(),
             session_detail: None,
-            cwd,
             current_session_id: boot.live_session_init.clone(),
             // Only set when the user explicitly switches/resumes another thread;
             // initial thread readiness is projected directly from `session_phase`
@@ -641,11 +636,11 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             command_log_scroll: 0,
             theme_files,
             surface_store: crate::shell::surfaces::SurfaceStore::new(),
+            thoughts,
             drafts: crate::shell::draft_store::DraftLedger::load_for_scope(
                 nuo_host::paths::for_app(nuo_host::paths::CLI_APP_NAME).drafts_dir(),
                 &nuo_host::paths::get().db_file().to_string_lossy(),
             ),
-            bench: crate::shell::bench_session::BenchSession::detached(),
             dev_toast_pinned: std::env::var("NUO_DEV_TOAST")
                 .map(|v| !v.is_empty() && v != "0")
                 .unwrap_or(false),
@@ -665,11 +660,10 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             modal_index: 0,
             config_scroll: 0,
             config_focus: crate::shell::overlays::ConfigFocus::Categories,
-            config_category: match boot.startup_overlay {
-                StartupOverlay::Settings {
-                    category: Some(cat),
-                } => cat.min(nuo_view::views::ConfigCategory::ALL.len().saturating_sub(1)),
-                _ => 0,
+            config_category: 0,
+            pending_settings_category: match &boot.startup_overlay {
+                StartupOverlay::Settings { category } => category.clone(),
+                _ => None,
             },
             config_detail_index: 0,
             config_hover_index: None,
@@ -678,7 +672,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             tab_hover_since: None,
             tab_reveal_active: false,
             tab_shimmer_active: false,
-            websearch_config: None,
+            plugin_configs: Vec::new(),
             config_dropdown: None,
             config_selected_rect: None,
             dashboard_filter: String::new(),
@@ -821,17 +815,6 @@ pub(crate) fn record_keybinding_warnings(app: &mut App, warnings: &[String]) {
     );
 }
 
-/// `[INV-CONT-03]`: a clean exit is a bench write-through.
-///
-/// The frame boundary already records every change the user made while the
-/// window was up. This flush exists for the one case that never reaches another
-/// frame: a desk emptied by closing its last thread tab detaches immediately, so
-/// without it the desk would survive the window that deliberately cleared it.
-fn flush_desk(app: &mut App) {
-    let signature = app.surfaces.surfaces.thread_signature();
-    app.surfaces.bench.sync(signature);
-}
-
 pub(crate) async fn run_tui_with_input(
     terminal: &mut Terminal<io::Stdout>,
     tx: mpsc::Sender<client::ClientOutbound>,
@@ -873,17 +856,18 @@ pub(crate) async fn run_tui_with_input(
         initial_round_count,
         &tui_config,
     );
-    let (tui_config, runtime, live_session_init, should_quit, mutation_rx) = start_ui_runtime(
-        tui_config,
-        &session,
-        rx,
-        monitor_rx,
-        link_lost,
-        &initial_provider,
-        &initial_model,
-        initial_round_count,
-    )
-    .await;
+    let (tui_config, runtime, live_session_init, should_quit, link, mutation_rx) =
+        start_ui_runtime(
+            tui_config,
+            &session,
+            rx,
+            monitor_rx,
+            link_lost,
+            &initial_provider,
+            &initial_model,
+            initial_round_count,
+        )
+        .await;
 
     let boot = AppBoot {
         live_session_init: &live_session_init,
@@ -898,7 +882,7 @@ pub(crate) async fn run_tui_with_input(
         initial_pending_prompts,
         input_history,
         input_history_config,
-        startup_overlay,
+        startup_overlay: startup_overlay.clone(),
         profile,
         token_ledger,
         tx,
@@ -988,7 +972,7 @@ pub(crate) async fn run_tui_with_input(
         app.record_client_notice(notice);
     }
     if matches!(startup_overlay, StartupOverlay::Settings { .. }) {
-        app.send_intent(AgentRequest::QueryWebSearchConfig);
+        app.send_intent(AgentRequest::QueryPluginConfig);
     }
     // Hydrate the prompt history from the server (the SSOT for the shared
     // SQLite store — the TUI never opens the database itself).
@@ -1010,8 +994,16 @@ pub(crate) async fn run_tui_with_input(
         })?;
 
     // Run app
-    let res =
-        event_loop::run_app_loop(terminal, &mut app, runtime, mutation_rx, session, input).await;
+    let res = event_loop::run_app_loop(
+        terminal,
+        &mut app,
+        runtime,
+        link,
+        mutation_rx,
+        session,
+        input,
+    )
+    .await;
 
     if let Err(err) = res {
         return Err(err.into());
@@ -1024,8 +1016,6 @@ pub(crate) async fn run_tui_with_input(
     // *every* outcome — switch, fork, `/new`, detach, or a dead link — because
     // all of them end this `App`.
     app.seal_drafts();
-    // The same seam for the desk, for the same reason.
-    flush_desk(&mut app);
     let active_session_id = app.session.live_session_id.clone();
     let exit_tx = Some(app.link.tx.clone());
     let tabs = Some(app.surfaces.surfaces.tabs().to_vec());
@@ -1040,7 +1030,6 @@ pub(crate) async fn run_tui_with_input(
         tab_history,
         relink_requested: app.link.relink_requested,
         restart_requested: app.link.restart_requested,
-        bench_entry: app.surfaces.bench.entry().cloned(),
     })
 }
 
@@ -1085,7 +1074,7 @@ pub(crate) async fn run_supervised_tui(
     let input_history_config = tui_config.input_history.clone();
     let tui_config = Arc::new(tui_config);
 
-    let (mutation_tx, mutation_rx) = tokio::sync::mpsc::channel::<event_loop::AppMutation>(1024);
+    let (mutation_tx, mutation_rx) = tokio::sync::mpsc::channel::<event_loop::LoopInput>(1024);
     let mutations = event_loop::mutations::MutationSink::new(mutation_tx);
     let dirty = Arc::new(AtomicBool::new(true));
     let dirty_notify = Arc::new(tokio::sync::Notify::new());
@@ -1093,9 +1082,6 @@ pub(crate) async fn run_supervised_tui(
     let runtime = event_loop::UiRuntime {
         dirty,
         dirty_notify,
-        is_responding: Arc::new(AtomicBool::new(false)),
-        awaiting_oauth_add: Arc::new(AtomicBool::new(false)),
-        viewed_session_id: Arc::new(Mutex::new(None::<String>)),
         mutations,
     };
 
@@ -1126,7 +1112,7 @@ pub(crate) async fn run_supervised_tui(
         initial_pending_prompts: pending_prompts(initial_prompt),
         input_history: Vec::new(),
         input_history_config,
-        startup_overlay,
+        startup_overlay: startup_overlay.clone(),
         profile,
         token_ledger: None,
         tx: placeholder_tx,
@@ -1162,10 +1148,11 @@ pub(crate) async fn run_supervised_tui(
             .open_tab(crate::shell::surfaces::ClientTab::settings());
     }
 
-    // mount the restored desk. The focused thread arrives through the
-    // initial subscribe (it needs the readiness handshake); the remaining tabs
-    // are mounted as placeholders here and hydrated by the declarative
-    // reconciliation once the link is live (`[INV-CONT-05]`).
+    // Mount any extra tabs restored from an in-place `/restart` handoff ticket.
+    // The focused thread arrives through the initial subscribe (it needs the
+    // readiness handshake); the remaining tabs are mounted as placeholders here
+    // and hydrated by the declarative reconciliation once the link is live
+    // (`[INV-CONT-05]`).
     let mut restore = restore;
     for thread_id in std::mem::take(&mut restore.extra_tabs) {
         app.surfaces
@@ -1175,10 +1162,6 @@ pub(crate) async fn run_supervised_tui(
                 None::<String>,
             ));
     }
-    app.surfaces.bench = std::mem::replace(
-        &mut restore.bench,
-        crate::shell::bench_session::BenchSession::detached(),
-    );
 
     // `[INV-UPD-07]`: a rate-limited, opt-outable, off-the-critical-path
     // release check. It never installs anything; it can only mention that a
@@ -1198,12 +1181,14 @@ pub(crate) async fn run_supervised_tui(
         });
     }
 
+    // The supervisor dials and hands each established connection's inbound
+    // streams to the loop; the loop owns all translation state.
+    let link = event_loop::LinkTranslation::detached(tui_config.clone());
     let supervisor_handle = supervisor::spawn_connection_supervisor(supervisor::SupervisorConfig {
         remote,
         token,
         explicit_port,
         runtime: runtime.clone(),
-        tui_config,
         should_quit: should_quit.clone(),
         cancel: supervisor_cancel.clone(),
         reconnect_notify,
@@ -1213,8 +1198,16 @@ pub(crate) async fn run_supervised_tui(
     let session = HookStartSource::Remote {
         session_id: String::new(),
     };
-    let loop_res =
-        event_loop::run_app_loop(terminal, &mut app, runtime, mutation_rx, session, input).await;
+    let loop_res = event_loop::run_app_loop(
+        terminal,
+        &mut app,
+        runtime,
+        link,
+        mutation_rx,
+        session,
+        input,
+    )
+    .await;
 
     supervisor_cancel.cancel();
     supervisor_handle.abort();
@@ -1224,7 +1217,6 @@ pub(crate) async fn run_supervised_tui(
     }
 
     app.seal_drafts();
-    flush_desk(&mut app);
     let active_session_id = app.session.live_session_id.clone();
     let exit_tx = Some(app.link.tx.clone());
     let tabs = Some(app.surfaces.surfaces.tabs().to_vec());
@@ -1244,7 +1236,6 @@ pub(crate) async fn run_supervised_tui(
             tab_history,
             relink_requested: app.link.relink_requested,
             restart_requested: app.link.restart_requested,
-            bench_entry: app.surfaces.bench.entry().cloned(),
         },
         final_target,
     ))
@@ -1271,10 +1262,8 @@ pub struct TuiOutcome {
     /// The operator asked for an in-place restart (`/restart`).
     ///
     /// The loop never execs itself: it returns, so the runner can restore the
-    /// terminal, flush the desk, and replace the image from one place.
+    /// terminal and replace the image from one place.
     pub restart_requested: bool,
-    /// The desk this window belonged to, for the handoff ticket.
-    pub bench_entry: Option<crate::continuity::EntryKey>,
 }
 
 pub async fn start_tui(
@@ -1456,7 +1445,7 @@ mod streaming_appends_tests {
     }
 }
 
-/// Load the user-supplied ASCII logo from `$XDG_CONFIG_HOME/nuo/logo.txt`,
+/// Load the user-supplied ASCII logo from `$XDG_CONFIG_HOME/nuo-cli/logo.txt`,
 /// clamped to the empty-state bounding box. Best-effort: a missing or unreadable
 /// file returns `None`, leaving the built-in wordmark in place.
 fn load_user_logo() -> Option<Vec<String>> {

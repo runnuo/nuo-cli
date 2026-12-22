@@ -9,7 +9,7 @@ impl TranslatorState {
     /// Typed slash-command results (acts settle in place; readings are
     /// notices).
     #[allow(clippy::single_match)]
-    pub(super) async fn handle_command_event(&mut self, session_id: String, event: RoundEvent) {
+    pub(super) fn handle_command_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::CommandResult {
                 name,
@@ -17,7 +17,7 @@ impl TranslatorState {
                 result,
                 effect,
             } => {
-                self.mutations.send(M::ClearSwitchingSession).await;
+                self.emit(M::ClearSwitchingSession);
                 self.thread_mut(&session_id).retry_progress = None;
                 let invocation = if args.is_empty() {
                     format!("/{}", name)
@@ -56,18 +56,15 @@ impl TranslatorState {
                             invocation: invocation.clone(),
                             restore_draft: is_failure,
                         },
-                    )
-                    .await;
-                    self.mutations
-                        .send(M::NoticeDisclosure(
-                            crate::shell::app::notice_catalog::ClientNotice::CommandReceipt {
-                                invocation,
-                                body: result.to_text(),
-                                failed: is_failure,
-                            }
-                            .render(),
-                        ))
-                        .await;
+                    );
+                    self.emit(M::NoticeDisclosure(
+                        crate::shell::app::notice_catalog::ClientNotice::CommandReceipt {
+                            invocation,
+                            body: result.to_text(),
+                            failed: is_failure,
+                        }
+                        .render(),
+                    ));
                 } else {
                     let fallback = TranscriptMessage::command_result(
                         name.clone(),
@@ -82,15 +79,13 @@ impl TranslatorState {
                             result,
                             fallback: Some(fallback),
                         },
-                    )
-                    .await;
+                    );
                 }
                 if self.thread_mut(&session_id).harness.loop_status.is_idle() {
                     self.chrome(
                         &session_id,
                         crate::shell::event_loop::mutations::ChromeEdit::PhaseOnly(None),
-                    )
-                    .await;
+                    );
                 }
             }
             _ => {}

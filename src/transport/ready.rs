@@ -177,9 +177,7 @@ where
             frame = wire_source.next() => {
                 match frame {
                     Some(Ok(WireFrame::Wire(Wire::Monitor { event }))) => {
-                        if buffered_monitor.as_ref().is_some_and(|buf|buf.len()>=256){
-                            break Err(AttachError::transport("monitor queue full during initialization"));
-                        }
+                        // Buffered, not queued: the handshake is the reader.
                         if let MonitorEvent::ServerPhaseChanged(ref next) = event {
                             current_phase = next.clone();
                             if let Some(buf) = buffered_monitor.as_deref_mut() {

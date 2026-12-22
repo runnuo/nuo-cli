@@ -19,7 +19,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
-use crate::shell::event_loop::UiRuntime;
 
 fn setback(attempt: usize, max_attempts: usize) -> crate::shell::app::ProviderRetryState {
     crate::shell::app::ProviderRetryState::scheduled(
@@ -33,20 +32,18 @@ fn setback(attempt: usize, max_attempts: usize) -> crate::shell::app::ProviderRe
 /// The producer half of `RoundEvent::RetryScheduled` in the response
 /// translator: routes directly to the target `ThreadInstance` (foreground or
 /// background) via `ChromeEdit::TransportSetback`.
-fn publish_setback(app: &mut App, runtime: &UiRuntime, thread_id: Option<&str>, attempt: usize) {
+fn publish_setback(app: &mut App, thread_id: Option<&str>, attempt: usize) {
     let state = setback(attempt, 16);
     chrome_edit(
         app,
-        runtime,
         thread_id,
         crate::shell::event_loop::mutations::ChromeEdit::TransportSetback(state),
     );
 }
 
-fn set_phase(app: &mut App, runtime: &UiRuntime, phase: Option<nuo_view::phase::Phase>) {
+fn set_phase(app: &mut App, phase: Option<nuo_view::phase::Phase>) {
     chrome_edit(
         app,
-        runtime,
         None,
         crate::shell::event_loop::mutations::ChromeEdit::PhaseOnly(phase),
     );
@@ -54,13 +51,11 @@ fn set_phase(app: &mut App, runtime: &UiRuntime, phase: Option<nuo_view::phase::
 
 fn chrome_edit(
     app: &mut App,
-    runtime: &UiRuntime,
     thread_id: Option<&str>,
     edit: crate::shell::event_loop::mutations::ChromeEdit,
 ) {
     crate::shell::event_loop::apply::apply(
         app,
-        runtime,
         crate::shell::event_loop::AppMutation::ChromeEdit {
             thread_id: thread_id.map(str::to_string),
             edit,
@@ -71,9 +66,8 @@ fn chrome_edit(
 #[test]
 fn the_transport_wait_phase_hosts_the_clause() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    publish_setback(&mut app, &runtime, None, 2);
+    publish_setback(&mut app, None, 2);
 
     // The viewed chrome carries the countdown, and the breathing dot keeps
     // animating for it.
@@ -89,10 +83,9 @@ fn the_transport_wait_phase_hosts_the_clause() {
 #[test]
 fn a_second_retry_replaces_the_clause_and_keeps_it_alive() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    publish_setback(&mut app, &runtime, None, 2);
-    publish_setback(&mut app, &runtime, None, 3);
+    publish_setback(&mut app, None, 2);
+    publish_setback(&mut app, None, 3);
 
     let viewed = app.viewed_chrome();
     let clause = viewed.transport_setback.expect("still backing off");
@@ -106,15 +99,13 @@ fn a_second_retry_replaces_the_clause_and_keeps_it_alive() {
 #[test]
 fn a_started_stream_retires_the_clause() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    publish_setback(&mut app, &runtime, None, 2);
+    publish_setback(&mut app, None, 2);
     assert!(app.has_live_transport_setback());
 
     // `RoundEvent::StreamStart`: single thread-scoped chrome edit.
     chrome_edit(
         &mut app,
-        &runtime,
         None,
         crate::shell::event_loop::mutations::ChromeEdit::StreamStarted,
     );
@@ -154,11 +145,10 @@ fn every_progress_fact_retires_the_clause() {
 
     for (label, phase) in cases {
         let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-        let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
-        publish_setback(&mut app, &runtime, None, 2);
+        publish_setback(&mut app, None, 2);
         assert!(app.has_live_transport_setback(), "{label}: precondition");
 
-        set_phase(&mut app, &runtime, phase);
+        set_phase(&mut app, phase);
         assert!(
             !app.has_live_transport_setback(),
             "{label} is progress: the clause must be gone"
@@ -172,13 +162,11 @@ fn every_progress_fact_retires_the_clause() {
 #[test]
 fn a_one_shot_text_payload_retires_the_clause() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    publish_setback(&mut app, &runtime, None, 2);
+    publish_setback(&mut app, None, 2);
 
     chrome_edit(
         &mut app,
-        &runtime,
         None,
         crate::shell::event_loop::mutations::ChromeEdit::PhaseOnly(Some(
             nuo_view::phase::Phase::Answering,
@@ -196,15 +184,13 @@ fn a_one_shot_text_payload_retires_the_clause() {
 #[test]
 fn an_ended_round_retires_the_clause() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.current_session_id = "s1".to_string();
     app.session.live_session_id = "s1".to_string();
     app.threads.sync_foreground_id("s1");
 
-    publish_setback(&mut app, &runtime, Some("s1"), 2);
+    publish_setback(&mut app, Some("s1"), 2);
     chrome_edit(
         &mut app,
-        &runtime,
         Some("s1"),
         crate::shell::event_loop::mutations::ChromeEdit::RoundEnded,
     );
@@ -225,13 +211,12 @@ fn an_ended_round_retires_the_clause() {
 #[test]
 fn a_background_thread_setback_never_reaches_the_viewed_thread_bar() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.current_session_id = "primary".to_string();
     app.threads.sync_foreground_id("primary");
     app.threads
         .register("thread-2", 1, nuo_protocol::ThreadPhase::Ready);
 
-    publish_setback(&mut app, &runtime, Some("thread-2"), 2);
+    publish_setback(&mut app, Some("thread-2"), 2);
 
     assert!(
         app.viewed_chrome().transport_setback.is_none(),
@@ -247,18 +232,16 @@ fn a_background_thread_setback_never_reaches_the_viewed_thread_bar() {
 #[test]
 fn a_background_thread_phase_progress_retires_its_own_clause() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.current_session_id = "primary".to_string();
     app.threads.sync_foreground_id("primary");
     app.threads
         .register("thread-2", 1, nuo_protocol::ThreadPhase::Ready);
 
-    publish_setback(&mut app, &runtime, Some("thread-2"), 2);
+    publish_setback(&mut app, Some("thread-2"), 2);
     assert!(app.has_live_transport_setback());
 
     chrome_edit(
         &mut app,
-        &runtime,
         Some("thread-2"),
         crate::shell::event_loop::mutations::ChromeEdit::StreamStarted,
     );
@@ -280,7 +263,6 @@ fn a_background_thread_phase_progress_retires_its_own_clause() {
 #[test]
 fn one_retry_episode_feeds_the_clause_and_the_receipt_from_one_state() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     let now = std::time::Instant::now();
 
     // Attempt 1 fails, attempt 2 is scheduled: one typed state, advanced twice.
@@ -292,7 +274,6 @@ fn one_retry_episode_feeds_the_clause_and_the_receipt_from_one_state() {
     );
     chrome_edit(
         &mut app,
-        &runtime,
         None,
         crate::shell::event_loop::mutations::ChromeEdit::TransportSetback(first),
     );
@@ -321,7 +302,6 @@ fn one_retry_episode_feeds_the_clause_and_the_receipt_from_one_state() {
         );
     chrome_edit(
         &mut app,
-        &runtime,
         None,
         crate::shell::event_loop::mutations::ChromeEdit::TransportSetback(progress),
     );
@@ -337,7 +317,6 @@ fn one_retry_episode_feeds_the_clause_and_the_receipt_from_one_state() {
     // Transient transport retries leave no recovered row in the transcript.
     chrome_edit(
         &mut app,
-        &runtime,
         None,
         crate::shell::event_loop::mutations::ChromeEdit::RoundEnded,
     );

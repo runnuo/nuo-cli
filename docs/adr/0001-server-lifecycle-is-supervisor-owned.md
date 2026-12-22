@@ -10,7 +10,7 @@ negative_knowledge: true
 
 # 0001. The CLI never starts a server: lifecycle belongs to a supervisor
 
-- Status: Accepted (updated 2026-12-17 to match the final split)
+- Status: Accepted (updated 2026-12-20: deployment scripts own unit installation; supervisor owns lifecycle verbs)
 - Date: 2026-12-04
 
 ## Context
@@ -27,9 +27,11 @@ clients.
 observes, probes, and sends control-plane verbs; it never forks, daemonizes, or
 replaces a server.**
 
-- **Service lifecycle is `nuo-server`'s.** `nuo-server service install|uninstall|
-  start|stop|restart|status` lives in the server repo and renders the shipped systemd
-  unit. The CLI has no `server install/start/restart` verbs.
+- **Deployment and service lifecycle are not the CLI's.** The server repository's
+  deployment scripts render and install the shipped systemd templates; the OS
+  supervisor owns `start|stop|restart|status`. The `nuo-server` binary has no
+  service-management subcommand and the CLI has no `server install/start/restart`
+  verbs.
 - **Read-only commands never activate.** `nuo status` and its probes,
   `nuo thread ls`, and diagnostics use passive discovery. A missing or stale
   record is reported, not repaired by spawning.
@@ -60,4 +62,5 @@ replaces a server.**
 - **In-process server inside the CLI** — violates the zero-backend dependency
   boundary and couples terminal exit to daemon lifetime.
 - **Client-installed unit files** — two copies of deployment templates drift;
-  the server binary is the single source.
+  the server repository's static templates and deployment scripts are the single
+  source.

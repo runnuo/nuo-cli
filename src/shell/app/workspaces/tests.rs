@@ -1,6 +1,6 @@
 use crate::shell::client::ClientOutbound;
 use crate::shell::event_loop::apply::apply;
-use crate::shell::event_loop::{AppMutation, TranscriptEdit, UiRuntime};
+use crate::shell::event_loop::{AppMutation, TranscriptEdit};
 use crate::shell::tests::new_app_for_relay_tests;
 use nuo_protocol::Role;
 use nuo_view::model::document::TranscriptMessage;
@@ -94,7 +94,6 @@ fn switching_between_resident_tabs_preserves_state_without_rebuild() {
 #[test]
 fn background_thread_mutations_update_resident_workspace_live() {
     let mut app = new_app_for_relay_tests();
-    let runtime = UiRuntime::minimal_for_test();
 
     app.session.current_session_id = "thread-a".to_string();
     app.session.live_session_id = "thread-a".to_string();
@@ -117,7 +116,6 @@ fn background_thread_mutations_update_resident_workspace_live() {
     // A live assistant message arrives for background thread-a.
     let bg_changed = apply(
         &mut app,
-        &runtime,
         AppMutation::Transcript {
             thread_id: Some("thread-a".to_string()),
             edit: TranscriptEdit::Append {
@@ -204,10 +202,8 @@ fn emptiness_predicate_excludes_command_rows_and_includes_dialogue_and_rounds() 
 #[test]
 fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     use crate::shell::event_loop::mutations::ChromeEdit;
-    use std::sync::atomic::Ordering;
 
     let mut app = new_app_for_relay_tests();
-    let runtime = UiRuntime::minimal_for_test();
 
     app.session.current_session_id = "thread-done".to_string();
     app.session.live_session_id = "thread-done".to_string();
@@ -235,7 +231,6 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     // Thread B starts a round in background: Idle -> Running flips TabBar dirty once.
     let started_dirty = apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("thread-react".to_string()),
             edit: ChromeEdit::RoundLifecycle {
@@ -251,7 +246,10 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     );
     assert!(app.session.running_sessions.contains("thread-react"));
     assert!(!app.session.running_sessions.contains("thread-done"));
-    assert!(runtime.is_responding.load(Ordering::SeqCst));
+    assert!(
+        app.threads.any_responding() || !app.session.running_sessions.is_empty(),
+        "a running background thread is aggregate liveness"
+    );
 
     // Subsequent in-flight ReAct updates on Thread B stay silent for foreground
     // and never touch finished Thread A.
@@ -285,7 +283,7 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
             confined: false,
         },
     ] {
-        let dirty = apply(&mut app, &runtime, mutation);
+        let dirty = apply(&mut app, mutation);
         assert!(
             !dirty,
             "steady-state background ReAct updates must not dirty foreground thread"
@@ -320,7 +318,6 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     // its own retry clause retires, while Thread A remains idle.
     apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("thread-react".to_string()),
             edit: ChromeEdit::PhaseOnly(Some(nuo_view::phase::Phase::Tool(
@@ -352,13 +349,12 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     // clearing AwaitingUser on another thread.
     apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("thread-done".to_string()),
             edit: ChromeEdit::ActivityFolded(nuo_view::phase::Phase::AwaitingUser),
         },
     );
-    apply(&mut app, &runtime, AppMutation::ClearPermissions);
+    apply(&mut app, AppMutation::ClearPermissions);
     assert_eq!(
         app.viewed_chrome().phase,
         Some(nuo_view::phase::Phase::Tool(
@@ -375,7 +371,6 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     // Ending Thread B retires its live surface and clears running_sessions + runtime flag.
     apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("thread-react".to_string()),
             edit: ChromeEdit::RoundEnded,
@@ -383,7 +378,7 @@ fn background_thread_activity_never_leaks_onto_finished_foreground_tab() {
     );
     assert!(!app.viewed_chrome().responding);
     assert!(!app.session.running_sessions.contains("thread-react"));
-    assert!(!runtime.is_responding.load(Ordering::SeqCst));
+    assert!(!(app.threads.any_responding() || !app.session.running_sessions.is_empty()));
 }
 
 /// Closing the active foreground thread tab must drop it rather than parking

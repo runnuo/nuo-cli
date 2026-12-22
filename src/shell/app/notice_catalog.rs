@@ -91,11 +91,15 @@ impl ClientTopic {
 /// call site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientNotice {
+    /// The outbound queue is full: the intent was refused. The link is up —
+    /// this is backpressure, not a lost connection.
+    LinkSendBusy,
     /// The outbox channel closed: an intent could not be delivered.
     LinkSendFailed,
-    /// The reader stopped: the session is still hosted, but this client can no
-    /// longer reach it. `reason` is the transport's own message.
-    LinkLost { reason: String },
+    /// The reader stopped. `loss` is the typed cause: a transport fault leaves
+    /// the session hosted, an orderly server shutdown does not, and the two
+    /// must not be worded as one.
+    LinkLost { loss: crate::transport::LinkLoss },
     /// The session could not be prepared after Welcome (`ThreadPhase::Failed`).
     SessionPrepFailed { detail: String },
     /// A prompt was queued locally because the session was not yet `Ready`.
@@ -223,23 +227,43 @@ impl ClientNotice {
                 title: format!("{spelling} is retired — {guidance}"),
                 detail: None,
             },
+            Self::LinkSendBusy => RenderedNotice {
+                severity: NoticeSeverity::Warning,
+                topic: ClientTopic::Link.label(),
+                title: "The server link is busy — that action was not sent. Try again.".to_string(),
+                detail: None,
+            },
             Self::LinkSendFailed => RenderedNotice {
                 severity: NoticeSeverity::Error,
                 topic: ClientTopic::Link.label(),
                 title: "Lost the connection to the session server: outbox channel closed. \
-                        The session is still running — reconnecting..."
+                        The session is still running — reconnecting automatically."
                     .to_string(),
                 detail: None,
             },
-            Self::LinkLost { reason } => RenderedNotice {
-                severity: NoticeSeverity::Error,
-                topic: ClientTopic::Link.label(),
-                title: format!(
-                    "Lost the connection to the session server: {reason}. \
-                     The session is still running — reconnect with `nuo`."
-                ),
-                detail: None,
-            },
+            Self::LinkLost { loss } => {
+                // The cause decides the sentence. A transport drop leaves the
+                // session hosted; a server shutdown does not — promising "the
+                // session is still running" while the server is draining is
+                // the kind of false reassurance that makes a notice useless.
+                let title = match loss {
+                    crate::transport::LinkLoss::Transport(reason) => format!(
+                        "Lost the connection to the session server: {reason}. \
+                         The session is still running on the server — this client \
+                         reconnects automatically."
+                    ),
+                    crate::transport::LinkLoss::ServerShutdown(reason) => format!(
+                        "The session server is shutting down: {reason}. \
+                         This client reconnects automatically when the server is back."
+                    ),
+                };
+                RenderedNotice {
+                    severity: NoticeSeverity::Error,
+                    topic: ClientTopic::Link.label(),
+                    title,
+                    detail: None,
+                }
+            }
             Self::SessionPrepFailed { detail } => RenderedNotice {
                 severity: NoticeSeverity::Error,
                 topic: ClientTopic::Attach.label(),
@@ -518,9 +542,15 @@ mod tests {
     #[test]
     fn every_catalog_entry_is_shaped_for_the_notice_surfaces() {
         let entries = vec![
+            ClientNotice::LinkSendBusy,
             ClientNotice::LinkSendFailed,
             ClientNotice::LinkLost {
-                reason: "outbox closed".to_string(),
+                loss: crate::transport::LinkLoss::Transport("outbox closed".to_string()),
+            },
+            ClientNotice::LinkLost {
+                loss: crate::transport::LinkLoss::ServerShutdown(
+                    "server is shutting down".to_string(),
+                ),
             },
             ClientNotice::SessionPrepFailed {
                 detail: "thread could not be assembled".to_string(),
@@ -613,7 +643,10 @@ mod tests {
     fn catalog_severity_matches_the_interruption_contract() {
         for entry in [
             ClientNotice::LinkSendFailed,
-            ClientNotice::LinkLost { reason: "x".into() },
+            ClientNotice::LinkSendBusy,
+            ClientNotice::LinkLost {
+                loss: crate::transport::LinkLoss::Transport("x".into()),
+            },
             ClientNotice::SessionPrepFailed { detail: "x".into() },
             ClientNotice::AttachSessionGone { detail: "x".into() },
             ClientNotice::AttachSessionUnresumable { detail: "x".into() },

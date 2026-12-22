@@ -115,6 +115,7 @@ pub(crate) fn draw_compact_cards(
     follow: bool,
     theme: &Theme,
     current_session_id: &str,
+    now: u64,
 ) -> Rect {
     let (panel, body) = inset_panel(frame, area, "Sessions", focused, theme);
     let _ = panel;
@@ -158,7 +159,6 @@ pub(crate) fn draw_compact_cards(
     let end_row = (start_row + visible_rows).min(total_rows);
 
     let col_w = (body.width as usize / card_columns).max(1);
-    let now = now_unix_secs();
     for (rel, card_row) in (start_row..end_row).enumerate() {
         for col in 0..card_columns {
             let idx = card_row * card_columns + col;
@@ -217,6 +217,7 @@ pub(crate) fn draw_dock(
     follow: bool,
     theme: &Theme,
     current_session_id: &str,
+    now: u64,
 ) -> Rect {
     if area.width >= 50 {
         draw_fleet_table(
@@ -229,7 +230,7 @@ pub(crate) fn draw_dock(
             follow,
             theme,
             current_session_id,
-            now_unix_secs(),
+            now,
         )
     } else {
         draw_compact_cards(
@@ -243,6 +244,7 @@ pub(crate) fn draw_dock(
             follow,
             theme,
             current_session_id,
+            now,
         )
     }
 }

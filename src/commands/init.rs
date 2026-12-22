@@ -22,10 +22,9 @@ fn scaffold(base: &Path) -> io::Result<Vec<&'static str>> {
     let mut created = Vec::new();
     for dir in [
         ".nuo",
-        ".agents",
-        ".agents/skills",
+        ".nuo/skills",
         ".nuo/instructions",
-        ".agents/skills/example",
+        ".nuo/skills/example",
     ] {
         let path = base.join(dir);
         if path.is_symlink() {
@@ -39,7 +38,7 @@ fn scaffold(base: &Path) -> io::Result<Vec<&'static str>> {
     let guide = agents_md_template(base);
     for (relative, contents) in [
         (".nuo/instructions/.keep", ""),
-        (".agents/skills/example/SKILL.md", example_skill_template()),
+        (".nuo/skills/example/SKILL.md", example_skill_template()),
         ("AGENTS.md", guide.as_str()),
         (".gitignore", nuo_gitignore()),
     ] {
@@ -64,7 +63,7 @@ fn example_skill_template() -> &'static str {
      \n\
      # Example Skill\n\
      \n\
-     Edit this file or add more `.agents/skills/<name>/SKILL.md` files to teach\n\
+     Edit this file or add more `.nuo/skills/<name>/SKILL.md` files to teach\n\
      nuo domain-specific conventions, build steps, or review checklists.\n"
 }
 

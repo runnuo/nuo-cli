@@ -46,8 +46,7 @@ pub use dashboard::{
     draw_session_preview, parse_console_command,
 };
 pub use nuo_view::views::settings::{
-    ConfigCategory, ConfigFocus, SettingsProps, build_websearch_provider_dropdown,
-    build_websearch_reader_dropdown, draw_settings_view,
+    ConfigFocus, SettingsCategory, SettingsProps, draw_settings_view,
 };
 // `DashboardRects` is used by the event loop via `draw_dashboard`'s return; it
 // is part of the module's public API surface.
@@ -62,7 +61,7 @@ pub use diff_viewer::{
     build_diff_lines, draw_diff_scene,
 };
 pub(crate) use help::draw_help_modal;
-pub use history::draw_history_panel;
+pub use history::{draw_history_panel, draw_history_preview};
 pub use mcp::draw_mcp_modal;
 pub use notices::draw_notices_modal;
 pub use permission::{
@@ -73,7 +72,7 @@ pub use port::draw_port_modal;
 pub use provider::{
     CustomEditorProps, draw_connection_detail_modal, draw_connections_modal,
     draw_custom_provider_editor, draw_model_editor, draw_models_modal, draw_oauth_pending,
-    draw_preset_chooser, draw_web_value_editor,
+    draw_plugin_value_editor, draw_preset_chooser,
 };
 pub use provider_delete_confirm::draw_provider_delete_confirm;
 pub use queue::{QueueModalProps, draw_queue_modal};

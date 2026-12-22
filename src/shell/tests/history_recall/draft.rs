@@ -1,9 +1,9 @@
-//! composer-owned caret, draft stashing, and ghost preview.
+//! query-field caret, draft stashing, and the stable preview slot.
 
 use super::*;
 
 #[test]
-fn adr0044_composer_owns_caret_and_direct_typing_filters_history() {
+fn history_search_query_field_owns_caret_and_typing_filters_history() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.composer
         .input_history
@@ -22,12 +22,18 @@ fn adr0044_composer_owns_caret_and_direct_typing_filters_history() {
             200,
         ));
 
-    // [INV-HIST-07]: Opening HistorySearch keeps CaretOwner::Composer
+    // The query field is painted in the history panel's header row, so the
+    // overlay owns the physical caret; the composer slot below is a read-only
+    // preview and takes no text.
     app.open_dialog(crate::shell::surfaces::DialogKind::HistorySearch);
     assert_eq!(
         app.caret_owner(),
-        crate::shell::CaretOwner::Composer,
-        "Composer must retain caret ownership during history search"
+        crate::shell::CaretOwner::Overlay,
+        "the history panel's query field owns the caret while Ctrl+R is open"
+    );
+    assert!(
+        app.caret_visible(),
+        "the query field's caret stays visible for the host IME"
     );
 
     // Typing directly into HistorySearch's own query filters history
@@ -103,61 +109,8 @@ fn adr0044_atomic_draft_stashing_and_esc_rollback() {
     );
 }
 
-#[test]
-fn adr0044_ghost_preview_rendering() {
-    let theme = Theme::default();
-    let rect = graticule::Rect::new(0, 0, 80, 5);
-    let mut terminal = graticule::TestTerminal::new(80, 5);
-    let mut scroll = 0usize;
-
-    // Empty input with ghost text preview renders the ghost text in muted style
-    let ghost = "multi-line\nghost candidate";
-    terminal.draw(|f| {
-        crate::shell::composer::draw_composer_with_options(
-            crate::shell::composer::ComposerProps {
-                frame: f,
-                input_rect: rect,
-                theme: &theme,
-                layout_map: &mut nuo_view::model::layout::LayoutMap::new(),
-                input_scroll: &mut scroll,
-                selection: &nuo_view::model::selection::SelectionState::None,
-            },
-            crate::shell::composer::ComposerText {
-                input: "",
-                byte_cursor: 0,
-            },
-            crate::shell::composer::ComposerDrawOptions {
-                focused: true,
-                show_caret: true,
-                follow_caret: true,
-                record: false,
-                image_count: 0,
-                paste_count: 0,
-                hints: crate::shell::composer_hints::ComposerHints::default(),
-                ghost_text: Some(ghost),
-            },
-        );
-    });
-
-    let buf = terminal.buffer();
-    // Ghost text content must be visible in the buffer
-    let text = buf
-        .cells()
-        .iter()
-        .map(|c| c.symbol.as_str())
-        .collect::<String>();
-    assert!(
-        text.contains("multi-line"),
-        "Buffer must contain ghost preview line 1"
-    );
-    assert!(
-        text.contains("ghost candidate"),
-        "Buffer must contain ghost preview line 2"
-    );
-}
-
 #[tokio::test]
-async fn test_history_search_composer_pinned_to_bottom_with_multiline_candidate() {
+async fn test_history_search_preview_slot_is_stable_while_browsing() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.session.current_session_id = "session-a".to_string();
 
@@ -197,26 +150,50 @@ async fn test_history_search_composer_pinned_to_bottom_with_multiline_candidate(
         crate::shell::event_loop::render_frame(&mut app, f, "session-a");
     });
     app.viewport.ui.commit();
-    let hist_composer_rect = app
+    let hist_preview_rect = app
         .viewport
         .ui
         .bounds(crate::shell::ui::UiKey::Composer)
-        .expect("composer rect in history search");
+        .expect("preview slot rect in history search");
 
-    // CRITICAL: Composer position MUST NOT change or drift towards the vertical center!
-    // It must remain pinned to the bottom (y = 18, height = 4) rather than expanding to size.height / 2 (y = 11, height = 12).
+    // The composer slot keeps its bottom edge pinned above the model bar, but
+    // now grows into the fixed history-preview budget so a long entry has
+    // more than the one text row the draft editor reserves.
     assert_eq!(
-        hist_composer_rect.y, normal_composer_rect.y,
-        "Composer must maintain its position at the bottom (y={}) instead of drifting to vertical center (found y={})",
-        normal_composer_rect.y, hist_composer_rect.y
+        hist_preview_rect.y + hist_preview_rect.height,
+        normal_composer_rect.y + normal_composer_rect.height,
+        "the preview slot stays pinned to the footer's bottom edge"
     );
-    assert_eq!(
-        hist_composer_rect.height, normal_composer_rect.height,
-        "Composer height must remain based on live input (height={}) instead of inflating to candidate size (found height={})",
-        normal_composer_rect.height, hist_composer_rect.height
+    assert!(
+        hist_preview_rect.height > normal_composer_rect.height,
+        "the preview budget ({}) must exceed the one-line composer ({})",
+        hist_preview_rect.height,
+        normal_composer_rect.height
     );
 
-    // 4. Navigate to the single-line candidate (index 1)
+    // The preview must paint past the entry's first line: a long multi-line
+    // prompt is readable in the slot, not collapsed to one row.
+    let screen_text = |terminal: &graticule::TestTerminal| {
+        let buf = terminal.buffer();
+        (0..buf.area().height)
+            .map(|y| {
+                (0..buf.area().width)
+                    .map(|x| buf.get(x, y).unwrap().symbol.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let screen_long = screen_text(&terminal_hist);
+    assert!(
+        screen_long.contains("line 0 of long historical prompt")
+            && screen_long.contains("line 1 of long historical prompt"),
+        "preview must show more than the entry's first line: {screen_long}"
+    );
+
+    // 4. Navigate to the single-line candidate (index 1). Browsing candidates
+    // must never resize or move the slot: geometry is a function of the pane
+    // budget, never of the selected entry.
     app.surfaces
         .surfaces
         .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
@@ -226,20 +203,15 @@ async fn test_history_search_composer_pinned_to_bottom_with_multiline_candidate(
         crate::shell::event_loop::render_frame(&mut app, f, "session-a");
     });
     app.viewport.ui.commit();
-    let hist_short_composer_rect = app
+    let hist_short_rect = app
         .viewport
         .ui
         .bounds(crate::shell::ui::UiKey::Composer)
-        .expect("composer rect");
+        .expect("preview slot rect");
 
-    // Switching between long and short candidates must NEVER cause the composer to jump
     assert_eq!(
-        hist_short_composer_rect.y, normal_composer_rect.y,
-        "Composer position must be completely stable when browsing history"
-    );
-    assert_eq!(
-        hist_short_composer_rect.height, normal_composer_rect.height,
-        "Composer height must be completely stable when browsing history"
+        hist_short_rect, hist_preview_rect,
+        "the preview slot must not resize or move when the selected entry changes"
     );
 }
 

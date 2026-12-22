@@ -103,9 +103,9 @@ fn there_is_no_action_that_dismisses_without_deciding() {
 #[test]
 fn submit_trusts_exactly_the_ticked_rows() {
     let mut state = TrustReviewState::mounted(&quarantined_snapshot()).expect("must mount");
-    // Option 0: .nuo/mcp.json, 1: .agents/skills/, 2: Project instructions
+    // Option 0: .nuo/mcp.json, 1: .nuo/skills/, 2: Project instructions
     state.apply(TrustReviewAction::Down);
-    state.apply(TrustReviewAction::Toggle); // untick .agents/skills/
+    state.apply(TrustReviewAction::Toggle); // untick .nuo/skills/
     let outcome = state.apply(TrustReviewAction::Submit).expect("a decision");
     assert_eq!(outcome.decision, TrustDecision::Grant);
     assert_eq!(
@@ -260,14 +260,11 @@ fn the_acceptance_fixture_lists_every_domain() {
     assert!(state.acceptance());
     let labels: Vec<&str> = state.rows().iter().map(|row| row.label).collect();
     assert!(labels.contains(&".nuo/mcp.json"));
-    assert!(labels.contains(&".agents/skills/"));
+    assert!(labels.contains(&".nuo/skills/"));
     assert!(labels.contains(&".nuo/hooks/"));
     assert!(labels.contains(&"Project instructions"));
     assert!(labels.contains(&".nuo/config.toml"));
-    assert!(
-        labels.contains(&"~/.config/nuo/home.toml")
-            || labels.contains(&"~/.config/nuo/config.toml")
-    );
+    assert!(labels.contains(&"~/.config/nuo-server/agent.toml"));
 }
 
 #[test]

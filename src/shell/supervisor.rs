@@ -1,10 +1,12 @@
 //! In-process connection supervisor for single-lifetime TUI sessions
 //! ( `[INV-SRVPHASE-02]`, `[INV-SRVPHASE-04]`).
 //!
-//! Owns the full transport lifecycle (`Discover/Activate -> Hello -> ServerHello ->
-//! Monitor/Response/LinkEvent translators -> Reconnect backoff`) in one
-//! background task while keeping `App` alive across link drops and server
-//! restarts without tearing down tabs, scroll state, or unsent drafts.
+//! Owns the transport lifecycle (`Discover/Activate -> Hello -> ServerHello ->
+//! connection handoff -> Reconnect backoff`) in one background task while
+//! keeping `App` alive across link drops and server restarts without tearing
+//! down tabs, scroll state, or unsent drafts. It spawns no translator: a
+//! freshly established connection's inbound streams are handed to the event
+//! loop, which owns all translation state and applies every frame in place.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::shell::app::state::ClientLinkPhase;
 use crate::shell::client;
-use crate::shell::event_loop::{self, AppMutation, UiRuntime};
+use crate::shell::event_loop::{AppMutation, UiRuntime, link::LinkInputs};
 use crate::shell::runner::{RELINK_STABILITY_WINDOW, relink_delay_ms, relink_max_attempts};
 
 pub(crate) struct SupervisorConfig {
@@ -23,7 +25,6 @@ pub(crate) struct SupervisorConfig {
     pub token: Option<String>,
     pub explicit_port: Option<u16>,
     pub runtime: UiRuntime,
-    pub tui_config: Arc<nuo_view::tui_config::TuiConfig>,
     pub should_quit: Arc<AtomicBool>,
     pub cancel: CancellationToken,
     pub reconnect_notify: Arc<Notify>,
@@ -32,6 +33,15 @@ pub(crate) struct SupervisorConfig {
 
 async fn emit(runtime: &UiRuntime, mutation: AppMutation) {
     runtime.mutations.send(mutation).await;
+    runtime.dirty.store(true, Ordering::SeqCst);
+    runtime.dirty_notify.notify_one();
+}
+
+/// Hand a freshly established connection's inbound streams to the event loop.
+/// Queued after `LinkEstablished` on the same FIFO inbox, so the loop always
+/// installs `req_tx` before it can read the first frame (`[INV-SRVPHASE-09]`).
+async fn hand_off(runtime: &UiRuntime, inputs: LinkInputs) {
+    runtime.mutations.handoff(inputs).await;
     runtime.dirty.store(true, Ordering::SeqCst);
     runtime.dirty_notify.notify_one();
 }
@@ -61,7 +71,6 @@ pub(crate) fn spawn_connection_supervisor(config: SupervisorConfig) -> tokio::ta
             token,
             explicit_port,
             runtime,
-            tui_config,
             should_quit,
             cancel,
             reconnect_notify,
@@ -131,46 +140,53 @@ pub(crate) fn spawn_connection_supervisor(config: SupervisorConfig) -> tokio::ta
                 Ok(link) => {
                     ever_connected = true;
                     let connected_at = Instant::now();
-                    let server_id = link.hello.server_id.clone();
-                    let server_phase = link.hello.phase.clone();
-                    let persistence_health = link.hello.persistence_health.clone();
+                    let crate::shell::client::ServerLink {
+                        hello,
+                        req_tx,
+                        resp_rx,
+                        monitor_rx,
+                        link_event_rx,
+                        closed_rx,
+                        link_lost,
+                    } = link;
+                    let server_id = hello.server_id.clone();
+                    let server_phase = hello.phase.clone();
+                    let persistence_health = hello.persistence_health.clone();
 
-                    // `[INV-SRVPHASE-09]`: enqueue `LinkEstablished`
-                    // onto the FIFO mutation channel BEFORE spawning any
-                    // connection translator so a pre-buffered `MonitorEvent::Snapshot`
-                    // or fast server frame can never overtake `req_tx` installation.
+                    // `[INV-SRVPHASE-09]`: `LinkEstablished` is queued on the
+                    // FIFO inbox BEFORE the connection handoff, so a
+                    // pre-buffered `MonitorEvent::Snapshot` or fast server
+                    // frame can never overtake `req_tx` installation — the
+                    // loop drains the inbox completely before it polls the
+                    // handed-off streams.
                     emit(
                         &runtime,
                         AppMutation::LinkEstablished {
                             server_id,
                             server_phase,
                             persistence_health,
-                            req_tx: link.req_tx,
+                            req_tx,
+                        },
+                    )
+                    .await;
+                    hand_off(
+                        &runtime,
+                        LinkInputs {
+                            resp_rx,
+                            monitor_rx,
+                            link_event_rx: Some(link_event_rx),
+                            link_lost,
                         },
                     )
                     .await;
 
-                    event_loop::translators::spawn_monitor_translator(&runtime, link.monitor_rx);
-                    event_loop::translators::spawn_link_event_translator(
-                        &runtime,
-                        link.link_event_rx,
-                    );
-                    event_loop::translators::spawn_response_translator(
-                        event_loop::translators::ResponseTranslatorConfig {
-                            rx: link.resp_rx,
-                            runtime: runtime.clone(),
-                            link_lost: link.link_lost,
-                            tui_config: tui_config.clone(),
-                            initial_provider: String::new(),
-                            initial_model: String::new(),
-                            initial_round_count: 0,
-                            live_session: String::new(),
-                        },
-                    );
-
                     let closed_reason = tokio::select! {
-                        res = link.closed_rx => res.unwrap_or(Some("server connection closed".to_string())),
-                        _ = reconnect_notify.notified() => Some("outbox channel closed".to_string()),
+                        res = closed_rx => res.unwrap_or(Some(client::LinkLoss::Transport(
+                            "server connection closed".to_string(),
+                        ))),
+                        _ = reconnect_notify.notified() => Some(client::LinkLoss::Transport(
+                            "outbox channel closed".to_string(),
+                        )),
                         _ = cancel.cancelled() => return,
                     };
 

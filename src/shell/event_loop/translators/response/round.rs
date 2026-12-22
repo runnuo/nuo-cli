@@ -18,11 +18,7 @@ impl TranslatorState {
     /// transcript (a result with no matching row becomes a fallback insert).
     /// Drop every frame addressed to a session this buffer has switched away
     /// from.
-    pub(super) async fn handle_round(
-        &mut self,
-        session_id: String,
-        scope: nuo_protocol::RoundScope,
-    ) {
+    pub(super) fn handle_round(&mut self, session_id: String, scope: nuo_protocol::RoundScope) {
         if self.thread_generations.get(&session_id).copied() == Some(0) {
             return;
         }
@@ -41,11 +37,11 @@ impl TranslatorState {
             turn_position,
             turn_sent_at,
         };
-        self.handle_round_event(session_id, event, ctx).await;
+        self.handle_round_event(session_id, event, ctx);
     }
 
     /// Route one round event to its family handler.
-    pub(super) async fn handle_round_event(
+    pub(super) fn handle_round_event(
         &mut self,
         session_id: String,
         event: RoundEvent,
@@ -67,7 +63,7 @@ impl TranslatorState {
             | RoundEvent::StreamReasoningDelta(_)
             | RoundEvent::StreamReasoningEnd(_)
             | RoundEvent::Compacted { .. } => {
-                self.handle_stream_round_event(session_id, event, ctx).await
+                self.handle_stream_round_event(session_id, event, ctx)
             }
             RoundEvent::SteerAdmitted(_)
             | RoundEvent::SteerUnavailable { .. }
@@ -75,9 +71,7 @@ impl TranslatorState {
             | RoundEvent::QueueUpdated { .. }
             | RoundEvent::SteerCancelled { .. }
             | RoundEvent::SteerCancelFailed { .. }
-            | RoundEvent::FollowUpStarted(_) => {
-                self.handle_steer_event(session_id, event, ctx).await
-            }
+            | RoundEvent::FollowUpStarted(_) => self.handle_steer_event(session_id, event, ctx),
             RoundEvent::ToolCallStarted { .. }
             | RoundEvent::ToolInputProgress { .. }
             | RoundEvent::ToolCallsRetracted { .. }
@@ -85,34 +79,32 @@ impl TranslatorState {
             | RoundEvent::ToolPreview { .. }
             | RoundEvent::ToolResult { .. }
             | RoundEvent::ToolCancelled { .. }
-            | RoundEvent::ToolStream { .. } => self.handle_tool_event(session_id, event, ctx).await,
+            | RoundEvent::ToolStream { .. } => self.handle_tool_event(session_id, event, ctx),
             RoundEvent::SubagentStep { .. }
             | RoundEvent::PermissionRequest(_)
             | RoundEvent::UserQuestionRequest(_)
-            | RoundEvent::StdinRequest(_) => self.handle_interaction_event(session_id, event).await,
-            RoundEvent::CommandResult { .. } => self.handle_command_event(session_id, event).await,
+            | RoundEvent::StdinRequest(_) => self.handle_interaction_event(session_id, event),
+            RoundEvent::CommandResult { .. } => self.handle_command_event(session_id, event),
             RoundEvent::Notice(_) | RoundEvent::Error(_) => {
-                self.handle_notice_event(session_id, event).await
+                self.handle_notice_event(session_id, event)
             }
             RoundEvent::HarnessState(_)
             | RoundEvent::TodosUpdated(_)
             | RoundEvent::UnattendedChanged(_)
-            | RoundEvent::ConfinementChanged(_) => {
-                self.handle_harness_event(session_id, event).await
-            }
-            RoundEvent::RetryScheduled { .. } => self.handle_retry_event(session_id, event).await,
+            | RoundEvent::ConfinementChanged(_) => self.handle_harness_event(session_id, event),
+            RoundEvent::RetryScheduled { .. } => self.handle_retry_event(session_id, event),
             RoundEvent::BackgroundJobStarted(_)
             | RoundEvent::BackgroundJobProgress { .. }
             | RoundEvent::BackgroundJobReady { .. }
             | RoundEvent::BackgroundJobCompleted(_) => {
-                self.handle_background_job_event(session_id, event).await
+                self.handle_background_job_event(session_id, event)
             }
         }
     }
 
     /// Round/stream lifecycle: phase facts, stream deltas, and round
     /// outcomes.
-    pub(super) async fn handle_stream_round_event(
+    pub(super) fn handle_stream_round_event(
         &mut self,
         session_id: String,
         event: RoundEvent,
@@ -120,19 +112,16 @@ impl TranslatorState {
     ) {
         match event {
             RoundEvent::ContextTokens(snapshot) => {
-                self.mutations
-                    .send(M::ContextTokens {
-                        session_id: session_id.clone(),
-                        snapshot,
-                    })
-                    .await;
+                self.emit(M::ContextTokens {
+                    session_id: session_id.clone(),
+                    snapshot,
+                });
             }
             RoundEvent::TurnPerformance(performance) => {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::TurnPerformance(Box::new(performance)),
-                )
-                .await;
+                );
             }
             RoundEvent::RoundCompleted(summary) => {
                 // The retry episode is over; retire any transient state,
@@ -142,10 +131,8 @@ impl TranslatorState {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::RoundCompleted(summary),
-                )
-                .await;
-                self.transcript(&session_id, E::RetractPendingToolSteps)
-                    .await;
+                );
+                self.transcript(&session_id, E::RetractPendingToolSteps);
             }
             RoundEvent::RoundInterrupted(record) => {
                 let last_fault = self
@@ -171,12 +158,10 @@ impl TranslatorState {
                         event_loop::mutations::ChromeEdit::RoundEnded
                     }
                 };
-                self.chrome(&session_id, chrome_edit).await;
+                self.chrome(&session_id, chrome_edit);
 
-                self.transcript(&session_id, E::RetractPendingToolSteps)
-                    .await;
-                self.transcript(&session_id, E::Interrupted { record })
-                    .await;
+                self.transcript(&session_id, E::RetractPendingToolSteps);
+                self.transcript(&session_id, E::Interrupted { record });
             }
             RoundEvent::Text(t) => {
                 self.thread_mut(&session_id).retry_progress = None;
@@ -196,8 +181,7 @@ impl TranslatorState {
                         class: nuo_protocol::EventClass::Dialogue,
                         message,
                     },
-                )
-                .await;
+                );
 
                 let phase = if self.thread_mut(&session_id).harness.loop_status.is_idle() {
                     None
@@ -207,8 +191,7 @@ impl TranslatorState {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::PhaseOnly(phase),
-                )
-                .await;
+                );
             }
             RoundEvent::Activity(status) => {
                 if !self.thread_mut(&session_id).harness.loop_status.is_idle() {
@@ -216,8 +199,7 @@ impl TranslatorState {
                     self.chrome(
                         &session_id,
                         event_loop::mutations::ChromeEdit::ActivityFolded(folded),
-                    )
-                    .await;
+                    );
                 }
             }
             RoundEvent::TurnStarted => {
@@ -226,30 +208,26 @@ impl TranslatorState {
                 };
                 let round = context.round;
                 let turn = transcript_turn(context.turn);
-                self.transcript(&session_id, E::StampTurnPrompt { round })
-                    .await;
+                self.transcript(&session_id, E::StampTurnPrompt { round });
 
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::TurnStarted { round, turn },
-                )
-                .await;
+                );
             }
             RoundEvent::StreamStart => {
-                self.transcript(&session_id, E::BeginStream).await;
+                self.transcript(&session_id, E::BeginStream);
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::StreamStarted,
-                )
-                .await;
+                );
             }
             RoundEvent::StreamDelta(delta) => {
                 // Visible-text deltas outrank the reasoning phase.
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Answering)),
-                )
-                .await;
+                );
                 let Some(context) = ctx.turn_context else {
                     return;
                 };
@@ -276,15 +254,13 @@ impl TranslatorState {
                         created: Some(created),
                         clear_retry: false,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::StreamEnd(final_content) => {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Finalizing)),
-                )
-                .await;
+                );
 
                 self.thread_mut(&session_id).retry_progress = None;
                 let Some(context) = ctx.turn_context else {
@@ -318,8 +294,7 @@ impl TranslatorState {
                         content: final_content,
                         created,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::StreamDiscard => {
                 self.thread_mut(&session_id).retry_progress = None;
@@ -329,21 +304,18 @@ impl TranslatorState {
                 self.transcript(
                     &session_id,
                     stream_discard_edit(context.round, context.turn),
-                )
-                .await;
+                );
             }
             RoundEvent::UnsentInput { .. } => {
                 self.thread_mut(&session_id).retry_progress = None;
-                self.transcript(&session_id, E::CancelLastUserPrompt).await;
-                self.chrome(&session_id, event_loop::mutations::ChromeEdit::RoundEnded)
-                    .await;
+                self.transcript(&session_id, E::CancelLastUserPrompt);
+                self.chrome(&session_id, event_loop::mutations::ChromeEdit::RoundEnded);
             }
             RoundEvent::StreamReasoningDelta(delta) => {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Reasoning)),
-                )
-                .await;
+                );
                 let (provider, model) = self.attribution_for(&session_id);
                 let hidden_chain = !nuo_protocol::model_by_id(&model)
                     .map(|m| m.thinking.chain_disclosed())
@@ -375,8 +347,7 @@ impl TranslatorState {
                         delta,
                         created: Some(created),
                     },
-                )
-                .await;
+                );
                 self.thread_mut(&session_id).reasoning_start = Some(std::time::Instant::now());
             }
             RoundEvent::StreamReasoningEnd(content) => {
@@ -397,8 +368,7 @@ impl TranslatorState {
                         content,
                         duration_ms,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::Compacted {
                 archived_messages,
@@ -421,15 +391,14 @@ impl TranslatorState {
                         class: nuo_protocol::EventClass::TurnOutcome,
                         message,
                     },
-                )
-                .await;
+                );
             }
             _ => {}
         }
     }
 
     /// Steering, follow-up queue and unsent-input events.
-    pub(super) async fn handle_steer_event(
+    pub(super) fn handle_steer_event(
         &mut self,
         session_id: String,
         event: RoundEvent,
@@ -440,12 +409,10 @@ impl TranslatorState {
                 // Steer is ephemeral to the active round. It MUST NOT silently mutate
                 // into a next-round follow-up item. Remove the optimistic entry from transcript
                 // and restore the text directly to the composer draft.
-                self.mutations
-                    .send(M::SteerMissed {
-                        session_id,
-                        input_id,
-                    })
-                    .await;
+                self.emit(M::SteerMissed {
+                    session_id,
+                    input_id,
+                });
             }
             RoundEvent::SteerAdmitted(input) => {
                 let input_id = input.id.clone();
@@ -478,14 +445,11 @@ impl TranslatorState {
                 // a one-body-row interjection.
                 admitted = admitted
                     .with_origin_tags(vec![nuo_view::model::document::SteerOriginTag::InRound]);
-                self.transcript(&session_id, E::InsertAdmittedSeam { message: admitted })
-                    .await;
-                self.mutations
-                    .send(M::DispatchRemoved {
-                        session_id,
-                        input_id,
-                    })
-                    .await;
+                self.transcript(&session_id, E::InsertAdmittedSeam { message: admitted });
+                self.emit(M::DispatchRemoved {
+                    session_id,
+                    input_id,
+                });
             }
             RoundEvent::SteerCancelled { input_id } => {
                 // The pending steer was cancelled before
@@ -494,12 +458,10 @@ impl TranslatorState {
                 // linearization contract). Restore the text to
                 // the composer and drop the outbox row; the
                 // transcript never held it.
-                self.mutations
-                    .send(M::SteerCancelledRestored {
-                        session_id,
-                        input_id,
-                    })
-                    .await;
+                self.emit(M::SteerCancelledRestored {
+                    session_id,
+                    input_id,
+                });
             }
             RoundEvent::SteerCancelFailed { input_id } => {
                 // Cancellation lost the race with admission (or
@@ -516,34 +478,28 @@ impl TranslatorState {
                 // future recall for this id. Clear it and say
                 // what happened — a deletion that lost the race
                 // must not be a silent surprise.
-                self.mutations
-                    .send(M::SteerCancelFailedCleared {
-                        session_id,
-                        input_id,
-                    })
-                    .await;
+                self.emit(M::SteerCancelFailedCleared {
+                    session_id,
+                    input_id,
+                });
             }
             RoundEvent::FollowUpQueued { input_id } => {
                 // The server admitted the follow-up into its
                 // queue: the optimistic entry settles back to
                 // Waiting (the queue bar keeps showing it).
-                self.mutations
-                    .send(M::DispatchQueued {
-                        session_id: session_id.clone(),
-                        input_id,
-                    })
-                    .await;
+                self.emit(M::DispatchQueued {
+                    session_id: session_id.clone(),
+                    input_id,
+                });
             }
             RoundEvent::QueueUpdated { items, paused } => {
                 // The authoritative queue snapshot (
                 // M4): full-replace projection.
-                self.mutations
-                    .send(M::QueueSnapshot {
-                        session_id: session_id.clone(),
-                        items,
-                        paused,
-                    })
-                    .await;
+                self.emit(M::QueueSnapshot {
+                    session_id: session_id.clone(),
+                    items,
+                    paused,
+                });
             }
             RoundEvent::FollowUpStarted(input) => {
                 let input_id = input.id.clone();
@@ -568,14 +524,11 @@ impl TranslatorState {
                 admitted = admitted.with_origin_tags(vec![
                     nuo_view::model::document::SteerOriginTag::RoundOpening,
                 ]);
-                self.transcript(&session_id, E::InsertAdmittedSeam { message: admitted })
-                    .await;
-                self.mutations
-                    .send(M::DispatchRemoved {
-                        session_id,
-                        input_id,
-                    })
-                    .await;
+                self.transcript(&session_id, E::InsertAdmittedSeam { message: admitted });
+                self.emit(M::DispatchRemoved {
+                    session_id,
+                    input_id,
+                });
             }
             _ => {}
         }

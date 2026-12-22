@@ -4,7 +4,7 @@
 //! the same projection the palette drew, pops the palette, and hands the
 //! entry's command to [`execute_command_by_id`] or its action back to the
 //! ordinary dispatcher (`[INV-PAL-CTX-03]`).
-use super::commands::handle_esc_interrupt_with_runtime;
+use super::commands::handle_esc_interrupt_and_settle;
 use super::config::open_active_connection_detail;
 use super::navigation::{enter_panel, enter_scene};
 use super::tabs::handle_close_tab;
@@ -107,8 +107,7 @@ pub(crate) async fn execute_command_by_id(
             }
         }
         CommandId::InterruptTask => {
-            handle_esc_interrupt_with_runtime(app, runtime, commands::InterruptTarget::Primary)
-                .await;
+            handle_esc_interrupt_and_settle(app, commands::InterruptTarget::Primary);
         }
         CommandId::Quit | CommandId::CloseTab | CommandId::NewThread => {
             return handle_tab_command(app, runtime, viewed_session_id, cmd_id);
@@ -147,17 +146,17 @@ pub(crate) async fn execute_command_by_id(
         CommandId::SendPrompt => {
             let text = std::mem::take(&mut app.composer.input);
             app.set_cursor(0);
-            commands::handle_send_chat(app, runtime, viewed_session_id, text).await;
+            commands::handle_send_chat(app, viewed_session_id, text).await;
         }
         CommandId::QueueFollowUp => {
             let text = std::mem::take(&mut app.composer.input);
             app.set_cursor(0);
-            commands::handle_queue_follow_up(app, runtime, viewed_session_id, text).await;
+            commands::handle_queue_follow_up(app, viewed_session_id, text).await;
         }
         CommandId::SteerImmediate => {
             let text = std::mem::take(&mut app.composer.input);
             app.set_cursor(0);
-            commands::handle_send_steer(app, runtime, viewed_session_id, text).await;
+            commands::handle_send_steer(app, viewed_session_id, text).await;
         }
         CommandId::ToggleSendMode => {
             app.composer.composer_send_mode = match app.composer.composer_send_mode {
@@ -170,7 +169,7 @@ pub(crate) async fn execute_command_by_id(
             };
         }
         CommandId::HistorySearch => {
-            if !app.is_composer_focused() {
+            if !app.composer_plane_owns_keyboard() {
                 return ActionFlow::Handled;
             }
             enter_panel(

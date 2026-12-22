@@ -1,28 +1,20 @@
-//! App-owned reconciliation passes (M1).
+//! App-owned reconciliation passes.
 //!
-//! The old per-frame mirror (`sync_runtime_state_to_app` hydrating `App`
-//! from ~45 shared cells) is gone: the response translator produces
-//! `AppMutation`s and `apply` (the sole `App` writer) lands them directly.
-//! What remains here is the reconciliation that is genuinely a *loop-side
-//! state machine* — mounting/dismissing sheets in reaction to request
-//! queues, projecting viewed-session data, and the scroll-relevant
-//! transcript-change bookkeeping — all reading and writing `App` alone.
+//! Every producer of application state — the in-loop wire translators and the
+//! out-of-loop inbox alike — delivers `AppMutation`s that `apply` (the sole
+//! `App` writer) lands directly; there is no shared cell and no mirror. What
+//! lives here is the reconciliation that is genuinely a *loop-side state
+//! machine* — mounting/dismissing sheets in reaction to request queues,
+//! projecting viewed-session data, and the scroll-relevant transcript-change
+//! bookkeeping — all reading and writing `App` alone.
 use nuo_protocol::Role;
 
 use crate::shell::app::App;
-use crate::shell::event_loop::runtime::{UiRuntime, now_epoch_ms};
+use crate::shell::event_loop::runtime::now_epoch_ms;
 use nuo_view::model::document::{TranscriptMessage, UserMessageOrigin};
 
 /// The per-frame reconciliation over App-owned request queues and sheets.
-pub(crate) fn sync_request_surfaces(app: &mut App, runtime: &UiRuntime) {
-    // Publish the add-flow fact to the translator (loop → translator): the
-    // OAuth add-flow surfaces the URL in the modal; the translator suppresses
-    // the duplicate transcript notice while it is in flight.
-    runtime.awaiting_oauth_add.store(
-        app.provider_editor.awaiting_oauth_add,
-        std::sync::atomic::Ordering::SeqCst,
-    );
-
+pub(crate) fn sync_request_surfaces(app: &mut App) {
     reconcile_surface_leases(app);
 
     // Only the viewed thread's requests may take the composer slot; a
@@ -275,15 +267,11 @@ fn user_prompt_tail(messages: &[TranscriptMessage]) -> Vec<(String, bool, u64)> 
 /// process died mid-sentence" case.
 const DRAFT_AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The per-frame session/view reconciliation (M1): project the
-/// viewed session's state, publish the routing fact to the translator,
-/// autosave the composer draft, and run the history backfill. Returns whether
-/// the *displayed* transcript changed shape (bottom-follow staging) and the
-/// viewed session id.
-pub(crate) async fn sync_transcripts_and_session(
-    app: &mut App,
-    runtime: &UiRuntime,
-) -> (bool, String) {
+/// The per-frame session/view reconciliation: project the viewed session's
+/// state, autosave the composer draft, and run the history backfill. Returns
+/// whether the *displayed* transcript changed shape (bottom-follow staging)
+/// and the viewed session id.
+pub(crate) fn sync_transcripts_and_session(app: &mut App) -> (bool, String) {
     let transcript_changed = std::mem::take(&mut app.threads.transcript_changed_pending);
     let displayed_transcript_changed = transcript_changed;
 
@@ -307,11 +295,11 @@ pub(crate) async fn sync_transcripts_and_session(
         app.backfill_session_history(&tail, now_epoch_ms());
     }
 
-    // Publish the routing fact to the translator (loop → translator).
-    *runtime.viewed_session_id.lock().await = Some(viewed_session_id.clone());
-
-    if app.threads.current_workspace.is_empty() && app.threads.current_role.is_none() {
-        app.threads.current_workspace = nuo_view::chrome::tilde_home(&app.session.cwd);
+    if app.threads.current_workspace.is_empty()
+        && app.threads.current_role.is_none()
+        && let Some(project) = app.session.project_scope.as_deref()
+    {
+        app.threads.current_workspace = nuo_view::chrome::tilde_home(project);
     }
 
     app.telemetry.context_tokens = app
@@ -337,9 +325,8 @@ fn autosave_draft(app: &mut App) {
     app.park_live_draft();
 }
 
-/// Consume the one-shot backend navigation signals the applier latched
-/// (M1: formerly `AtomicBool` swaps on shared cells).
-pub(crate) fn consume_navigation_signals(app: &mut App, runtime: &UiRuntime) -> (bool, bool) {
+/// Consume the one-shot backend navigation signals the applier latched.
+pub(crate) fn consume_navigation_signals(app: &mut App) -> (bool, bool) {
     let can_apply_backend_navigation = app.can_accept_navigation_signal();
     let open_sessions =
         can_apply_backend_navigation && std::mem::take(&mut app.link.open_sessions_signal);
@@ -350,7 +337,6 @@ pub(crate) fn consume_navigation_signals(app: &mut App, runtime: &UiRuntime) -> 
         app.link.open_sessions_signal = false;
         app.link.open_tree_signal = false;
     }
-    let _ = runtime;
     (open_sessions, open_tree)
 }
 

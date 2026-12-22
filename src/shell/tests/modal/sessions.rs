@@ -714,7 +714,6 @@ async fn retired_new_hands_back_the_whole_draft() {
 #[test]
 fn conversation_cleared_does_not_rebase_a_replacement_tab() {
     let mut app = crate::shell::tests::new_app_for_relay_tests();
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     let discarded = "discarded-empty-session";
     let picked = "picked-session";
@@ -743,7 +742,6 @@ fn conversation_cleared_does_not_rebase_a_replacement_tab() {
     // Step 3: the delete reply lands, naming the session being left.
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::LiveSession {
             previous_id: discarded.to_string(),
             next_id: minted.to_string(),
@@ -778,7 +776,6 @@ fn conversation_cleared_does_not_rebase_a_replacement_tab() {
 #[test]
 fn conversation_cleared_rebases_the_named_tab_only() {
     let mut app = crate::shell::tests::new_app_for_relay_tests();
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     app.surfaces
         .surfaces
@@ -795,7 +792,6 @@ fn conversation_cleared_rebases_the_named_tab_only() {
 
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::LiveSession {
             previous_id: "left-behind".to_string(),
             next_id: "fresh".to_string(),
@@ -861,7 +857,6 @@ fn stale_tab_retirement_is_keyed_on_the_gone_id_only() {
 #[test]
 fn a_parked_empty_thread_is_recycled_when_the_subscription_lands() {
     let mut app = crate::shell::tests::new_app_for_relay_tests();
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     app.link.tx = tx;
 
@@ -878,7 +873,6 @@ fn a_parked_empty_thread_is_recycled_when_the_subscription_lands() {
     let new = "minted-thread";
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::mutations::AppMutation::ThreadSubscribed {
             thread_id: new.to_string(),
             phase: nuo_protocol::ThreadPhase::Ready,
@@ -927,7 +921,6 @@ fn a_parked_empty_thread_is_recycled_when_the_subscription_lands() {
 #[test]
 fn a_parked_thread_that_gained_dialogue_is_not_discarded() {
     let mut app = crate::shell::tests::new_app_for_relay_tests();
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     app.link.tx = tx;
 
@@ -949,7 +942,6 @@ fn a_parked_thread_that_gained_dialogue_is_not_discarded() {
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::mutations::AppMutation::ThreadSubscribed {
             thread_id: "fresh-thread".to_string(),
             phase: nuo_protocol::ThreadPhase::Ready,

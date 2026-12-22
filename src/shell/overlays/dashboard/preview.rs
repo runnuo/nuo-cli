@@ -31,6 +31,7 @@ pub(crate) fn session_detail_lines(
     row: &MonitoredThread,
     width: usize,
     theme: &Theme,
+    now_secs: u64,
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
     let dim = Style::default().fg(theme.dim());
@@ -115,10 +116,15 @@ pub(crate) fn session_detail_lines(
     field("output", format!("{} tokens", row.output_tokens), fg);
     field(
         "uptime",
-        format_uptime(now_unix_secs().saturating_sub(row.created_at)),
+        format_uptime(now_secs.saturating_sub(row.created_at)),
         fg,
     );
-    field("elapsed", format_elapsed(row.elapsed_ms), fg);
+    // Elapsed is computed from the round's start instant on the wire.
+    let elapsed_ms = row
+        .round_started_at_ms
+        .map(|started| now_secs.saturating_mul(1000).saturating_sub(started))
+        .unwrap_or(0);
+    field("elapsed", format_elapsed(elapsed_ms), fg);
     if let Some(ctx) = row.context_tokens {
         field("context", format!("{ctx} tokens"), fg);
     }
@@ -150,6 +156,7 @@ pub fn draw_session_preview(
     row: Option<&MonitoredThread>,
     scroll: &mut usize,
     theme: &Theme,
+    now_secs: u64,
 ) {
     let area = nuo_ui_primitives::primitives::centered_rect(
         70,
@@ -194,7 +201,7 @@ pub fn draw_session_preview(
     frame.render_widget(&mut Paragraph::new(Line::from(title_spans)), title);
 
     let lines = match row {
-        Some(r) => session_detail_lines(r, body.width as usize, theme),
+        Some(r) => session_detail_lines(r, body.width as usize, theme, now_secs),
         None => vec![Line::from(Span::styled(
             "Session is no longer on the server.".to_string(),
             Style::default().fg(theme.muted()),

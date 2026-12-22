@@ -62,6 +62,7 @@ fn render_full_view_with_context(
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,

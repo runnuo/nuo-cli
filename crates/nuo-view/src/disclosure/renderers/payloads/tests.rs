@@ -375,10 +375,16 @@ fn edit_diff_renders_with_actual_file_line_number() {
             &mut ctx,
             0,
             1,
-            "edit_text",
-            r#"{"path":"a.rs","old_string":"line 42\n","new_string":"line 42 modified\n"}"#,
+            r#"{"path":"a.rs"}"#,
             "",
-            None, // in-flight or argument-derived
+            Some(&nuo_protocol::ToolOutput::Patch {
+                path: "a.rs".into(),
+                op: nuo_protocol::PatchOp::Edit,
+                old: "line 42\n".into(),
+                new: "line 42 modified\n".into(),
+                start_line: 0,
+                warnings: Vec::new(),
+            }),
             &mut diff_cache,
             &SelectionState::None,
             0,
@@ -406,37 +412,4 @@ fn edit_diff_renders_with_actual_file_line_number() {
         !rendered.contains("@@ -1 ") && !rendered.contains("@@ -1,"),
         "Hunk header must not start from line 1:\n{rendered}"
     );
-}
-
-#[test]
-fn extract_diff_strings_for_tool_extracts_from_all_forms() {
-    // Standard edit_text
-    let (old, new) = extract_diff_strings_for_tool(
-        "edit_text",
-        r#"{"path":"test.rs","old_string":"foo","new_string":"bar"}"#,
-    );
-    assert_eq!(old, "foo");
-    assert_eq!(new, "bar");
-
-    // Namespaced tool name
-    let (old_ns, new_ns) = extract_diff_strings_for_tool(
-        "provider:edit_text",
-        r#"{"path":"test.rs","old_str":"foo","new_str":"bar"}"#,
-    );
-    assert_eq!(old_ns, "foo");
-    assert_eq!(new_ns, "bar");
-
-    // Write file with content
-    let (old_wf, new_wf) = extract_diff_strings_for_tool(
-        "write_file",
-        r#"{"path":"test.rs","content":"hello world"}"#,
-    );
-    assert_eq!(old_wf, "");
-    assert_eq!(new_wf, "hello world");
-
-    // Streaming partial JSON
-    let (old_str, new_str) =
-        extract_diff_strings_for_tool("edit_text", r#"{"path":"test.rs","old_string":"streaming"#);
-    assert_eq!(old_str, "streaming");
-    assert_eq!(new_str, "");
 }

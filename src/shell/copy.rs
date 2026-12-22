@@ -209,7 +209,6 @@ pub(crate) fn fold_hidden_rows_copy(app: &App, mi: usize) -> Option<(String, Str
 
     let message = app.focused_messages().get(mi)?;
     let MessageKind::ToolStep {
-        name,
         arguments,
         output,
         structured,
@@ -219,7 +218,7 @@ pub(crate) fn fold_hidden_rows_copy(app: &App, mi: usize) -> Option<(String, Str
         return None;
     };
     let structured = structured.as_deref();
-    if !is_command_body(name, structured) {
+    if !is_command_body(structured) {
         return None;
     }
     let output = output.as_deref().unwrap_or("");

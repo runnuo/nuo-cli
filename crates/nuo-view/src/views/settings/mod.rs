@@ -8,27 +8,31 @@
 //! the highlighted nav item already says which pane is active, so the right pane
 //! is pure content.
 //!
+//! The left nav is **dynamic**: two client-owned pages (appearance, components),
+//! one page per configuration group every installed plugin declares, and the
+//! system page. A plugin's pages come from the schema snapshot the server sent
+//! ([`nuo_protocol::PluginConfigView`]); the client never hardcodes a plugin, a
+//! field or a vendor.
+//!
 //! Subdivided into dedicated per-category modules:
 //! - [`appearance`]: Themes and palette swatches
 //! - [`components`]: Interactive component styles, default disclosure states, and auto-scroll
-//! - [`web`]: singleton Web Search and Web Reader provider selection
+//! - [`plugin`]: one generic page per plugin-declared configuration group
 //! - [`system`]: Paths, runtime info, version
 pub mod appearance;
 pub mod components;
+pub mod plugin;
 pub mod system;
-pub mod web;
-
-pub use web::{build_websearch_provider_dropdown, build_websearch_reader_dropdown};
 
 use graticule_canvas::{
     Block as RtBlock, Color, Constraint, Direction, Frame, Layout, Line, Modifier, Paragraph, Rect,
     Span, Style, Wrap,
 };
+use nuo_protocol::PluginConfigView;
 use nuo_ui_primitives::ColorSchemeConfig;
 
-use crate::view_header::{
-    TabBarNavRects, TabBarProps, ViewHints, ViewKind, draw_scene_bar, draw_tab_bar,
-};
+use crate::scene_frame::{SceneHead, draw_scene_frame};
+use crate::view_header::{TabBarNavRects, TabBarProps, ViewHints, ViewKind};
 use nuo_ui_primitives::Theme;
 use nuo_ui_primitives::primitives::{
     ElevationContainer, SCROLL_EDGE_MARGIN, draw_scrollbar, resolve_scroll,
@@ -37,7 +41,7 @@ use nuo_ui_primitives::primitives::{
 const NAV_WIDTH: u16 = 22;
 
 /// Inner padding applied to each pane: 1 row top/bottom and 2 columns
-/// left/right. Symmetric so the two panes' content aligns, neither hugs the
+/// left/right. Symmetric, so the two panes' content aligns, neither hugs the
 /// pane border, and the wider column inset gives the identity columns room to
 /// breathe against the pane edge.
 const BODY_PAD_ROWS: u16 = 1;
@@ -64,102 +68,161 @@ pub enum ConfigFocus {
     Detail,
 }
 
-/// The top-level settings categories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigCategory {
-    Appearance = 0,
-    Components = 1,
-    WebSearch = 2,
-    WebReader = 3,
-    System = 4,
+/// What one Settings page is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsCategoryId {
+    Appearance,
+    Components,
+    /// One configuration group declared by an installed plugin.
+    Plugin {
+        plugin: String,
+        group: String,
+    },
+    System,
 }
 
-impl ConfigCategory {
-    pub const ALL: [ConfigCategory; 5] = [
-        ConfigCategory::Appearance,
-        ConfigCategory::Components,
-        ConfigCategory::WebSearch,
-        ConfigCategory::WebReader,
-        ConfigCategory::System,
-    ];
+/// One entry in the Settings left nav: the page identity plus the labels a
+/// client shows and a `nuo settings <name>` argument matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsCategory {
+    pub id: SettingsCategoryId,
+    pub title: String,
+    /// Stable, addressable name: `appearance`, `components`, `system`, or
+    /// `<plugin>/<group>` for a plugin page.
+    pub slug: String,
+}
 
-    pub fn from_index(index: usize) -> Self {
-        match index % Self::ALL.len() {
-            0 => ConfigCategory::Appearance,
-            1 => ConfigCategory::Components,
-            2 => ConfigCategory::WebSearch,
-            3 => ConfigCategory::WebReader,
-            _ => ConfigCategory::System,
-        }
+impl SettingsCategory {
+    pub fn is_appearance(&self) -> bool {
+        self.id == SettingsCategoryId::Appearance
     }
 
-    /// Return the exact dynamic count of selectable items in this category's detail pane.
-    pub fn detail_item_count(
-        self,
-        theme_files: &[nuo_ui_primitives::ThemeFile],
-        websearch: Option<&nuo_protocol::WebConfigView>,
-        profile: &graticule_canvas::TerminalProfile,
-    ) -> usize {
-        match self {
-            ConfigCategory::Appearance => appearance::item_count(theme_files, profile),
-            ConfigCategory::Components => components::item_count(),
-            ConfigCategory::WebSearch => web::search_item_count(websearch),
-            ConfigCategory::WebReader => web::reader_item_count(websearch),
-            ConfigCategory::System => system::item_count(),
-        }
+    pub fn is_components(&self) -> bool {
+        self.id == SettingsCategoryId::Components
     }
 
-    /// Match a category by name, slug, or numeric index string (case-insensitive).
-    pub fn from_name(name: &str) -> Option<Self> {
-        let trimmed = name.trim().to_ascii_lowercase();
-        match trimmed.as_str() {
-            "0" | "appearance" | "theme" | "themes" | "look" => Some(ConfigCategory::Appearance),
-            "1" | "components" | "component" | "interactive" | "disclosure" | "widgets" => {
-                Some(ConfigCategory::Components)
-            }
-            "2" | "search" | "websearch" | "web-search" => Some(ConfigCategory::WebSearch),
-            "3" | "reader" | "webreader" | "web-reader" | "web" => Some(ConfigCategory::WebReader),
-            "4" | "system" | "info" | "about" | "paths" | "runtime" => Some(ConfigCategory::System),
+    /// The `(plugin, group)` this page configures, for a plugin page.
+    pub fn plugin_page(&self) -> Option<(&str, &str)> {
+        match &self.id {
+            SettingsCategoryId::Plugin { plugin, group } => Some((plugin, group)),
             _ => None,
         }
     }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            ConfigCategory::Appearance => "appearance",
-            ConfigCategory::Components => "components",
-            ConfigCategory::WebSearch => "search",
-            ConfigCategory::WebReader => "reader",
-            ConfigCategory::System => "system",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            ConfigCategory::Appearance => "Appearance",
-            ConfigCategory::Components => "Components",
-            ConfigCategory::WebSearch => "Web Search",
-            ConfigCategory::WebReader => "Web Reader",
-            ConfigCategory::System => "System & Info",
-        }
-    }
 }
 
-impl std::fmt::Display for ConfigCategory {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.slug())
+/// The Settings left-nav pages, in order.
+///
+/// Client-owned pages come first (appearance, components), then one page per
+/// configuration group every installed plugin declares (plugins sorted by id,
+/// groups in schema order), then the system page. A server with no configurable
+/// plugin therefore shows exactly the three built-in pages.
+pub fn settings_categories(plugins: &[PluginConfigView]) -> Vec<SettingsCategory> {
+    let mut pages = vec![
+        SettingsCategory {
+            id: SettingsCategoryId::Appearance,
+            title: "Appearance".to_string(),
+            slug: "appearance".to_string(),
+        },
+        SettingsCategory {
+            id: SettingsCategoryId::Components,
+            title: "Components".to_string(),
+            slug: "components".to_string(),
+        },
+    ];
+    let mut plugin_ids: Vec<&PluginConfigView> = plugins.iter().collect();
+    plugin_ids.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+    for view in plugin_ids {
+        for group in &view.schema.groups {
+            pages.push(SettingsCategory {
+                id: SettingsCategoryId::Plugin {
+                    plugin: view.plugin_id.clone(),
+                    group: group.id.clone(),
+                },
+                title: group.title.clone(),
+                slug: format!("{}/{}", view.plugin_id, group.id),
+            });
+        }
     }
+    pages.push(SettingsCategory {
+        id: SettingsCategoryId::System,
+        title: "System & Info".to_string(),
+        slug: "system".to_string(),
+    });
+    pages
 }
 
-impl std::str::FromStr for ConfigCategory {
-    type Err = String;
+/// Resolve a `nuo settings <name>` argument (or `NUO_SETTINGS_NAV`) against the
+/// current page list.
+///
+/// An all-digit argument is a positional index. Otherwise the name is matched,
+/// in order, against a page's slug, a built-in alias, a plugin group id, a
+/// group title (case-insensitive), or a plugin id (its first page).
+pub fn resolve_category(name: &str, categories: &[SettingsCategory]) -> Option<usize> {
+    let name = name.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    if let Ok(index) = name.parse::<usize>() {
+        return (index < categories.len()).then_some(index);
+    }
+    let by_slug = categories
+        .iter()
+        .position(|category| category.slug.eq_ignore_ascii_case(&name));
+    if by_slug.is_some() {
+        return by_slug;
+    }
+    let builtin = match name.as_str() {
+        "appearance" | "theme" | "themes" | "look" => Some(SettingsCategoryId::Appearance),
+        "components" | "component" | "interactive" | "disclosure" | "widgets" => {
+            Some(SettingsCategoryId::Components)
+        }
+        "system" | "info" | "about" | "paths" | "runtime" => Some(SettingsCategoryId::System),
+        _ => None,
+    };
+    if let Some(id) = builtin {
+        return categories.iter().position(|category| category.id == id);
+    }
+    let by_group = categories.iter().position(|category| match &category.id {
+        SettingsCategoryId::Plugin { group, .. } => group.eq_ignore_ascii_case(&name),
+        _ => false,
+    });
+    if by_group.is_some() {
+        return by_group;
+    }
+    let by_title = categories
+        .iter()
+        .position(|category| category.title.eq_ignore_ascii_case(&name));
+    if by_title.is_some() {
+        return by_title;
+    }
+    // A plugin id names its first page.
+    categories.iter().position(|category| {
+        matches!(
+            &category.id,
+            SettingsCategoryId::Plugin { plugin, .. } if plugin.eq_ignore_ascii_case(&name)
+        )
+    })
+}
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::from_name(s).ok_or_else(|| {
-            format!(
-                "unknown settings category '{s}' (expected appearance, components, search, web, system, or 0..4)"
-            )
-        })
+/// The number of selectable rows in one page's detail pane.
+///
+/// Used by the shell to wrap ↑/↓ without re-deriving what the renderer draws:
+/// the appearance and system pages report their own counts, and a plugin page
+/// counts the fields that currently apply.
+pub fn detail_item_count(
+    category: &SettingsCategory,
+    theme_files: &[nuo_ui_primitives::ThemeFile],
+    plugins: &[PluginConfigView],
+    profile: &graticule_canvas::TerminalProfile,
+) -> usize {
+    match &category.id {
+        SettingsCategoryId::Appearance => appearance::item_count(theme_files, profile),
+        SettingsCategoryId::Components => components::item_count(),
+        SettingsCategoryId::System => system::item_count(),
+        SettingsCategoryId::Plugin { plugin, group } => plugins
+            .iter()
+            .find(|view| &view.plugin_id == plugin)
+            .map_or(0, |view| plugin::visible_fields(view, group).len()),
     }
 }
 
@@ -197,7 +260,9 @@ pub struct SettingsProps<'a> {
     pub focus: ConfigFocus,
     pub color_scheme: &'a str,
     pub custom_color_scheme: &'a ColorSchemeConfig,
-    pub websearch: Option<&'a nuo_protocol::WebConfigView>,
+    /// Effective configuration of every plugin the server reports, which is
+    /// also what the dynamic left-nav pages are derived from.
+    pub plugin_configs: &'a [PluginConfigView],
     pub workspace: &'a str,
     /// Pre-loaded workspace/user theme files (injected by the shell so `nuo-view`
     /// never touches the filesystem during rendering, `[INV-ARCH-VIEW-ZERO-IO]`).
@@ -218,58 +283,32 @@ pub struct SettingsProps<'a> {
 
 /// Draw the full-screen Settings View.
 pub fn draw_settings_view(frame: &mut Frame, mut props: SettingsProps<'_>) -> ConfigRects {
-    let mut area = frame.area();
-    area.height = area
-        .height
-        .saturating_sub(nuo_ui_primitives::primitives::VIEWPORT_BOTTOM_MARGIN);
-    frame.render_widget(&mut graticule_canvas::Clear::default(), area);
+    let categories = settings_categories(props.plugin_configs);
+    let selected_index = props.category_index.min(categories.len().saturating_sub(1));
 
-    // Fill full background with canvas tone
-    frame.render_widget(
-        &mut RtBlock::default().style(Style::default().bg(props.theme.surface())),
-        area,
-    );
-
-    // Uniform two-tier head band (TabBar + SceneBar), then body.
-    let vertical_chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1), // Tier 1: Client TabBar
-            Constraint::Length(1), // Tier 2: Polymorphic SceneBar
-            Constraint::Min(6),    // Settings body
-        ])
-        .split(area);
-
-    let header_rect = vertical_chunks[0];
-    let scene_rect = vertical_chunks[1];
-    let body_rect = vertical_chunks[2];
-
-    let category = ConfigCategory::from_index(props.category_index);
-
-    // 1. Tier 1: TabBar
-    let tab_rects = if let Some(bar) = props.tab_bar.as_ref() {
-        draw_tab_bar(frame, header_rect, bar, props.theme)
-    } else {
-        TabBarNavRects::default()
-    };
-
-    // 2. Tier 2: Polymorphic SceneBar
     let (scene_context, scene_warn) = match props.lifecycle_status {
         Some(status) => (Some(status), true),
         None => (props.breadcrumbs.map(str::trim), false),
     };
-    let view_hints = ViewHints {
-        kind: ViewKind::Settings,
-        role: None,
-        context: scene_context,
-        context_warn: scene_warn,
-        breadcrumbs: None,
-        can_back: false,
-        can_forward: false,
+    let head = SceneHead {
+        tab_bar: props.tab_bar,
+        hints: Some(ViewHints {
+            kind: ViewKind::Settings,
+            role: None,
+            context: scene_context,
+            context_warn: scene_warn,
+            breadcrumbs: None,
+            can_back: false,
+            can_forward: false,
+        }),
+        thread_context: None,
     };
-    draw_scene_bar(frame, scene_rect, &view_hints, None, props.theme);
+    // Settings has no footer band: its exits live on the scene row.
+    let skeleton = draw_scene_frame(frame, head, 0, props.theme);
+    let area = skeleton.area;
+    let body_rect = skeleton.body;
 
-    // 3. Center Body. The two panes each carry a 1-row / 2-column inner padding,
+    // The two panes each carry a 1-row / 2-column inner padding,
     // and the two panes are colour-differentiated from each other: the left nav
     // sits on `panel()`, the right detail body on the deeper `pane_sunken()`
     // rung — neither collapses onto the `raised()` head band above them.
@@ -301,7 +340,13 @@ pub fn draw_settings_view(frame: &mut Frame, mut props: SettingsProps<'_>) -> Co
 
     // Left pane nav body, inset by the shared pane padding.
     let category_inner = inset_body(category_pane);
-    let category_rects = draw_categories_pane(frame, category_inner, &mut props);
+    let category_rects = draw_categories_pane(
+        frame,
+        category_inner,
+        &mut props,
+        &categories,
+        selected_index,
+    );
 
     // Right pane: the detail body fills the pane beneath the shared padding.
     // There is deliberately **no per-pane header band**: the selected category
@@ -321,22 +366,17 @@ pub fn draw_settings_view(frame: &mut Frame, mut props: SettingsProps<'_>) -> Co
     let detail_inner_rect = detail_content;
 
     let focused = props.focus == ConfigFocus::Detail;
-    let detail = match category {
-        ConfigCategory::Appearance => {
+    let detail = match categories.get(selected_index).map(|category| &category.id) {
+        Some(SettingsCategoryId::Appearance) => {
             appearance::draw_appearance_detail(frame, detail_inner_rect, &mut props, focused)
         }
-        ConfigCategory::Components => {
+        Some(SettingsCategoryId::Components) => {
             components::draw_components_detail(frame, detail_inner_rect, &mut props, focused)
         }
-        ConfigCategory::WebSearch => {
-            web::draw_search_detail(frame, detail_inner_rect, &mut props, focused)
+        Some(SettingsCategoryId::Plugin { plugin, group }) => {
+            plugin::draw_plugin_detail(frame, detail_inner_rect, &mut props, focused, plugin, group)
         }
-        ConfigCategory::WebReader => {
-            web::draw_reader_detail(frame, detail_inner_rect, &mut props, focused)
-        }
-        ConfigCategory::System => {
-            system::draw_system_detail(frame, detail_inner_rect, &mut props, focused)
-        }
+        _ => system::draw_system_detail(frame, detail_inner_rect, &mut props, focused),
     };
 
     // No footer band: the Settings center has no bottom key strip. Its own
@@ -349,8 +389,8 @@ pub fn draw_settings_view(frame: &mut Frame, mut props: SettingsProps<'_>) -> Co
         selected_row_rect: detail.selected_row,
         category_rects,
         row_rects: detail.rows,
-        tab_bar: tab_rects,
-        tab_bar_rect: Some(header_rect),
+        tab_bar: skeleton.tab_bar_nav,
+        tab_bar_rect: skeleton.tab_bar,
     }
 }
 
@@ -358,15 +398,17 @@ fn draw_categories_pane(
     frame: &mut Frame,
     area: Rect,
     props: &mut SettingsProps<'_>,
+    categories: &[SettingsCategory],
+    selected_index: usize,
 ) -> Vec<(usize, Rect)> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     let is_focused = props.focus == ConfigFocus::Categories;
 
-    let selected_line = Some(props.category_index * 2);
+    let selected_line = Some(selected_index * 2);
     let nav_width = area.width as usize;
 
-    for (i, cat) in ConfigCategory::ALL.iter().enumerate() {
-        let is_selected = i == props.category_index;
+    for (i, cat) in categories.iter().enumerate() {
+        let is_selected = i == selected_index;
         let banded = is_selected && is_focused;
         let band = if banded {
             props.theme.row_hover_band(&[])
@@ -390,8 +432,9 @@ fn draw_categories_pane(
             style = style.add_modifier(Modifier::REVERSE);
         }
 
-        let mut spans = vec![Span::styled(cat.title(), style)];
-        let used = unicode_width::UnicodeWidthStr::width(cat.title());
+        let title = cat.title.as_str();
+        let mut spans = vec![Span::styled(title.to_string(), style)];
+        let used = unicode_width::UnicodeWidthStr::width(title);
         if banded && nav_width > used {
             spans.push(Span::styled(
                 " ".repeat(nav_width - used),
@@ -439,7 +482,7 @@ fn draw_categories_pane(
     }
 
     let mut category_rects = Vec::new();
-    for (i, _) in ConfigCategory::ALL.iter().enumerate() {
+    for (i, _) in categories.iter().enumerate() {
         let line_top = i * 2;
         if line_top < content_offset || line_top >= content_offset + visible_rows {
             continue;
@@ -564,91 +607,111 @@ pub(super) fn render_scrollable_indexed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nuo_protocol::{
+        PluginConfigField, PluginConfigFieldKind, PluginConfigGroup, PluginConfigSchema,
+    };
+    use serde_json::json;
+    use std::collections::BTreeMap;
 
-    #[test]
-    fn test_config_category_from_name() {
-        assert_eq!(
-            ConfigCategory::from_name("appearance"),
-            Some(ConfigCategory::Appearance)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("THEME"),
-            Some(ConfigCategory::Appearance)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("0"),
-            Some(ConfigCategory::Appearance)
-        );
-
-        assert_eq!(
-            ConfigCategory::from_name("components"),
-            Some(ConfigCategory::Components)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("interactive"),
-            Some(ConfigCategory::Components)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("1"),
-            Some(ConfigCategory::Components)
-        );
-
-        assert_eq!(
-            ConfigCategory::from_name("search"),
-            Some(ConfigCategory::WebSearch)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("websearch"),
-            Some(ConfigCategory::WebSearch)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("2"),
-            Some(ConfigCategory::WebSearch)
-        );
-
-        assert_eq!(
-            ConfigCategory::from_name("web"),
-            Some(ConfigCategory::WebReader)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("reader"),
-            Some(ConfigCategory::WebReader)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("webreader"),
-            Some(ConfigCategory::WebReader)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("3"),
-            Some(ConfigCategory::WebReader)
-        );
-
-        assert_eq!(
-            ConfigCategory::from_name("system"),
-            Some(ConfigCategory::System)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("info"),
-            Some(ConfigCategory::System)
-        );
-        assert_eq!(
-            ConfigCategory::from_name("about"),
-            Some(ConfigCategory::System)
-        );
-        assert_eq!(ConfigCategory::from_name("4"), Some(ConfigCategory::System));
-
-        assert_eq!(ConfigCategory::from_name("invalid"), None);
+    fn plugin_view(plugin: &str, groups: &[(&str, &str)]) -> PluginConfigView {
+        let schema = PluginConfigSchema {
+            groups: groups
+                .iter()
+                .map(|(id, title)| PluginConfigGroup {
+                    id: (*id).into(),
+                    title: (*title).into(),
+                    description: String::new(),
+                })
+                .collect(),
+            fields: vec![PluginConfigField {
+                id: format!("{}.enabled", groups[0].0),
+                group: groups[0].0.into(),
+                label: "Enabled".into(),
+                description: String::new(),
+                kind: PluginConfigFieldKind::Bool,
+                default: Some(json!(true)),
+                options: Vec::new(),
+                min: None,
+                max: None,
+                step: None,
+                unit: None,
+                env: None,
+                when: None,
+                required: false,
+            }],
+        };
+        let values = schema.defaults();
+        let secrets = BTreeMap::new();
+        PluginConfigView {
+            plugin_id: plugin.into(),
+            revision: 0,
+            schema,
+            values,
+            secrets,
+        }
     }
 
     #[test]
-    fn test_config_category_detail_item_count() {
+    fn pages_are_built_ins_plus_one_per_plugin_group() {
+        let plugins = vec![
+            plugin_view("zeta", &[("main", "Zeta")]),
+            plugin_view("alpha", &[("one", "Alpha One"), ("two", "Alpha Two")]),
+        ];
+        let pages = settings_categories(&plugins);
+        let slugs: Vec<&str> = pages.iter().map(|page| page.slug.as_str()).collect();
+        assert_eq!(
+            slugs,
+            [
+                "appearance",
+                "components",
+                "alpha/one",
+                "alpha/two",
+                "zeta/main",
+                "system"
+            ],
+            "plugins are sorted by id and groups keep schema order"
+        );
+        assert_eq!(pages[2].title, "Alpha One");
+        assert!(pages[2].plugin_page() == Some(("alpha", "one")));
+    }
+
+    #[test]
+    fn a_server_without_configurable_plugins_shows_only_built_in_pages() {
+        let pages = settings_categories(&[]);
+        let slugs: Vec<&str> = pages.iter().map(|page| page.slug.as_str()).collect();
+        assert_eq!(slugs, ["appearance", "components", "system"]);
+    }
+
+    #[test]
+    fn names_resolve_by_slug_alias_group_title_or_plugin() {
+        let plugins = vec![plugin_view("alpha", &[("one", "Alpha One")])];
+        let pages = settings_categories(&plugins);
+        assert_eq!(resolve_category("appearance", &pages), Some(0));
+        assert_eq!(resolve_category("THEME", &pages), Some(0));
+        assert_eq!(resolve_category("0", &pages), Some(0));
+        assert_eq!(resolve_category("components", &pages), Some(1));
+        assert_eq!(resolve_category("alpha/one", &pages), Some(2));
+        assert_eq!(resolve_category("one", &pages), Some(2));
+        assert_eq!(resolve_category("alpha one", &pages), Some(2));
+        assert_eq!(resolve_category("alpha", &pages), Some(2));
+        assert_eq!(resolve_category("system", &pages), Some(3));
+        assert_eq!(resolve_category("info", &pages), Some(3));
+        assert_eq!(resolve_category("3", &pages), Some(3));
+        assert_eq!(resolve_category("9", &pages), None);
+        assert_eq!(resolve_category("invalid", &pages), None);
+    }
+
+    #[test]
+    fn detail_item_count_tracks_the_visible_fields() {
         let direct = graticule_canvas::TerminalProfile::direct_color();
-        assert!(ConfigCategory::Appearance.detail_item_count(&[], None, &direct) >= 5);
+        let plugins = vec![plugin_view("alpha", &[("one", "Alpha One")])];
+        let pages = settings_categories(&plugins);
+        assert!(detail_item_count(&pages[0], &[], &plugins, &direct) >= 5);
         // The Components pane is derived from the declared tool registry plus
         // the reasoning / density / auto-scroll behaviour rows, so
         // it must track `item_count()` rather than a frozen literal.
         assert_eq!(
-            ConfigCategory::Components.detail_item_count(&[], None, &direct),
+            detail_item_count(&pages[1], &[], &plugins, &direct),
             components::item_count()
         );
         assert_eq!(
@@ -661,26 +724,13 @@ mod tests {
             "one row per *disclosable* component, plus reasoning and auto-scroll"
         );
         assert_eq!(
-            ConfigCategory::System.detail_item_count(&[], None, &direct),
-            5
+            detail_item_count(&pages[2], &[], &plugins, &direct),
+            1,
+            "a plugin page counts the fields that currently apply"
         );
+        assert_eq!(detail_item_count(&pages[3], &[], &plugins, &direct), 5);
 
         let mono = graticule_canvas::TerminalProfile::dec_vt100_monochrome();
-        assert_eq!(
-            ConfigCategory::Appearance.detail_item_count(&[], None, &mono),
-            1
-        );
-    }
-
-    #[test]
-    fn test_config_category_slug_and_display() {
-        for cat in ConfigCategory::ALL {
-            let slug = cat.slug();
-            assert_eq!(ConfigCategory::from_name(slug), Some(cat));
-            assert_eq!(format!("{cat}"), slug);
-            let parsed: ConfigCategory = slug.parse().unwrap();
-            assert_eq!(parsed, cat);
-            assert!(!cat.title().is_empty());
-        }
+        assert_eq!(detail_item_count(&pages[0], &[], &plugins, &mono), 1);
     }
 }

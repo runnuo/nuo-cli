@@ -308,7 +308,7 @@ mod tests {
     #[tokio::test]
     async fn a_manifest_is_fetched_and_validated_over_the_owned_egress() {
         let mut server = mockito::Server::new_async().await;
-        let body = r#"{"protocol":49,"version":"v0.0.109","artifacts":{"x86_64-unknown-linux-gnu":{"url":"https://example.test/nuo","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}"#;
+        let body = r#"{"protocol":50,"version":"v0.0.109","artifacts":{"x86_64-unknown-linux-gnu":{"url":"https://example.test/nuo","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}"#;
         let mock = server
             .mock("GET", "/nuo-release-manifest.json")
             .with_status(200)
@@ -326,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn a_manifest_without_a_digest_never_yields_a_usable_release() {
         let mut server = mockito::Server::new_async().await;
-        let body = r#"{"protocol":49,"version":"0.0.109","artifacts":{"t":{"url":"https://example.test/nuo","sha256":"short"}}}"#;
+        let body = r#"{"protocol":50,"version":"0.0.109","artifacts":{"t":{"url":"https://example.test/nuo","sha256":"short"}}}"#;
         let _mock = server
             .mock("GET", "/m.json")
             .with_status(200)

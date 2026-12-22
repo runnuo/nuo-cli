@@ -40,7 +40,26 @@ pub(crate) fn apply_transcript_for(
     let (Some(inst), is_fg) = app.threads.resolve_mut(thread_id) else {
         return false;
     };
+    // Only initialize new rows. A later fragment must never undo a manual toggle.
+    let restore_from = match &edit {
+        TranscriptEdit::ReasoningDelta { .. } => Some(inst.messages.len()),
+        TranscriptEdit::ReplaceAll { .. } | TranscriptEdit::RebaseRounds { .. } => Some(0),
+        _ => None,
+    };
     apply_transcript_edit(&mut inst.messages, edit, &mut apply);
+    if let Some(start) = restore_from
+        && start < inst.messages.len()
+    {
+        let id = thread_id
+            .filter(|id| !id.is_empty())
+            .unwrap_or(&inst.key.id);
+        app.surfaces
+            .thoughts
+            .restore(id, &mut inst.messages[start..]);
+        if start == 0 {
+            apply.clear_cache();
+        }
+    }
     match apply.post {
         PostEdit::None => {}
         PostEdit::Invalidate(id) => {
@@ -151,7 +170,7 @@ fn apply_transcript_edit(
             turn,
             delta,
             created,
-        } => apply_reasoning_delta(messages, round, turn, delta, created),
+        } => apply_reasoning_delta(messages, round, turn, delta, created, &apply.tui_config),
         TranscriptEdit::ReasoningFinalize {
             round,
             turn,
@@ -363,6 +382,7 @@ fn apply_reasoning_delta(
     turn: Option<u64>,
     delta: String,
     created: Option<TranscriptMessage>,
+    config: &nuo_view::tui_config::TuiConfig,
 ) {
     // Reasoning traces carry no height-cache entry while
     // streaming; their deltas need no invalidation.
@@ -370,6 +390,9 @@ fn apply_reasoning_delta(
         Some(_) => {}
         None => {
             if let Some(mut message) = created {
+                message.set_reasoning_expanded(nuo_view::tui_config::reasoning_default_expanded(
+                    config,
+                ));
                 message.adopt_sent_at_ms(turn_time_adoption(messages, round, turn));
                 messages.push(message);
             }

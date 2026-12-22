@@ -6,18 +6,16 @@
 
 use super::*;
 
-#[tokio::test]
-async fn transcript_sync_publishes_viewed_session_inside_runtime() {
+#[test]
+fn transcript_sync_follows_the_live_session() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+    app.session.live_session_id = "session-viewed".to_string();
 
     let (_, viewed_session_id) =
-        crate::shell::event_loop::sync::sync_transcripts_and_session(&mut app, &runtime).await;
+        crate::shell::event_loop::sync::sync_transcripts_and_session(&mut app);
 
-    assert_eq!(
-        runtime.viewed_session_id.lock().await.as_deref(),
-        Some(viewed_session_id.as_str())
-    );
+    assert_eq!(viewed_session_id, "session-viewed");
+    assert_eq!(app.session.current_session_id, "session-viewed");
 }
 
 /// Regression for the wiring itself: the event loop feeds the input layer the
@@ -310,85 +308,35 @@ async fn console_kill_arm_cancels_on_selection_move() {
 }
 
 #[test]
-fn websearch_provider_dropdown_builds_and_selects() {
-    let ws = nuo_protocol::WebConfigView {
-        revision: 0,
-        provider: nuo_protocol::WebSearchProvider::Exa,
-        reader: nuo_protocol::WebReaderProvider::Disabled,
-        timeout_secs: 20,
-        searxng_url: None,
-        search_credential: nuo_protocol::WebCredentialStatus::Stored,
-        reader_credential: nuo_protocol::WebCredentialStatus::NotRequired,
-        capabilities: nuo_protocol::web_provider_capabilities(),
-    };
-    let dropdown = crate::shell::overlays::build_websearch_provider_dropdown("tavily", Some(&ws));
-    assert_eq!(dropdown.context.as_deref(), Some("websearch_provider"));
+fn an_enum_field_dropdown_is_generated_from_the_schema() {
+    let view = crate::shell::tests::plugin_config_fixture(0);
+    let field = view.field("search.provider").expect("provider field");
+    let dropdown = nuo_view::views::settings::plugin::build_option_dropdown(
+        field,
+        "hosted",
+        "plugin_config:demo:search.provider",
+    );
+    assert_eq!(
+        dropdown.context.as_deref(),
+        Some("plugin_config:demo:search.provider"),
+        "the dropdown context names the plugin and the field"
+    );
     assert_eq!(
         dropdown.selected_payload().map(|s| s.as_str()),
-        Some("tavily")
+        Some("hosted")
     );
-    // Every advertised search provider plus the `disabled` entry: the dropdown
-    // is generated from `capabilities`, so a new vendor needs no test edit.
-    let advertised = ws
-        .capabilities
-        .iter()
-        .filter(|capability| capability.axis == nuo_protocol::WebProviderAxis::Search)
-        .count();
-    assert!(advertised > 1, "the search axis must advertise providers");
-    assert_eq!(dropdown.items.len(), advertised + 1);
-    assert_eq!(
-        dropdown
-            .items
-            .iter()
-            .find(|item| item.id == "exa")
-            .and_then(|item| item.indicator),
-        Some(nuo_ui_primitives::components::dropdown::DropdownIndicator::Ready)
+    // One item per declared option, in schema order: a new backend needs a
+    // schema entry and nothing else.
+    let ids: Vec<&str> = dropdown.items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, ["keyless", "hosted", "disabled"]);
+    assert!(
+        dropdown.items.iter().all(|item| item.description.is_some()),
+        "option descriptions reach the picker"
     );
-    assert_eq!(
-        dropdown
-            .items
-            .iter()
-            .find(|item| item.id == "tavily")
-            .and_then(|item| item.indicator),
-        None,
-        "the server reports readiness only for the active provider"
-    );
-}
 
-#[test]
-fn websearch_reader_dropdown_builds_and_selects() {
-    let mut ws = nuo_protocol::WebConfigView {
-        revision: 0,
-        provider: nuo_protocol::WebSearchProvider::Exa,
-        reader: nuo_protocol::WebReaderProvider::Jina,
-        timeout_secs: 20,
-        searxng_url: None,
-        search_credential: nuo_protocol::WebCredentialStatus::Stored,
-        reader_credential: nuo_protocol::WebCredentialStatus::Stored,
-        capabilities: nuo_protocol::web_provider_capabilities(),
-    };
-    let dropdown = crate::shell::overlays::build_websearch_reader_dropdown("jina", Some(&ws));
-    assert_eq!(dropdown.context.as_deref(), Some("websearch_reader"));
-    assert_eq!(
-        dropdown.selected_payload().map(|s| s.as_str()),
-        Some("jina")
-    );
-    // Every advertised reader plus the `disabled` entry, generated from
-    // `capabilities` so a new vendor needs no test edit.
-    let advertised = ws
-        .capabilities
-        .iter()
-        .filter(|capability| capability.axis == nuo_protocol::WebProviderAxis::Reader)
-        .count();
-    assert!(advertised > 1, "the reader axis must advertise providers");
-    assert_eq!(dropdown.items.len(), advertised + 1);
-
-    // A snapshot that advertises no reader capability offers only `disabled`.
-    ws.capabilities
-        .retain(|capability| capability.axis == nuo_protocol::WebProviderAxis::Search);
-    let empty_dropdown =
-        crate::shell::overlays::build_websearch_reader_dropdown("disabled", Some(&ws));
-    assert_eq!(empty_dropdown.items.len(), 1);
+    // A boolean field has no dropdown: its row toggles in place.
+    let boolean = view.field("reader.enabled").expect("boolean field");
+    assert!(boolean.options.is_empty());
 }
 
 /// Sheet-mount focus consistency (×): an agent-driven
@@ -404,7 +352,6 @@ async fn sheet_mount_parks_browse_focus_not_just_step_target() {
     use nuo_protocol::{UserQuestion, UserQuestionOption, UserQuestionRequest};
 
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     // Browse focus is live: the user clicked into the transcript a moment ago.
     app.threads
@@ -435,7 +382,7 @@ async fn sheet_mount_parks_browse_focus_not_just_step_target() {
             origin: None,
         },
     );
-    crate::shell::event_loop::sync::sync_request_surfaces(&mut app, &runtime);
+    crate::shell::event_loop::sync::sync_request_surfaces(&mut app);
 
     assert_eq!(
         app.active_sheet(),
@@ -469,7 +416,6 @@ async fn permission_sheet_does_not_steal_focus_rearmed_behind_it() {
     use nuo_protocol::PermissionRequest;
 
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     let thread = app.session.current_session_id.clone();
     app.human.pending_permissions.push(
@@ -490,7 +436,7 @@ async fn permission_sheet_does_not_steal_focus_rearmed_behind_it() {
             preview: None,
         },
     );
-    crate::shell::event_loop::sync::sync_request_surfaces(&mut app, &runtime);
+    crate::shell::event_loop::sync::sync_request_surfaces(&mut app);
     assert_eq!(
         app.active_sheet(),
         Some(crate::shell::sheet::SheetKind::Permission)
@@ -505,7 +451,7 @@ async fn permission_sheet_does_not_steal_focus_rearmed_behind_it() {
 
     // A later sync frame must not clear it again (no re-mount occurs —
     // the sheet is already up).
-    crate::shell::event_loop::sync::sync_request_surfaces(&mut app, &runtime);
+    crate::shell::event_loop::sync::sync_request_surfaces(&mut app);
     assert!(
         app.threads.focus.is_transcript(),
         "browse focus re-armed behind the pass-through sheet must survive"

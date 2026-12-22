@@ -7,7 +7,7 @@ if [[ -n ${NUO_HOME:-} ]]; then
     exit 2
 fi
 
-if [[ -e "${PREFIX:-$HOME/.local}/share/nuo/installer/cli.sha256" ]]; then
+if [[ -e "${PREFIX:-$HOME/.local}/share/nuo-cli/installer/cli.sha256" ]]; then
     echo "This CLI is managed by an external release installer; remove it with that installer." >&2
     exit 1
 fi

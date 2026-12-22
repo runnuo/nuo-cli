@@ -18,8 +18,8 @@ pub(super) fn draw_system_detail(
     let mut lines: Vec<Line<'static>> = Vec::new();
 
     let items = [
-        ("Config File", "~/.config/nuo/config.toml"),
-        ("Credentials", "~/.config/nuo/credentials.toml"),
+        ("Config File", "~/.config/nuo-server/server.toml"),
+        ("Credentials", "~/.local/state/nuo-server/credentials.toml"),
         (
             "Workspace",
             if props.workspace.is_empty() {

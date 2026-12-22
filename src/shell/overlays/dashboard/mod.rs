@@ -48,9 +48,17 @@ use unicode_width::UnicodeWidthStr;
 use crate::shell::render::Theme;
 use nuo_ui_primitives::design::INPUT_PROMPT_PREFIX;
 use nuo_ui_primitives::primitives::{
-    ElevationContainer, LayoutTier, SCROLL_EDGE_MARGIN, resolve_scroll, viewport_rect,
+    ElevationContainer, LayoutTier, SCROLL_EDGE_MARGIN, resolve_scroll,
 };
-use nuo_view::view_header::{TabBarNavRects, TabBarProps};
+use nuo_view::scene_frame::{SceneHead, draw_scene_frame};
+use nuo_view::view_header::{TabBarNavRects, TabBarProps, ViewHints};
+
+/// Breathing row between the dashboard body and its footer band.
+const DASHBOARD_FOOTER_GAP_ROWS: u16 = 1;
+/// Height of the dashboard's own footer strip.
+const DASHBOARD_FOOTER_HEIGHT_ROWS: u16 = 3;
+/// The scene footer band the skeleton reserves for the dashboard.
+const DASHBOARD_FOOTER_ROWS: u16 = DASHBOARD_FOOTER_GAP_ROWS + DASHBOARD_FOOTER_HEIGHT_ROWS;
 
 /// Which zone of the dashboard currently owns the keyboard.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
@@ -124,6 +132,10 @@ pub struct DashboardProps<'a> {
     pub usage_scroll: usize,
     /// How every timestamp on this page is projected (`nuo_ui_primitives::time`).
     pub time_format: &'a nuo_ui_primitives::time::TimeFormat,
+    /// Wall-clock Unix seconds used for every uptime and elapsed label in the
+    /// frame, sampled once by the caller. Tests and the scene gallery pass a
+    /// fixed clock so their rendered frames stay reproducible.
+    pub now_secs: u64,
     /// Client/server lifecycle warning (reconnecting, draining, failed, link lost),
     /// surfaced in Tier 2 `SceneBar` when degraded.
     pub lifecycle_status: Option<&'a str>,
@@ -224,28 +236,8 @@ pub fn draw_dashboard(
         usage_scroll,
         lifecycle_status,
         time_format,
+        now_secs,
     } = props;
-    // A true full-screen surface: clear the whole frame and paint our own
-    // backdrop.
-    frame.render_widget(&mut graticule::Clear::default(), frame.area());
-    frame.render_widget(
-        &mut RtBlock::default().style(Style::default().bg(theme.app_bg)),
-        frame.area(),
-    );
-    // The head band spans the terminal's full width at the top edge; the body
-    // below it keeps the shared viewport's horizontal insets and bottom margin,
-    // starting one row lower than the viewport so the band's two rows are not
-    // overlapped.
-    let full = frame.area();
-    let area = viewport_rect(frame);
-    let tier = LayoutTier::from_rect(area, theme.elevation);
-    /// The shared head band's height: polymorphic scene header.
-    const BAND_ROWS: u16 = 2;
-    let body = Rect {
-        y: area.y.saturating_add(BAND_ROWS),
-        height: area.height.saturating_sub(BAND_ROWS),
-        ..area
-    };
 
     let all_entries = dock_entries(rows);
     let entries: Vec<DockEntry<'_>> = if filter.trim().is_empty() {
@@ -266,96 +258,14 @@ pub fn draw_dashboard(
     let selected = selected.min(entries.len().saturating_sub(1));
     let selected_seq = entries.get(selected).map(|e| e.seq).unwrap_or(selected + 1);
 
-    // Two-tier responsive layout (evolution):
-    // - Wide (width >= 90): Dual-pane side-by-side (Threads Fleet explorer left, Cognitive Dossier + Console right).
-    // - Compact (width < 90): Vertical stack (head band, Threads Fleet top, Cognitive Dossier + Console bottom, footer).
-    let (header_rect, scene_rect, dock_rect, dossier_rect, console_rect, footer_rect, card_columns) =
-        if tier.is_wide() {
-            let v_chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Min(0),    // main body
-                    Constraint::Length(1), // gap
-                    Constraint::Length(3), // footer
-                ])
-                .split(body);
-            let main_body = v_chunks[0];
-            let footer = v_chunks[2];
-
-            let h_cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Percentage(56), // Threads Fleet Explorer
-                    Constraint::Length(1),      // gap
-                    Constraint::Percentage(44), // Right pane (Dossier + Console)
-                ])
-                .split(main_body);
-            let dock = h_cols[0];
-            let right_pane = h_cols[2];
-
-            let r_rows = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Percentage(62), // Focused Thread Dossier
-                    Constraint::Length(1),      // gap
-                    Constraint::Percentage(38), // Directives & Receipts Console
-                ])
-                .split(right_pane);
-            let dossier = r_rows[0];
-            let console = r_rows[2];
-            let cols = dock_columns(dock.width);
-            (
-                Rect::new(full.x, full.y, full.width, 1),
-                Rect::new(full.x, full.y.saturating_add(1), full.width, 1),
-                dock,
-                Some(dossier),
-                console,
-                footer,
-                cols,
-            )
-        } else {
-            let cols = dock_columns(body.width);
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Percentage(55), // Threads Fleet Table
-                    Constraint::Length(1),      // gap
-                    Constraint::Percentage(45), // Dossier & Console
-                    Constraint::Length(1),      // gap
-                    Constraint::Length(3),      // footer
-                ])
-                .split(body);
-            let dock = chunks[0];
-            let console = chunks[2];
-            let footer = chunks[4];
-            (
-                Rect::new(full.x, full.y, full.width, 1),
-                Rect::new(full.x, full.y.saturating_add(1), full.width, 1),
-                dock,
-                None,
-                console,
-                footer,
-                cols,
-            )
-        };
-
-    // The head band, drawn by the shared renderer so the dashboard is
-    // chrome-identical to every other scene. Row 1 is
-    // the client TabBar; row 2 is the Polymorphic SceneBar (`dashboard` + fleet summary).
-    let tab_rects = if let Some(bar) = tab_bar.as_ref() {
-        crate::shell::render::draw_tab_bar(frame, header_rect, bar, theme)
-    } else {
-        nuo_view::view_header::TabBarNavRects::default()
-    };
     let (summary, needs_attention) = header_content(rows);
-    let (scene_context, scene_warn) = match lifecycle_status {
-        Some(status) => (status, true),
-        None => (summary.trim_end(), needs_attention),
+    let (scene_context, scene_warn) = match lifecycle_status.map(str::trim) {
+        Some(status) if !status.is_empty() => (status, true),
+        _ => (summary.trim_end(), needs_attention),
     };
-    crate::shell::render::draw_scene_bar(
-        frame,
-        scene_rect,
-        &crate::shell::render::ViewHints {
+    let head = SceneHead {
+        tab_bar,
+        hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Dashboard,
             role: None,
             context: Some(scene_context),
@@ -363,26 +273,65 @@ pub fn draw_dashboard(
             breadcrumbs: None,
             can_back: false,
             can_forward: false,
-        },
-        None,
-        theme,
-    );
+        }),
+        thread_context: None,
+    };
+    let skeleton = draw_scene_frame(frame, head, DASHBOARD_FOOTER_ROWS, theme);
+    let area = skeleton.area;
+    let body = skeleton.body;
+    let footer = Rect {
+        y: skeleton.footer.y.saturating_add(DASHBOARD_FOOTER_GAP_ROWS),
+        height: DASHBOARD_FOOTER_HEIGHT_ROWS,
+        ..skeleton.footer
+    };
+    let tier = LayoutTier::from_rect(body, theme.elevation);
 
-    if view_usage {
-        let v_chunks = Layout::default()
-            .direction(Direction::Vertical)
+    // Two-tier responsive layout (evolution):
+    // - Wide (width >= 90): Dual-pane side-by-side (Threads Fleet explorer left, Cognitive Dossier + Console right).
+    // - Compact (width < 90): Vertical stack (head band, Threads Fleet top, Cognitive Dossier + Console bottom, footer).
+    let (dock_rect, dossier_rect, console_rect, card_columns) = if tier.is_wide() {
+        let h_cols = Layout::default()
+            .direction(Direction::Horizontal)
             .constraints([
-                Constraint::Min(0),    // main body
-                Constraint::Length(1), // gap
-                Constraint::Length(3), // footer
+                Constraint::Percentage(56), // Threads Fleet Explorer
+                Constraint::Length(1),      // gap
+                Constraint::Percentage(44), // Right pane (Dossier + Console)
             ])
             .split(body);
-        let usage_rect = v_chunks[0];
-        let usage_footer_rect = v_chunks[2];
+        let dock = h_cols[0];
+        let right_pane = h_cols[2];
 
+        let r_rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Percentage(62), // Focused Thread Dossier
+                Constraint::Length(1),      // gap
+                Constraint::Percentage(38), // Directives & Receipts Console
+            ])
+            .split(right_pane);
+        let dossier = r_rows[0];
+        let console = r_rows[2];
+        let cols = dock_columns(dock.width);
+        (dock, Some(dossier), console, cols)
+    } else {
+        let cols = dock_columns(body.width);
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Percentage(55), // Threads Fleet Table
+                Constraint::Length(1),      // gap
+                Constraint::Percentage(45), // Dossier & Console
+            ])
+            .split(body);
+        let dock = chunks[0];
+        let console = chunks[2];
+        (dock, None, console, cols)
+    };
+
+    if view_usage {
         let usage_body = draw_model_usage_view(
             frame,
-            usage_rect,
+            body,
             usage_report,
             usage_loading,
             usage_scroll,
@@ -392,7 +341,7 @@ pub fn draw_dashboard(
 
         render_footer(
             frame,
-            usage_footer_rect,
+            footer,
             focus,
             prompting,
             prompt_create_new,
@@ -408,8 +357,8 @@ pub fn draw_dashboard(
             area,
             list_body: usage_body,
             detail_body: None,
-            tab_bar_rect: Some(header_rect),
-            tab_bar: tab_rects,
+            tab_bar_rect: skeleton.tab_bar,
+            tab_bar: skeleton.tab_bar_nav,
         };
     }
 
@@ -424,6 +373,7 @@ pub fn draw_dashboard(
         list_follow,
         theme,
         current_session_id,
+        now_secs,
     );
 
     let (list_body, detail_body) = if let Some(dossier) = dossier_rect {
@@ -435,6 +385,7 @@ pub fn draw_dashboard(
             focus == DashboardFocus::Detail,
             detail_scroll,
             theme,
+            now_secs,
         );
         let mut console_scroll = 0usize;
         let _ = draw_console_log(frame, console_rect, log, false, &mut console_scroll, theme);
@@ -452,6 +403,7 @@ pub fn draw_dashboard(
             focus == DashboardFocus::Detail,
             detail_scroll,
             theme,
+            now_secs,
         );
         if focus == DashboardFocus::List {
             (dock_body, Some(console_body))
@@ -462,7 +414,7 @@ pub fn draw_dashboard(
 
     render_footer(
         frame,
-        footer_rect,
+        footer,
         focus,
         prompting,
         prompt_create_new,
@@ -478,8 +430,8 @@ pub fn draw_dashboard(
         area,
         list_body,
         detail_body,
-        tab_bar_rect: Some(header_rect),
-        tab_bar: tab_rects,
+        tab_bar_rect: skeleton.tab_bar,
+        tab_bar: skeleton.tab_bar_nav,
     }
 }
 

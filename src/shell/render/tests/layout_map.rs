@@ -39,6 +39,7 @@ fn transcript_content_rect_spans_band_and_gap_rows() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,

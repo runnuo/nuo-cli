@@ -1,15 +1,45 @@
 //! Embed git revision, dirty status, build timestamp, and profile into the
 //! `nuo` binary so development installs can always be distinguished even when
 //! `CARGO_PKG_VERSION` has not changed.
+//!
+//! # Rerun contract
+//!
+//! Cargo reruns this script — and therefore recompiles every unit of the
+//! package — whenever a watched path changes, so the watched set is limited to
+//! inputs whose change actually changes the embedded metadata:
+//!
+//! * the commit: `HEAD`, the ref it points at, and `packed-refs`;
+//! * the package sources, so `NUO_GIT_DIRTY` and `NUO_BUILD_TIME` refresh on
+//!   the builds that compile something new anyway;
+//! * this script and the two timestamp environment overrides.
+//!
+//! `.git/index` is deliberately **not** watched. Git rewrites the index as a
+//! side effect of ordinary commands (`status`, `add`, `checkout`, editor
+//! integrations), and cargo snapshots watched mtimes *before* running this
+//! script, so watching the index turns every git command — including the
+//! `git status` below — into a full package recompile. For the same reason
+//! every git invocation here runs with `GIT_OPTIONAL_LOCKS=0`: the build never
+//! writes into `.git/` and therefore can never dirty its own inputs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Source trees whose edits must refresh the embedded dirty/timestamp stamp.
+/// Each one is also a build input of this package, so watching them never
+/// causes a rebuild that the edit would not have caused anyway.
+const SOURCE_DIRS: &[&str] = &["src", "crates/nuo-view/src", "crates/nuo-ui-primitives/src"];
+
 fn main() {
     println!("cargo:rerun-if-env-changed=NUO_BUILD_TIME");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    println!("cargo:rerun-if-changed=build.rs");
 
+    for dir in SOURCE_DIRS {
+        if Path::new(dir).is_dir() {
+            println!("cargo:rerun-if-changed={dir}");
+        }
+    }
     emit_git_rerun_hints();
 
     let pkg_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
@@ -50,16 +80,13 @@ fn format_build_version(
 }
 
 fn emit_git_rerun_hints() {
-    let Some(git_dir) = git_stdout(&["rev-parse", "--git-dir"]).map(PathBuf::from) else {
+    let Some(git_dir) = git_path(&["rev-parse", "--git-dir"]) else {
         return;
     };
-    let git_dir = if git_dir.is_absolute() {
-        git_dir
-    } else if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
-        PathBuf::from(manifest_dir).join(git_dir)
-    } else {
-        git_dir
-    };
+    // Linked worktrees keep HEAD per worktree but share refs and `packed-refs`
+    // through the common dir.
+    let common_dir =
+        git_path(&["rev-parse", "--git-common-dir"]).unwrap_or_else(|| git_dir.clone());
 
     let head = git_dir.join("HEAD");
     if head.exists() {
@@ -67,16 +94,21 @@ fn emit_git_rerun_hints() {
         if let Ok(head_contents) = std::fs::read_to_string(&head)
             && let Some(ref_path) = head_contents.trim().strip_prefix("ref: ")
         {
-            let target = git_dir.join(ref_path.trim());
-            if target.exists() {
-                println!("cargo:rerun-if-changed={}", target.display());
+            let ref_path = ref_path.trim();
+            for root in [&git_dir, &common_dir] {
+                let target = root.join(ref_path);
+                if target.exists() {
+                    println!("cargo:rerun-if-changed={}", target.display());
+                }
             }
         }
     }
 
-    let index = git_dir.join("index");
-    if index.exists() {
-        println!("cargo:rerun-if-changed={}", index.display());
+    // A ref that is packed lives in `packed-refs`; committing updates that file
+    // instead of creating the loose ref, so it is an input as well.
+    let packed = common_dir.join("packed-refs");
+    if packed.exists() {
+        println!("cargo:rerun-if-changed={}", packed.display());
     }
 }
 
@@ -90,13 +122,28 @@ fn resolve_git_info() -> (Option<String>, bool) {
     (sha, dirty)
 }
 
-fn git_stdout(args: &[&str]) -> Option<String> {
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").ok();
-    let mut cmd = Command::new("git");
-    if let Some(dir) = manifest_dir.as_deref() {
-        cmd.current_dir(Path::new(dir));
+/// Resolve a git-relative path against this package's directory.
+fn git_path(args: &[&str]) -> Option<PathBuf> {
+    let path = PathBuf::from(git_stdout(args)?);
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        Some(manifest_dir()?.join(path))
     }
-    let output = cmd.args(args).output().ok()?;
+}
+
+fn manifest_dir() -> Option<PathBuf> {
+    std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from)
+}
+
+fn git_stdout(args: &[&str]) -> Option<String> {
+    let mut cmd = Command::new("git");
+    if let Some(dir) = manifest_dir() {
+        cmd.current_dir(dir);
+    }
+    // Read-only git: never take the index lock or rewrite `.git/index`.
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").args(args);
+    let output = cmd.output().ok()?;
     if !output.status.success() {
         return None;
     }

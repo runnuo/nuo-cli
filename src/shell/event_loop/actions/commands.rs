@@ -18,7 +18,7 @@ use nuo_view::composer_attachments;
 use nuo_view::model::document::{DeliveryStatus, TranscriptMessage};
 use nuo_view::model::selection::SelectionState;
 
-use super::super::runtime::{UiRuntime, now_epoch_ms};
+use super::super::runtime::now_epoch_ms;
 use super::super::sync::show_local_toast;
 use super::super::transcript::{extract_selection_text, resolve_focused_mut};
 use super::ActionFlow;
@@ -37,12 +37,7 @@ pub(in crate::shell::event_loop) fn split_command_word(cmd: &str) -> (&str, &str
 }
 
 /// Loop stage (input dispatch): the `SendChat` arm of the action match.
-pub(crate) async fn handle_send_chat(
-    app: &mut App,
-    runtime: &UiRuntime,
-    viewed_session_id: &str,
-    text: String,
-) {
+pub(crate) async fn handle_send_chat(app: &mut App, viewed_session_id: &str, text: String) {
     // Note: history-search selection no longer flows through
     // here — Enter in `Modal::HistorySearch` emits the dedicated
     // `HistoryInsert` action so the chosen entry lands in the
@@ -192,7 +187,6 @@ pub(crate) async fn handle_send_chat(
             // so the model never receives a phantom
             // `[Image #N …]` it cannot see.
             let expanded = composer_attachments::strip_orphan_image_chips(&expanded, images.len());
-            runtime.is_responding.store(true, Ordering::SeqCst);
             // A new dispatch opens a new attempt window: `Queued` is not
             // the transport-wait phase, so this also retires any setback
             // clause left over from an earlier round.
@@ -300,9 +294,6 @@ pub(crate) async fn handle_send_slash(
     // transcript's optimistic-row machinery, which describes server acts.
     if cmd_name == "restart" {
         app.record_input_history(cmd.clone(), Vec::new(), Vec::new());
-        app.surfaces
-            .bench
-            .sync(app.surfaces.surfaces.thread_signature());
         app.link.restart_requested = true;
         app.link.should_quit.store(true, Ordering::SeqCst);
         return ActionFlow::Handled;
@@ -344,24 +335,14 @@ pub(crate) async fn handle_send_slash(
     ActionFlow::Handled
 }
 
-pub(crate) async fn handle_send_steer(
-    app: &mut App,
-    runtime: &UiRuntime,
-    viewed_session_id: &str,
-    text: String,
-) {
+pub(crate) async fn handle_send_steer(app: &mut App, viewed_session_id: &str, text: String) {
     app.composer.composer_send_mode = crate::shell::app::ComposerSendMode::Steer;
-    handle_send_chat(app, runtime, viewed_session_id, text).await;
+    handle_send_chat(app, viewed_session_id, text).await;
 }
 
-pub(super) async fn handle_queue_follow_up(
-    app: &mut App,
-    runtime: &UiRuntime,
-    viewed_session_id: &str,
-    text: String,
-) {
+pub(super) async fn handle_queue_follow_up(app: &mut App, viewed_session_id: &str, text: String) {
     app.composer.composer_send_mode = crate::shell::app::ComposerSendMode::FollowUp;
-    handle_send_chat(app, runtime, viewed_session_id, text).await;
+    handle_send_chat(app, viewed_session_id, text).await;
 }
 
 /// Loop stage (input dispatch): the `CtrlC` arm of the action match (copy
@@ -397,6 +378,7 @@ pub(crate) fn handle_ctrl_c(
             d.query.clear();
             d.index = 0;
             d.follow = true;
+            d.preview.reanchor();
         } else {
             app.dismiss_surface();
         }
@@ -559,25 +541,16 @@ pub(crate) fn handle_esc_interrupt(app: &mut App, target: InterruptTarget) -> bo
 }
 
 /// Shared input dispatch: handles the double-Esc interrupt confirmation and
-/// immediately updates both `App` and `UiRuntime` state without latency.
-pub(crate) async fn handle_esc_interrupt_with_runtime(
-    app: &mut App,
-    runtime: &UiRuntime,
-    target: InterruptTarget,
-) {
+/// settles the interrupted round immediately, without waiting for the server.
+pub(crate) fn handle_esc_interrupt_and_settle(app: &mut App, target: InterruptTarget) {
     if !handle_esc_interrupt(app, target) {
         return;
     }
     // The scene-scoped subagent interrupt leaves the primary runtime running:
-    // only the chat paths clear the global responding flag and reset
-    // the viewed transcript's in-flight prompt row.
+    // only the chat paths reset the viewed transcript's in-flight prompt row.
     if matches!(target, InterruptTarget::Subagent) {
         return;
     }
-    runtime.is_responding.store(
-        app.threads.any_responding() || !app.session.running_sessions.is_empty(),
-        Ordering::SeqCst,
-    );
     // The round is being stopped: no request is in flight any more, so the
     // transport-setback clause goes with the phase.
     app.set_phase(None);

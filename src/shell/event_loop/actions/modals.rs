@@ -8,10 +8,25 @@ use std::sync::atomic::Ordering;
 
 use nuo_protocol::AgentRequest;
 
+use crate::CustomField;
 use crate::shell::App;
+use crate::shell::app::notice_catalog::ClientTopic;
 use crate::shell::surfaces::{DialogKind, SceneKind, SheetKind};
 
 use super::ActionFlow;
+
+fn invalid_connection_field(app: &mut App, field: CustomField, message: &str) {
+    if let Some(index) = app
+        .provider_editor
+        .custom_fields
+        .iter()
+        .position(|f| *f == field)
+    {
+        app.provider_editor.custom_field = index as u8;
+    }
+    app.load_custom_field();
+    app.record_local_fault(ClientTopic::Models, message);
+}
 
 /// Loop stage (input dispatch): the `SubmitCustomProvider` arm.
 #[allow(clippy::expect_used)] // The editor only exposes registered protocol choices.
@@ -31,153 +46,164 @@ pub(crate) fn handle_submit_custom_provider(app: &mut App) {
             .expect("provider editor must carry a registered wire protocol");
         let base_url = app.provider_editor.custom_base_url.trim().to_string();
         let api_key = nuo_protocol::SecretString::from(app.provider_editor.custom_token.trim());
+        if name.is_empty() {
+            return invalid_connection_field(app, CustomField::Name, "Enter a connection name.");
+        }
+        if app
+            .provider_editor
+            .custom_fields
+            .contains(&CustomField::BaseUrl)
+            && base_url.is_empty()
+        {
+            return invalid_connection_field(app, CustomField::BaseUrl, "Enter a base URL.");
+        }
         if let Some(key) = app.provider_editor.custom_edit_id.clone() {
-            // Edit mode: update meta (models stay managed in
-            // the Models picker). A name is still required.
-            // effort/thinking are no longer
-            // provider-level.
-            if name.is_empty() {
-                app.load_custom_field();
-            } else {
-                // The connection's identity is its `name` (INV-3).
-                // A changed Name is the separate atomic `RenameConnection`
-                // transaction; the metadata edit itself stays keyed by the
-                // current name.
-                let provider = app
-                    .provider_editor
-                    .custom_provider_id
-                    .clone()
-                    .or_else(|| {
-                        app.surfaces
-                            .provider_picker
-                            .rows
-                            .iter()
-                            .find(|r| r.id == key)
-                            .map(|r| r.provider.clone())
-                    })
-                    .unwrap_or_default();
-                let is_custom = provider == nuo_view::providers::CUSTOM_TEMPLATE.id;
-                // Only a custom provider owns its wire/endpoint; a curated
-                // provider derives both from its spec.
-                let base_url = app
-                    .provider_editor
-                    .custom_fields
-                    .contains(&crate::CustomField::BaseUrl)
-                    .then(|| base_url.clone())
-                    .filter(|url| !url.is_empty());
-                if name != key {
-                    app.send_intent(AgentRequest::RenameConnection {
-                        from: key.clone(),
-                        to: name.clone(),
-                    });
-                }
-                if is_custom && let Some(url) = base_url {
-                    app.send_intent(AgentRequest::RegisterProvider {
-                        id: provider.clone(),
-                        label: Some(name.clone()),
-                        root_url: url,
-                        protocol: Some(protocol),
-                        user_agent: None,
-                        headers: None,
-                        catalog_format: None,
-                        dialect: None,
-                    });
-                }
-                app.send_intent(AgentRequest::EditConnection {
-                    name,
-                    provider,
-                    api_key,
-                    headers: None,
-                    budget: app.provider_editor.custom_budget.clone(),
-                    entitlement: None,
-                });
-                // Phase 3: the chain ends at chat. Pop the nav
-                // frame (the picker this editor was opened over) and hand
-                // the composer draft back from that view's per-view slot.
-                app.restore_chat_after_editor_chain();
-                app.provider_editor.custom_field = 0;
-                app.provider_editor.custom_edit_id = None;
-            }
-        } else {
-            // Create mode: the model list comes from the template's
-            // seeded models, or the single typed Model field when
-            // the template exposes one.
-            // new channels start with thinking off;
-            // reasoning is opted in per model from the Models
-            // picker.
-            let models: Vec<String> = if app
+            // The connection's identity is its `name` (INV-3).
+            // A changed Name is the separate atomic `RenameConnection`
+            // transaction; the metadata edit itself stays keyed by the
+            // current name.
+            let provider = app
+                .provider_editor
+                .custom_provider_id
+                .clone()
+                .or_else(|| {
+                    app.surfaces
+                        .provider_picker
+                        .rows
+                        .iter()
+                        .find(|r| r.id == key)
+                        .map(|r| r.provider.clone())
+                })
+                .unwrap_or_default();
+            let is_custom = provider == nuo_view::providers::CUSTOM_TEMPLATE.id;
+            // Only a custom provider owns its wire/endpoint; a curated
+            // provider derives both from its spec.
+            let base_url = app
                 .provider_editor
                 .custom_fields
-                .contains(&crate::CustomField::Model)
+                .contains(&crate::CustomField::BaseUrl)
+                .then(|| base_url.clone())
+                .filter(|url| !url.is_empty());
+            if name != key {
+                app.send_intent(AgentRequest::RenameConnection {
+                    from: key.clone(),
+                    to: name.clone(),
+                });
+            }
+            if is_custom && let Some(url) = base_url {
+                app.send_intent(AgentRequest::RegisterProvider {
+                    id: provider.clone(),
+                    label: Some(name.clone()),
+                    root_url: url,
+                    protocol: Some(protocol),
+                    user_agent: None,
+                    headers: None,
+                    catalog_format: None,
+                    dialect: None,
+                });
+            }
+            app.send_intent(AgentRequest::EditConnection {
+                name,
+                provider,
+                api_key,
+                headers: None,
+                budget: app.provider_editor.custom_budget.clone(),
+                entitlement: None,
+            });
+            // Phase 3: the chain ends at chat. Pop the nav
+            // frame (the picker this editor was opened over) and hand
+            // the composer draft back from that view's per-view slot.
+            app.restore_chat_after_editor_chain();
+            app.provider_editor.custom_field = 0;
+            app.provider_editor.custom_edit_id = None;
+        } else {
+            // Only a visible Model field requires input. Providers with a live
+            // catalog discover their first model after AddConnection.
+            let models = if app
+                .provider_editor
+                .custom_fields
+                .contains(&CustomField::Model)
             {
-                app.provider_editor
+                let ids: Vec<_> = app
+                    .provider_editor
                     .custom_model
                     .split(',')
-                    .map(|m| m.trim().to_string())
-                    .filter(|m| !m.is_empty())
-                    .collect()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if ids.is_empty() {
+                    return invalid_connection_field(
+                        app,
+                        CustomField::Model,
+                        "Enter at least one model ID.",
+                    );
+                }
+                ids
             } else {
                 app.provider_editor
                     .custom_models
                     .iter()
                     .map(|m| m.trim().to_string())
+                    .filter(|id| !id.is_empty())
                     .collect()
             };
-            let usable = models.iter().any(|m| !m.is_empty());
-            if name.is_empty() || !usable {
-                app.load_custom_field();
+            // The template's id IS the model provider id: the
+            // connection is created against that service surface. Only the
+            // `custom` provider takes a protocol/endpoint override; a
+            // curated provider owns its wire. The name is sent raw and
+            // trimmed — the server rejects a duplicate with a suggested
+            // alternative (surfaced as `AgentResponse::Error`) instead of
+            // the client silently suffixing it.
+            let provider = app
+                .provider_editor
+                .custom_provider_id
+                .take()
+                .unwrap_or_default();
+            let is_custom = provider == nuo_view::providers::CUSTOM_TEMPLATE.id;
+            let base_url = app
+                .provider_editor
+                .custom_fields
+                .contains(&crate::CustomField::BaseUrl)
+                .then(|| base_url.clone())
+                .filter(|url| !url.is_empty());
+            let provider_id = if is_custom {
+                let pid = format!("custom-{}", name.to_lowercase().replace(' ', "-"));
+                if let Some(url) = base_url {
+                    app.send_intent(AgentRequest::RegisterProvider {
+                        id: pid.clone(),
+                        label: Some(name.clone()),
+                        root_url: url,
+                        protocol: Some(protocol),
+                        user_agent: app.provider_editor.custom_user_agent.clone(),
+                        headers: None,
+                        catalog_format: None,
+                        dialect: None,
+                    });
+                }
+                pid
             } else {
-                // The template's id IS the model provider id: the
-                // connection is created against that service surface. Only the
-                // `custom` provider takes a protocol/endpoint override; a
-                // curated provider owns its wire. The name is sent raw and
-                // trimmed — the server rejects a duplicate with a suggested
-                // alternative (surfaced as `AgentResponse::Error`) instead of
-                // the client silently suffixing it.
-                let provider = app
-                    .provider_editor
-                    .custom_provider_id
-                    .take()
-                    .unwrap_or_default();
-                let is_custom = provider == nuo_view::providers::CUSTOM_TEMPLATE.id;
-                let base_url = app
-                    .provider_editor
-                    .custom_fields
-                    .contains(&crate::CustomField::BaseUrl)
-                    .then(|| base_url.clone())
-                    .filter(|url| !url.is_empty());
-                let provider_id = if is_custom {
-                    let pid = format!("custom-{}", name.to_lowercase().replace(' ', "-"));
-                    if let Some(url) = base_url {
-                        app.send_intent(AgentRequest::RegisterProvider {
-                            id: pid.clone(),
-                            label: Some(name.clone()),
-                            root_url: url,
-                            protocol: Some(protocol),
-                            user_agent: app.provider_editor.custom_user_agent.clone(),
-                            headers: None,
-                            catalog_format: None,
-                            dialect: None,
-                        });
-                    }
-                    pid
-                } else {
-                    provider
-                };
-                let auth = app.provider_editor.custom_auth.clone();
-                app.send_intent(AgentRequest::AddConnection {
-                    name,
-                    provider: provider_id,
-                    api_key,
-                    models,
-                    auth,
-                    headers: None,
-                    budget: app.provider_editor.custom_budget.clone(),
-                    entitlement: None,
-                });
-                app.restore_chat_after_editor_chain();
-                app.provider_editor.custom_field = 0;
-            }
+                provider
+            };
+            let auth = app.provider_editor.custom_auth.clone();
+            app.send_intent(AgentRequest::AddConnection {
+                name,
+                provider: provider_id,
+                api_key,
+                models,
+                auth,
+                headers: None,
+                budget: app.provider_editor.custom_budget.clone(),
+                entitlement: None,
+            });
+            app.restore_chat_after_editor_chain();
+            app.provider_editor.custom_field = 0;
+            super::show_local_toast(
+                app,
+                "Adding connection…",
+                false,
+                std::time::Duration::from_secs(2),
+            );
         }
     }
 }
@@ -345,63 +371,50 @@ pub(crate) fn handle_submit_model_editor(app: &mut App) -> ActionFlow {
         || app.provider_editor.editor_model_settings_only)
         && let Some(target) = app.provider_editor.editor_target.clone()
     {
-        if let Some(payload) = target.strip_prefix("web_credential:") {
-            let Some(expected_revision) = app
+        // An editor opened by a plugin settings page: `plugin_config:<plugin>:<field>`.
+        // A secret travels on the secret channel; a text field on the value
+        // channel, where an empty string clears the stored override.
+        if let Some(rest) = target.strip_prefix("plugin_config:") {
+            let Some((plugin, field_id)) = rest.split_once(':') else {
+                return ActionFlow::NextEvent;
+            };
+            let Some(view) = app
                 .surfaces
-                .websearch_config
-                .as_ref()
-                .map(|config| config.revision)
+                .plugin_configs
+                .iter()
+                .find(|view| view.plugin_id == plugin)
             else {
                 return ActionFlow::NextEvent;
             };
-            let mut parts = payload.splitn(2, ':');
-            let axis = match parts.next() {
-                Some("search") => nuo_protocol::WebProviderAxis::Search,
-                Some("reader") => nuo_protocol::WebProviderAxis::Reader,
-                _ => return ActionFlow::NextEvent,
-            };
-            let provider_id = parts.next().unwrap_or_default().to_string();
-            app.send_intent(AgentRequest::UpdateWebSearchConfig(Box::new(
-                nuo_protocol::WebConfigUpdate {
-                    expected_revision,
-                    credential: Some(nuo_protocol::WebCredentialUpdate {
-                        axis,
-                        provider_id,
-                        value: app.composer.input.trim().to_string(),
-                    }),
-                    ..Default::default()
-                },
-            )));
-            app.composer.input.clear();
-            app.set_cursor(0);
-            app.provider_editor.editor_target = None;
-            app.pop_transient_surface();
-            return ActionFlow::NextEvent;
-        }
-
-        // `web_endpoint:<provider>` — the one user-supplied endpoint slot. The
-        // target names the provider (so the sheet title is right), but the
-        // field itself is the single `searxng_url` slot `WebConfig` declares,
-        // which is why every such target writes the same field here. Matching
-        // the prefix rather than the literal `web_endpoint:searxng` keeps a
-        // second self-hosted provider from silently falling through to the
-        // connection-id branch below and creating a bogus connection.
-        if target.starts_with("web_endpoint:") {
-            let Some(expected_revision) = app
-                .surfaces
-                .websearch_config
-                .as_ref()
-                .map(|config| config.revision)
-            else {
+            let Some(field) = view.field(field_id) else {
                 return ActionFlow::NextEvent;
             };
-            app.send_intent(AgentRequest::UpdateWebSearchConfig(Box::new(
-                nuo_protocol::WebConfigUpdate {
+            let expected_revision = view.revision;
+            let value = app.composer.input.trim().to_string();
+            let update = if field.is_secret() {
+                nuo_protocol::PluginConfigUpdate {
+                    plugin_id: plugin.to_string(),
                     expected_revision,
-                    searxng_url: Some(app.composer.input.trim().to_string()),
-                    ..Default::default()
-                },
-            )));
+                    values: Default::default(),
+                    secrets: vec![nuo_protocol::PluginSecretUpdate {
+                        field: field_id.to_string(),
+                        value,
+                    }],
+                }
+            } else {
+                let stored = if value.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::String(value)
+                };
+                nuo_protocol::PluginConfigUpdate {
+                    plugin_id: plugin.to_string(),
+                    expected_revision,
+                    values: std::collections::BTreeMap::from([(field_id.to_string(), stored)]),
+                    secrets: Vec::new(),
+                }
+            };
+            app.send_intent(AgentRequest::UpdatePluginConfig(Box::new(update)));
             app.composer.input.clear();
             app.set_cursor(0);
             app.provider_editor.editor_target = None;
@@ -571,7 +584,7 @@ pub(crate) fn handle_close_modal(app: &mut App, _viewed_session_id: &str) {
 /// after the scene itself declined to navigate. Returns `true` when it handled
 /// the exit by quiting.
 pub(crate) fn quit_standalone_scene_at_startup(app: &mut App) -> bool {
-    let reason = match app.surfaces.startup_overlay {
+    let reason = match &app.surfaces.startup_overlay {
         crate::shell::StartupOverlay::Dashboard if app.current_scene() == SceneKind::Dashboard => {
             "startup_dashboard_cancelled"
         }
@@ -619,7 +632,7 @@ pub(crate) fn handle_modal_up(app: &mut App, viewed_session_id: &str) {
             }
             SceneKind::Settings => match app.surfaces.config_focus {
                 crate::shell::overlays::ConfigFocus::Categories => {
-                    let count = crate::shell::overlays::ConfigCategory::ALL.len();
+                    let count = app.settings_pages().len().max(1);
                     app.surfaces.config_category =
                         (app.surfaces.config_category + count - 1) % count;
                     app.surfaces.config_detail_index = 0;
@@ -627,14 +640,14 @@ pub(crate) fn handle_modal_up(app: &mut App, viewed_session_id: &str) {
                     app.surfaces.config_hover_index = None;
                 }
                 crate::shell::overlays::ConfigFocus::Detail => {
-                    let active_category = crate::shell::overlays::ConfigCategory::from_index(
-                        app.surfaces.config_category,
-                    );
-                    let count = active_category.detail_item_count(
-                        &app.surfaces.theme_files,
-                        app.surfaces.websearch_config.as_ref(),
-                        &app.surfaces.profile,
-                    );
+                    let count = app.active_settings_page().map_or(0, |page| {
+                        nuo_view::views::settings::detail_item_count(
+                            &page,
+                            &app.surfaces.theme_files,
+                            &app.surfaces.plugin_configs,
+                            &app.surfaces.profile,
+                        )
+                    });
                     if count > 0 {
                         app.surfaces.config_detail_index =
                             (app.surfaces.config_detail_index + count - 1) % count;
@@ -682,21 +695,21 @@ pub(crate) fn handle_modal_down(app: &mut App, viewed_session_id: &str) {
             }
             SceneKind::Settings => match app.surfaces.config_focus {
                 crate::shell::overlays::ConfigFocus::Categories => {
-                    let count = crate::shell::overlays::ConfigCategory::ALL.len();
+                    let count = app.settings_pages().len().max(1);
                     app.surfaces.config_category = (app.surfaces.config_category + 1) % count;
                     app.surfaces.config_detail_index = 0;
                     app.surfaces.config_detail_scroll = 0;
                     app.surfaces.config_hover_index = None;
                 }
                 crate::shell::overlays::ConfigFocus::Detail => {
-                    let active_category = crate::shell::overlays::ConfigCategory::from_index(
-                        app.surfaces.config_category,
-                    );
-                    let count = active_category.detail_item_count(
-                        &app.surfaces.theme_files,
-                        app.surfaces.websearch_config.as_ref(),
-                        &app.surfaces.profile,
-                    );
+                    let count = app.active_settings_page().map_or(0, |page| {
+                        nuo_view::views::settings::detail_item_count(
+                            &page,
+                            &app.surfaces.theme_files,
+                            &app.surfaces.plugin_configs,
+                            &app.surfaces.profile,
+                        )
+                    });
                     if count > 0 {
                         app.surfaces.config_detail_index =
                             (app.surfaces.config_detail_index + 1) % count;

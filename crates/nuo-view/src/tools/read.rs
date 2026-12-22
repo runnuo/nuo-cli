@@ -1,6 +1,6 @@
 //! Presenter for `read`.
 
-use super::{ResultKind, ToolPresenter, ToolView};
+use super::{ToolPresenter, ToolView};
 use nuo_ui_primitives::components::inline_layout::SemanticLine;
 use nuo_ui_primitives::components::path::PathView;
 
@@ -38,12 +38,6 @@ impl ToolPresenter for ReadPresenter {
 
     fn summary(&self, view: &ToolView) -> String {
         self.render_summary(view).to_plain_text()
-    }
-
-    /// `read` is polymorphic: the renderer must inspect the structured result
-    /// to choose code, listing, or the image placeholder.
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Auto
     }
 }
 

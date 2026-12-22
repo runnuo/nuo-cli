@@ -315,6 +315,7 @@ pub(crate) fn render_transcript_frame(
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,

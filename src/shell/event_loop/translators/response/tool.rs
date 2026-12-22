@@ -11,7 +11,7 @@ use super::{E, TranslatorState, TurnCtx};
 impl TranslatorState {
     /// Tool call lifecycle: announcement, argument stream, dispatch, preview,
     /// result, cancellation and output stream.
-    pub(super) async fn handle_tool_event(
+    pub(super) fn handle_tool_event(
         &mut self,
         session_id: String,
         event: RoundEvent,
@@ -32,8 +32,7 @@ impl TranslatorState {
                     event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Tool(
                         event_loop::tool_verb_for(&name),
                     ))),
-                )
-                .await;
+                );
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
                 let Some(context) = ctx.turn_context else {
@@ -52,8 +51,7 @@ impl TranslatorState {
                 if let Some((round, turn)) = position {
                     message = message.with_round(round).with_turn(turn);
                 }
-                self.transcript(&session_id, E::ToolStepUpsert { message })
-                    .await;
+                self.transcript(&session_id, E::ToolStepUpsert { message });
             }
             RoundEvent::ToolInputProgress {
                 id,
@@ -68,16 +66,14 @@ impl TranslatorState {
                         bytes,
                         arguments,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::ToolCallsRetracted { ids } => {
                 // The attempt that announced these calls died
                 // before dispatch. Drop the provisional rows;
                 // they never described a call, so a terminal
                 // "cancelled" row would be a lie.
-                self.transcript(&session_id, E::ToolCallsRetracted { ids })
-                    .await;
+                self.transcript(&session_id, E::ToolCallsRetracted { ids });
             }
             RoundEvent::ToolCall {
                 id,
@@ -89,8 +85,7 @@ impl TranslatorState {
                     event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Tool(
                         event_loop::tool_verb_for(&name),
                     ))),
-                )
-                .await;
+                );
 
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
@@ -115,8 +110,7 @@ impl TranslatorState {
                 if let Some((round, turn)) = position {
                     message = message.with_round(round).with_turn(turn);
                 }
-                self.transcript(&session_id, E::ToolStepUpsert { message })
-                    .await;
+                self.transcript(&session_id, E::ToolStepUpsert { message });
             }
             RoundEvent::ToolPreview { id, preview, .. } => {
                 // the preview arrives strictly after the
@@ -124,8 +118,7 @@ impl TranslatorState {
                 // dispatch id finds it. No phase change and no
                 // responding toggle: nothing is running yet, and the
                 // card simply gains its diff.
-                self.transcript(&session_id, E::ToolPreview { id, preview })
-                    .await;
+                self.transcript(&session_id, E::ToolPreview { id, preview });
             }
             RoundEvent::ToolResult {
                 id,
@@ -137,8 +130,7 @@ impl TranslatorState {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Preparing)),
-                )
-                .await;
+                );
                 let (provider, model) = self.attribution_for(&session_id);
                 let Some(context) = ctx.turn_context else {
                     return;
@@ -165,8 +157,7 @@ impl TranslatorState {
                         duration_ms,
                         fallback: Some(fallback),
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::ToolCancelled { id, .. } => {
                 // An in-flight call was aborted: flip it (and any
@@ -188,12 +179,10 @@ impl TranslatorState {
                         id,
                         fallback: Some(fallback),
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::ToolStream { id, stream } => {
-                self.transcript(&session_id, E::ToolStream { id, stream })
-                    .await;
+                self.transcript(&session_id, E::ToolStream { id, stream });
             }
             _ => {}
         }

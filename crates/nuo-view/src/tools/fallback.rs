@@ -6,7 +6,7 @@
 //! recognizable argument. The expanded body shows all arguments as `key: value`
 //! since the header can't spell them out.
 
-use super::{ArgLayout, ToolPresenter, ToolView};
+use super::{ToolPresenter, ToolView};
 
 pub struct FallbackPresenter;
 
@@ -25,10 +25,6 @@ impl ToolPresenter for FallbackPresenter {
             Some(value) => format!("{} {}", lead, value),
             None => lead,
         }
-    }
-
-    fn arg_layout(&self) -> ArgLayout {
-        ArgLayout::KeyValue
     }
 }
 

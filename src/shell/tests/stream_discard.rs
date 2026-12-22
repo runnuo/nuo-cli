@@ -252,3 +252,19 @@ fn wire_turn_zero_maps_to_the_first_transcript_turn() {
         TranscriptEdit::StreamDiscard { round: 2, turn: 1 }
     ));
 }
+
+#[test]
+fn live_reasoning_honors_default_and_keeps_user_toggle_until_finalize() {
+    let mut app = new_app_for_relay_tests();
+    app.session
+        .tui_config
+        .default_expanded
+        .insert(nuo_view::tui_config::THINKING_KEY.to_owned(), true);
+    apply_transcript_for(&mut app, None, reasoning("first"));
+    assert_eq!(app.threads.messages[0].reasoning_expanded(), Some(true));
+    app.threads.messages[0].pin_reasoning_expanded(false);
+    apply_transcript_for(&mut app, None, reasoning(" second"));
+    apply_transcript_for(&mut app, None, reasoning_finalize("first second"));
+    assert_eq!(rows(&app), ["first second"]);
+    assert_eq!(app.threads.messages[0].reasoning_expanded(), Some(false));
+}

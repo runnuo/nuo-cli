@@ -15,7 +15,7 @@ Commands:
   status [--watch|--json|--all|--diagnostic]
   status [--check|--info|--ping] [--remote ADDR] [--json]
   update [--check] [VERSION]       check or install a newer CLI image
-  init [DIR]                       scaffold project instructions and .agents/skills/
+  init [DIR]                       scaffold project instructions and .nuo/skills/
   completions <bash|zsh|fish>
   help [COMMAND]
 ```
@@ -25,12 +25,12 @@ Interactive-only entrypoints are also accepted (through the TUI parser):
 
 ### Project skills
 
-`nuo init [DIR]` creates `.agents/skills/example/SKILL.md` and preserves existing
-files. Add each project skill under `.agents/skills/<name>/SKILL.md`. This is
+`nuo init [DIR]` creates `.nuo/skills/example/SKILL.md` and preserves existing
+files. Add each project skill under `.nuo/skills/<name>/SKILL.md`. This is
 the only project directory scanned automatically.
 
-For existing projects, move skill folders from `.nuo/skills/` or `skills/`
-into `.agents/skills/`, resolving duplicate names before moving. Start a new
+For existing projects, move skill folders from `.agents/skills/` or `skills/`
+into `.nuo/skills/`, resolving duplicate names before moving. Start a new
 session and review the files before running `/trust skills`. Use `/skills` to
 check the catalog.
 
@@ -45,8 +45,8 @@ check the catalog.
 - `--resume` — resume the most recent matching thread
 - `--auto-approve` / `--unattended` — auto-approve tool permissions
 - `--no-confinement` — disable workspace filesystem confinement
-- `--project <PATH>` — operate on a specific project root
-- `--remote <ADDR>` / `--token <TOKEN>` — connect to an explicit remote server
+- `--project <PATH>` — operate on a specific project root on the target server (local launches resolve relative paths against local `cwd` and default to `cwd`; remote launches require an absolute path on the remote server and never fall back to local `cwd`)
+- `--remote <ADDR>` / `--token <TOKEN>` — connect to an explicit remote server (bare launch opens the remote Dashboard; pass `--project <REMOTE_PATH>`, `-t <ID>`, or `--new` to target a thread directly)
 - `--new` / `-n` — open a blank thread instead of restoring the desk
 - `-V, --version`, `-h, --help`
 
@@ -67,7 +67,8 @@ nuo status --info --remote wss://nuo.example.com
 ```
 
 Use `NUO_TOKEN` for remote probes. The check fails for an unreachable, incompatible,
-unready or storage-unhealthy instance. Inspect systemd with `nuo-server service status`.
+unready or storage-unhealthy instance. Inspect systemd with
+`systemctl --user status nuo-server.socket nuo-server.service`.
 
 ## Thread Management
 

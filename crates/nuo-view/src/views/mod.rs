@@ -6,6 +6,6 @@
 pub mod settings;
 
 pub use settings::{
-    ConfigCategory, ConfigFocus, ConfigRects, SettingsProps, build_websearch_provider_dropdown,
-    build_websearch_reader_dropdown, draw_settings_view,
+    ConfigFocus, ConfigRects, SettingsCategory, SettingsCategoryId, SettingsProps,
+    detail_item_count, draw_settings_view, resolve_category, settings_categories,
 };

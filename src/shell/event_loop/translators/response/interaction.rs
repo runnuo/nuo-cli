@@ -7,7 +7,7 @@ use super::{E, M, TranslatorState};
 
 impl TranslatorState {
     /// Human-in-the-loop requests and nested subagent events.
-    pub(super) async fn handle_interaction_event(&mut self, session_id: String, event: RoundEvent) {
+    pub(super) fn handle_interaction_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::SubagentStep {
                 parent_call_id,
@@ -19,38 +19,32 @@ impl TranslatorState {
                 // for down-routing into the child.
                 match &event {
                     nuo_protocol::SubagentEvent::PermissionRequest(req) => {
-                        self.mutations
-                            .send(M::QueuePermission {
-                                thread_id: session_id.clone(),
-                                request: req.clone(),
-                                parent_call_id: Some(parent_call_id.clone()),
-                            })
-                            .await;
+                        self.emit(M::QueuePermission {
+                            thread_id: session_id.clone(),
+                            request: req.clone(),
+                            parent_call_id: Some(parent_call_id.clone()),
+                        });
 
                         self.chrome(
                             &session_id,
                             crate::shell::event_loop::mutations::ChromeEdit::ActivityFolded(
                                 Phase::AwaitingUser,
                             ),
-                        )
-                        .await;
+                        );
                     }
                     nuo_protocol::SubagentEvent::UserQuestionRequest(req) => {
-                        self.mutations
-                            .send(M::QueueQuestion {
-                                thread_id: session_id.clone(),
-                                request: req.clone(),
-                                parent_call_id: Some(parent_call_id.clone()),
-                            })
-                            .await;
+                        self.emit(M::QueueQuestion {
+                            thread_id: session_id.clone(),
+                            request: req.clone(),
+                            parent_call_id: Some(parent_call_id.clone()),
+                        });
 
                         self.chrome(
                             &session_id,
                             crate::shell::event_loop::mutations::ChromeEdit::ActivityFolded(
                                 Phase::AwaitingUser,
                             ),
-                        )
-                        .await;
+                        );
                     }
                     _ => {}
                 }
@@ -60,61 +54,51 @@ impl TranslatorState {
                         parent_call_id,
                         event,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::PermissionRequest(request) => {
                 // Bound to the thread that asked: the sheet surfaces in that
                 // thread's tab, and a background thread's request marks its
                 // tab instead of taking the foreground ( `[INV-ASK-01]`).
-                self.mutations
-                    .send(M::QueuePermission {
-                        thread_id: session_id.clone(),
-                        request,
-                        parent_call_id: None,
-                    })
-                    .await;
+                self.emit(M::QueuePermission {
+                    thread_id: session_id.clone(),
+                    request,
+                    parent_call_id: None,
+                });
 
                 self.chrome(
                     &session_id,
                     crate::shell::event_loop::mutations::ChromeEdit::ActivityFolded(
                         Phase::AwaitingUser,
                     ),
-                )
-                .await;
+                );
             }
             RoundEvent::UserQuestionRequest(request) => {
-                self.mutations
-                    .send(M::QueueQuestion {
-                        thread_id: session_id.clone(),
-                        request,
-                        parent_call_id: None,
-                    })
-                    .await;
+                self.emit(M::QueueQuestion {
+                    thread_id: session_id.clone(),
+                    request,
+                    parent_call_id: None,
+                });
 
                 self.chrome(
                     &session_id,
                     crate::shell::event_loop::mutations::ChromeEdit::ActivityFolded(
                         Phase::AwaitingUser,
                     ),
-                )
-                .await;
+                );
             }
             RoundEvent::StdinRequest(request) => {
-                self.mutations
-                    .send(M::QueueInput {
-                        thread_id: session_id.clone(),
-                        request,
-                    })
-                    .await;
+                self.emit(M::QueueInput {
+                    thread_id: session_id.clone(),
+                    request,
+                });
 
                 self.chrome(
                     &session_id,
                     crate::shell::event_loop::mutations::ChromeEdit::ActivityFolded(
                         Phase::AwaitingUser,
                     ),
-                )
-                .await;
+                );
             }
             _ => {}
         }

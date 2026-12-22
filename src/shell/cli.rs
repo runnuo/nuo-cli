@@ -79,8 +79,7 @@ pub struct TuiCliArgs {
     pub headless: bool,
     /// `-t` / `--thread [id]`: attach to existing thread (picker if ID omitted).
     pub thread: Option<Option<String>>,
-    /// `-n` / `--new`: open a blank thread instead of restoring the desk
-    /// ( `[INV-CONT-07]`).
+    /// `-n` / `--new`: explicitly request a blank thread.
     pub new_thread: bool,
 }
 
@@ -489,7 +488,7 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
             out.push_str(
                 "It discovers the running Nuo server, or wakes a supervisor-owned local socket.\n",
             );
-            out.push_str("Server lifecycle and service management belong to `nuo-server`.\n");
+            out.push_str("Server deployment and process lifecycle belong to the server installation scripts and your service supervisor.\n");
         }
         Some(topic) => {
             let spec = resolve(topic)?;

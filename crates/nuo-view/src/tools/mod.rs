@@ -1,18 +1,9 @@
-//! Per-tool presentation registry.
+//! Per-tool metadata registry: collapsed summary text and disclosure policy.
 //!
-//! Each tool maps to a `ToolPresenter` (defined below) that owns how that tool
-//! looks in the transcript: the one-line collapsed summary and the declarative
-//! classifications that drive its expanded body. This collapses the per-tool
-//! `match name { … }` branches that were previously scattered across
-//! `document.rs` (`argument_summary`) and `step/renderers.rs` (result
-//! rendering) into one place — adding a tool means adding a file and one
-//! registry arm.
-//!
-//! Each presenter owns a collapsed `summary` and declarative `result_kind` /
-//! `arg_layout` classifications that drive the expanded body
-//! (`step/renderers.rs` owns the drawing primitives; this module owns the
-//! per-tool decisions). `document.rs` and `step/renderers.rs` call the
-//! `*_for` entry points below instead of matching on tool names.
+//! Expanded-body rendering is **data-driven** ([`result_kind`]): the structured
+//! tool result (or declarative `UiView`) selects the renderer, never the tool
+//! name. Presenters here only own the one-line collapsed summary and the
+//! default expanded state — metadata the client needs before/around the result.
 //!
 //! [`TOOL_COMPONENTS`] is also the single source of truth for the Settings →
 //! Components pane.
@@ -37,9 +28,38 @@ pub use streaming::parse_streaming_arguments;
 
 use graticule_canvas::Color;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::{OnceLock, RwLock};
 
 use super::Theme;
 use crate::model::document::ToolStepStatus;
+use nuo_protocol::ToolOutput;
+use nuo_ui_view::ToolDisplaySpec;
+
+static DECLARED_TOOL_DISPLAY: OnceLock<RwLock<BTreeMap<String, ToolDisplaySpec>>> = OnceLock::new();
+
+fn declared_display_store() -> &'static RwLock<BTreeMap<String, ToolDisplaySpec>> {
+    DECLARED_TOOL_DISPLAY.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+/// Replace the server-declared tool presentation catalog (populated from
+/// `ThreadSnapshot::tool_display`).
+pub fn set_declared_tool_display(map: BTreeMap<String, ToolDisplaySpec>) {
+    if let Ok(mut guard) = declared_display_store().write() {
+        *guard = map;
+    }
+}
+
+/// Look up server-declared [`ToolDisplaySpec`] for `name` (handling optional
+/// `namespace:tool` prefixes).
+pub fn declared_tool_display(name: &str) -> Option<ToolDisplaySpec> {
+    let guard = declared_display_store().read().ok()?;
+    if let Some(spec) = guard.get(name) {
+        return Some(spec.clone());
+    }
+    name.split_once(':')
+        .and_then(|(_, base)| guard.get(base).cloned())
+}
 
 /// Resolved run state of a tool step. The model-side source of truth is
 /// [`ToolStepStatus`]; this is its presentation classification. Kept separate
@@ -116,59 +136,44 @@ impl ToolStatus {
     }
 }
 
-/// How a tool's result output is rendered in the expanded step body. The
-/// drawing primitives live in `step/renderers.rs`; presenters only declare
-/// which one applies, so the per-tool dispatch lives in one place (the registry).
+/// Which content renderer an expanded tool-step body uses. Derived purely
+/// from the structured result payload — never from the tool's name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ResultKind {
-    /// Line-numbered code block (default / unknown tools, `read` text).
+    /// Line-numbered code block (default / unknown / prose results).
     Code,
-    /// Dispatch on the structured [`nuo_protocol::ToolOutput`] variant. Used by
-    /// capabilities whose one tool can return more than one shape (`read`:
-    /// code, listing, or an image placeholder).
-    Auto,
     /// Directory or file-search listing.
     Listing,
     /// `path:line:match` search-result rendering.
     Matches,
-    /// A binary image result. The terminal may not support inline graphics, so
-    /// the card names the MIME type, byte size, and why the bytes are not
-    /// painted as text.
+    /// A binary image result.
     Image,
-    /// Shell output with `$ command` framing and exit/section markers.
+    /// Shell output with `$ command` framing, folding, and outcome footers.
     Command,
-    /// A red/green line diff derived from a structured patch result. Legacy
-    /// restored sessions may fall back to the original tool arguments.
+    /// A red/green line diff derived from a structured patch.
     Diff,
-    /// An interactive checklist (todo / task list) with [✓], [•], [☐], [✕] status glyphs.
-    Checklist,
-    /// Interactive search result cards with domain pills and clickable URLs.
+    /// Search result cards with domain pills and clickable URLs.
     WebSearch,
-    /// Article reader view for web pages, rendering clean markdown prose without code gutters.
+    /// Article reader view for web pages.
     WebArticle,
-    /// An `ask_user` clarifying-question request resolved to a question→answer
-    /// list. Unlike the code-style default, the body is driven by the call's
-    /// `arguments` (the question headers, texts, option counts, and
-    /// multi-select flags) paired with the recorded selection from the result
-    /// text — so the questions stay traceable after the answer lands instead of
-    /// collapsing into a bare JSON array.
-    Questions,
 }
 
-/// How a tool's arguments are rendered in the expanded step body.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ArgLayout {
-    /// No arguments section — the header summary already captures the inputs
-    /// (the default for tools whose summary names their key argument, e.g.
-    /// `Read path`, `Search "query" in path`). Edit/write also use this: the path
-    /// is in the header and the content is in the diff.
-    None,
-    /// A single wrapped command string, shown under an `Arguments`
-    /// label without the `key:` prefix.
-    Command,
-    /// Flat `key: value` lines. Used for unknown / MCP tools whose generic
-    /// header doesn't spell out the arguments.
-    KeyValue,
+/// Classify a structured result into the renderer that owns it.
+///
+/// Tool-agnostic by construction: a third-party plugin returning `Patch`,
+/// `Code`, `Listing`, `Matches`, `WebSearch`, `WebArticle`, `Image` or
+/// `Shell` gets the same first-class renderer as a built-in tool.
+pub fn result_kind(structured: Option<&ToolOutput>) -> ResultKind {
+    match structured {
+        Some(ToolOutput::Shell { .. }) | Some(ToolOutput::View { .. }) => ResultKind::Command,
+        Some(ToolOutput::Patch { .. }) => ResultKind::Diff,
+        Some(ToolOutput::Listing { .. }) => ResultKind::Listing,
+        Some(ToolOutput::Matches { .. }) => ResultKind::Matches,
+        Some(ToolOutput::Image { .. }) => ResultKind::Image,
+        Some(ToolOutput::WebSearch { .. }) => ResultKind::WebSearch,
+        Some(ToolOutput::WebArticle { .. }) => ResultKind::WebArticle,
+        Some(ToolOutput::Code { .. }) | None | Some(_) => ResultKind::Code,
+    }
 }
 
 use nuo_ui_primitives::components::inline_layout::SemanticLine;
@@ -202,9 +207,11 @@ impl ToolView<'_> {
     }
 }
 
-/// How a single tool renders in the transcript. Stateless: implementors are
-/// zero-sized unit structs resolved via [`presenter_for`] and referenced from
-/// the [`TOOL_COMPONENTS`] table, hence the `Sync` bound.
+/// Collapsed-header metadata for a tool: the one-line summary and default
+/// disclosure. Presenters never choose the expanded-body renderer (that is
+/// derived from structured result data by [`result_kind`]). Stateless unit
+/// structs resolved via [`presenter_for`] and referenced from
+/// [`TOOL_COMPONENTS`], hence the `Sync` bound.
 pub trait ToolPresenter: Sync {
     /// One-line, human-readable summary for the collapsed header. The registry
     /// truncates the result to the header budget, so implementors only need to
@@ -215,16 +222,6 @@ pub trait ToolPresenter: Sync {
     /// the physical terminal viewport width.
     fn render_summary<'a>(&self, view: &'a ToolView) -> SemanticLine<'a> {
         SemanticLine::plain(self.summary(view))
-    }
-
-    /// Which result renderer the expanded body uses for this tool's output.
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Code
-    }
-
-    /// How the expanded body renders this tool's arguments.
-    fn arg_layout(&self) -> ArgLayout {
-        ArgLayout::None
     }
 
     /// Whether a freshly created (or restored) step of this tool spawns
@@ -289,6 +286,10 @@ pub struct ToolComponent {
     /// and `toggle_expanded` returned `false` for it: three separate lies about
     /// one switch.
     pub has_inline_body: bool,
+    /// Whether an expanded body with no explicit `UiView` spells its call
+    /// arguments as `key: value` rows (MCP/dynamic tools whose header does not
+    /// name their inputs).
+    pub show_arguments: bool,
 }
 
 impl std::fmt::Debug for ToolComponent {
@@ -351,6 +352,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         members: &[("execute_command", &execute_command::ExecuteCommandPresenter)],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "diff",
@@ -365,6 +367,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         ],
         expanded_by_default: true,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "read",
@@ -373,6 +376,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         members: &[("read", &read::ReadPresenter)],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "search",
@@ -384,6 +388,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         ],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "web_article",
@@ -392,6 +397,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         members: &[("read_url", &web::WebReaderPresenter)],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "web_search",
@@ -400,6 +406,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         members: &[("search_web", &web::WebSearchPresenter)],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "todo",
@@ -413,6 +420,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         ],
         expanded_by_default: true,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "subagent",
@@ -424,6 +432,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         ],
         expanded_by_default: false,
         has_inline_body: false,
+        show_arguments: false,
     },
     ToolComponent {
         id: "ask_user",
@@ -432,6 +441,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         members: &[("ask_user", &ask_user::AskUserPresenter)],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: false,
     },
     ToolComponent {
         id: "mcp",
@@ -440,6 +450,7 @@ pub static TOOL_COMPONENTS: &[ToolComponent] = &[
         members: &[("mcp", &mcp::McpPresenter)],
         expanded_by_default: false,
         has_inline_body: true,
+        show_arguments: true,
     },
 ];
 
@@ -550,24 +561,48 @@ pub fn semantic_summary_for(
         };
     let line = match parsed {
         Some(ref obj) => {
-            let view = ToolView {
-                name,
-                args: obj,
-                profile,
-                workspace_root,
-            };
-            presenter_for(name).render_summary(&view).into_owned()
-        }
-        None => {
-            if arguments.trim().is_empty() {
-                let empty = serde_json::Map::new();
+            if component_for(name).is_none()
+                && let Some(spec) = declared_tool_display(name)
+            {
+                let rendered = spec.format_summary(
+                    name,
+                    |key| {
+                        obj.get(key).and_then(|v| match v {
+                            Value::String(s) => Some(s.clone()),
+                            Value::Number(n) => Some(n.to_string()),
+                            Value::Bool(b) => Some(b.to_string()),
+                            _ => None,
+                        })
+                    },
+                    workspace_root,
+                );
+                SemanticLine::plain(rendered)
+            } else {
                 let view = ToolView {
                     name,
-                    args: &empty,
+                    args: obj,
                     profile,
                     workspace_root,
                 };
                 presenter_for(name).render_summary(&view).into_owned()
+            }
+        }
+        None => {
+            if arguments.trim().is_empty() {
+                if component_for(name).is_none()
+                    && let Some(spec) = declared_tool_display(name)
+                {
+                    SemanticLine::plain(spec.format_summary(name, |_| None, workspace_root))
+                } else {
+                    let empty = serde_json::Map::new();
+                    let view = ToolView {
+                        name,
+                        args: &empty,
+                        profile,
+                        workspace_root,
+                    };
+                    presenter_for(name).render_summary(&view).into_owned()
+                }
             } else {
                 SemanticLine::plain(arguments.to_string())
             }
@@ -584,55 +619,6 @@ pub fn semantic_summary_for(
         SemanticLine::plain(fallback_head)
     } else {
         line
-    }
-}
-
-/// Build explicit renderable hunks from legacy tool arguments. Current
-/// completed edits use their structured Patch result instead; this path keeps
-/// restored sessions created before structured results were persisted usable.
-pub fn diff_hunks_for(name: &str, arguments: &str) -> Vec<DiffHunk> {
-    diff_hunks_for_with_offset(name, arguments, 0)
-}
-
-/// Build explicit renderable hunks from tool arguments with a specified line offset.
-pub fn diff_hunks_for_with_offset(
-    name: &str,
-    arguments: &str,
-    line_offset: usize,
-) -> Vec<DiffHunk> {
-    let map = if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(arguments) {
-        obj
-    } else {
-        parse_streaming_arguments(arguments)
-    };
-    if map.is_empty() {
-        return Vec::new();
-    }
-    let get_any = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| map.get(*k).and_then(Value::as_str))
-            .unwrap_or("")
-    };
-    let base = name.rsplit_once(':').map(|(_, b)| b).unwrap_or(name);
-    match base {
-        "edit_text" | "edit" | "edit_file" => {
-            let old = get_any(&["old_string", "old_str", "old_text", "old"]);
-            let new = get_any(&["new_string", "new_str", "new_text", "new"]);
-            if old.is_empty() && new.is_empty() {
-                Vec::new()
-            } else {
-                diff::line_diff_hunks(old, new, line_offset)
-            }
-        }
-        "write_file" | "write" => {
-            let content = get_any(&["content", "new_string", "text"]);
-            if content.is_empty() {
-                Vec::new()
-            } else {
-                diff::line_diff_hunks("", content, line_offset)
-            }
-        }
-        _ => Vec::new(),
     }
 }
 
@@ -705,13 +691,20 @@ mod tests {
     }
 
     #[test]
-    fn execute_command_summary_uses_comm_name() {
+    fn execute_command_summary_keeps_command_arguments() {
         assert_eq!(
             summary(
                 "execute_command",
                 serde_json::json!({"command": "cargo build\nmore"})
             ),
-            "Run cargo"
+            "Run cargo build"
+        );
+        assert_eq!(
+            summary(
+                "execute_command",
+                serde_json::json!({"command": "cargo test --all"})
+            ),
+            "Run cargo test --all"
         );
     }
 
@@ -737,7 +730,7 @@ mod tests {
                 "default_api:execute_command",
                 serde_json::json!({"command": "cargo test"})
             ),
-            "Run cargo"
+            "Run cargo test"
         );
         assert_eq!(
             summary("google:edit_text", serde_json::json!({"path": "foo.rs"})),
@@ -771,6 +764,33 @@ mod tests {
             summary("custom__foo__bar", serde_json::json!({"unknown": 1})),
             "custom / foo / bar"
         );
+    }
+
+    #[test]
+    fn declared_tool_display_formats_plugin_tools_without_hardcoding() {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "code_query".to_string(),
+            ToolDisplaySpec {
+                category: Some("code_query".into()),
+                verb: Some("Query".into()),
+                summary_template: Some("Code {mode} {path}".into()),
+                primary_arg: Some("path".into()),
+                default_expanded: false,
+                show_arguments: false,
+                has_inline_body: true,
+            },
+        );
+        set_declared_tool_display(map);
+        assert_eq!(
+            summary(
+                "code_query",
+                serde_json::json!({"mode": "outline", "path": "src/lib.rs"})
+            ),
+            "Code outline src/lib.rs"
+        );
+        assert_eq!(summary_for("code_query", "", None), "Query");
+        set_declared_tool_display(BTreeMap::new());
     }
 
     #[test]

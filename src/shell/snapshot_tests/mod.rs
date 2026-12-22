@@ -8,7 +8,7 @@
 //! Regenerate baselines after an intentional visual change:
 //!
 //! ```sh
-//! INSTA_UPDATE=always cargo test -p nuo --lib shell::snapshot_tests
+//! INSTA_UPDATE=always cargo test -p nuo-cli --lib shell::snapshot_tests
 //! ```
 #![cfg(test)]
 

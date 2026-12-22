@@ -8,12 +8,12 @@ use crate::shell::transcript::{
     transcript_messages_from_core,
 };
 
-use super::{E, M, TranslatorState};
+use super::{E, M, TranslateFacts, TranslatorState};
 
 impl TranslatorState {
     /// Session/thread lifecycle: a switch or hydration replaces the visible
     /// transcript and rebases every thread-scoped client projection.
-    pub(super) async fn handle_thread_hydration(&mut self, resp: AgentResponse) {
+    pub(super) fn handle_thread_hydration(&mut self, resp: AgentResponse) {
         match resp {
             AgentResponse::ThreadSubscribed { thread_id, phase } => {
                 let gen_entry = self
@@ -25,9 +25,7 @@ impl TranslatorState {
                     self.live_session = thread_id.clone();
                 }
                 let _ = self.thread_mut(&thread_id);
-                self.mutations
-                    .send(M::ThreadSubscribed { thread_id, phase })
-                    .await;
+                self.emit(M::ThreadSubscribed { thread_id, phase });
             }
             AgentResponse::ConversationCleared {
                 previous_id,
@@ -51,35 +49,27 @@ impl TranslatorState {
                     ts.reasoning_start = None;
                     ts.needs_round_rebase = false;
                 }
-                self.mutations
-                    .send(M::Transcript {
-                        thread_id: Some(session_id.clone()),
-                        edit: event_loop::mutations::TranscriptEdit::Clear,
-                    })
-                    .await;
-                self.mutations
-                    .send(M::SetRoundCount {
-                        thread_id: Some(session_id.clone()),
-                        round: 0,
-                    })
-                    .await;
-                self.mutations
-                    .send(M::ClearContextTokens {
-                        thread_id: Some(previous_id.clone()),
-                    })
-                    .await;
+                self.emit(M::Transcript {
+                    thread_id: Some(session_id.clone()),
+                    edit: event_loop::mutations::TranscriptEdit::Clear,
+                });
+                self.emit(M::SetRoundCount {
+                    thread_id: Some(session_id.clone()),
+                    round: 0,
+                });
+                self.emit(M::ClearContextTokens {
+                    thread_id: Some(previous_id.clone()),
+                });
                 // `/new` minted a fresh thread and switched to it: rebase
                 // **the tab that represented `previous_id`** — never "the
                 // active tab" ( `[INV-TAB-13]`). The two can differ
                 // whenever a thread switch raced this frame, and rebasing
                 // the wrong one manufactures a tab pointing at a thread
                 // that does not exist.
-                self.mutations
-                    .send(M::LiveSession {
-                        previous_id,
-                        next_id: session_id.clone(),
-                    })
-                    .await;
+                self.emit(M::LiveSession {
+                    previous_id,
+                    next_id: session_id.clone(),
+                });
                 self.live_session = session_id.clone();
             }
             AgentResponse::ConversationReplaced {
@@ -107,42 +97,35 @@ impl TranslatorState {
                     ts.reasoning_start = None;
                     ts.needs_round_rebase = true;
                 }
-                self.mutations.send(M::ClearSwitchingSession).await;
+                self.emit(M::ClearSwitchingSession);
                 let mut rebuilt = transcript_messages_from_core(messages, &self.tui_config);
                 rebuilt = merge_timeline_rows(
                     rebuilt,
                     transcript_commands_from_ledger(commands),
                     transcript_interrupts_from_records(round_interrupts),
                 );
-                self.mutations
-                    .send(M::Transcript {
-                        thread_id: Some(session_id.clone()),
-                        edit: event_loop::mutations::TranscriptEdit::ReplaceAll {
-                            messages: rebuilt,
-                        },
-                    })
-                    .await;
+                self.emit(M::Transcript {
+                    thread_id: Some(session_id.clone()),
+                    edit: event_loop::mutations::TranscriptEdit::ReplaceAll { messages: rebuilt },
+                });
                 // The model-window revision changed; do not reuse an API
                 // anchor from the previous thread/projection.
-                self.mutations
-                    .send(M::ClearContextTokens {
-                        thread_id: Some(previous_id.clone()),
-                    })
-                    .await;
+                self.emit(M::ClearContextTokens {
+                    thread_id: Some(previous_id.clone()),
+                });
                 // Track the new id so thread-scoped client state follows,
                 // and drop the previous thread's cached report. Addressed
                 // by `previous_id`, exactly as `ConversationCleared` is
                 // ( `[INV-TAB-13]`).
-                self.mutations
-                    .send(M::LiveSession {
-                        previous_id,
-                        next_id: session_id.clone(),
-                    })
-                    .await;
+                self.emit(M::LiveSession {
+                    previous_id,
+                    next_id: session_id.clone(),
+                });
                 self.live_session = session_id;
             }
             AgentResponse::ThreadSnapshot(snapshot) => {
                 nuo_protocol::pricing::set_declared_pricing(snapshot.pricing.clone());
+                nuo_view::tools::set_declared_tool_display(snapshot.tool_display.clone());
                 let sid = snapshot.thread_id.clone();
                 // a hydration frame names the session the
                 // buffer now holds. It cannot be a superseded one, and it
@@ -172,35 +155,25 @@ impl TranslatorState {
                     transcript_commands_from_ledger(snapshot.commands),
                     transcript_interrupts_from_records(snapshot.round_interrupts),
                 );
-                self.mutations
-                    .send(M::Transcript {
-                        thread_id: Some(sid.clone()),
-                        edit: event_loop::mutations::TranscriptEdit::ReplaceAll {
-                            messages: rebuilt,
-                        },
-                    })
-                    .await;
-                self.mutations
-                    .send(M::SetRoundCount {
-                        thread_id: Some(sid.clone()),
-                        round: snapshot.round_counter,
-                    })
-                    .await;
+                self.emit(M::Transcript {
+                    thread_id: Some(sid.clone()),
+                    edit: event_loop::mutations::TranscriptEdit::ReplaceAll { messages: rebuilt },
+                });
+                self.emit(M::SetRoundCount {
+                    thread_id: Some(sid.clone()),
+                    round: snapshot.round_counter,
+                });
                 if let Some(picker) = snapshot.provider_picker {
-                    self.mutations.send(M::ProviderPicker(picker)).await;
+                    self.emit(M::ProviderPicker(picker));
                 }
                 if let Some(keys) = snapshot.provider_keys {
-                    self.mutations
-                        .send(M::KeyStatus(keys.into_iter().collect()))
-                        .await;
+                    self.emit(M::KeyStatus(keys.into_iter().collect()));
                 }
                 if let Some(ct) = snapshot.context_tokens {
-                    self.mutations
-                        .send(M::ContextTokens {
-                            session_id: sid.clone(),
-                            snapshot: ct,
-                        })
-                        .await;
+                    self.emit(M::ContextTokens {
+                        session_id: sid.clone(),
+                        snapshot: ct,
+                    });
                 }
                 if let Some(harness) = snapshot.harness_state {
                     let running = !harness.loop_status.is_idle();
@@ -211,27 +184,22 @@ impl TranslatorState {
                             running,
                             can_retry: harness.retry_pending && !running,
                         },
-                    )
-                    .await;
-                    self.mutations
-                        .send(M::Harness {
-                            thread_id: Some(sid.clone()),
-                            snapshot: harness,
-                        })
-                        .await;
+                    );
+                    self.emit(M::Harness {
+                        thread_id: Some(sid.clone()),
+                        snapshot: harness,
+                    });
                 }
                 if let Some(catalog) = snapshot.command_catalog {
-                    self.mutations.send(M::CommandCatalog(catalog)).await;
+                    self.emit(M::CommandCatalog(catalog));
                 }
-                self.mutations
-                    .send(M::ProviderSwitched {
-                        thread_id: Some(sid),
-                        provider: snapshot.provider,
-                        model: snapshot.model,
-                        effort: snapshot.effort,
-                        thinking: snapshot.thinking,
-                    })
-                    .await;
+                self.emit(M::ProviderSwitched {
+                    thread_id: Some(sid),
+                    provider: snapshot.provider,
+                    model: snapshot.model,
+                    effort: snapshot.effort,
+                    thinking: snapshot.thinking,
+                });
             }
             _ => {}
         }
@@ -239,10 +207,14 @@ impl TranslatorState {
 
     /// Thread-scoped queries and metadata (history, tree/detail views, token
     /// and usage reports, completions, phases).
-    pub(super) async fn handle_thread_metadata(&mut self, resp: AgentResponse) {
+    pub(super) fn handle_thread_metadata(
+        &mut self,
+        resp: AgentResponse,
+        facts: &TranslateFacts<'_>,
+    ) {
         match resp {
             AgentResponse::InputHistory(rows) => {
-                self.mutations.send(M::InputHistory(rows)).await;
+                self.emit(M::InputHistory(rows));
             }
             // Dashboard Archivist search hits. The TUI's
             // Archivist pane lands in a later stage; for now the
@@ -252,20 +224,16 @@ impl TranslatorState {
                 tracing::debug!(count = hits.len(), "history search hits");
             }
             AgentResponse::ThreadsOverview(sessions) => {
-                self.mutations.send(M::SessionsOverview(sessions)).await;
+                self.emit(M::SessionsOverview(sessions));
             }
             AgentResponse::ThreadsExistence { missing_thread_ids } => {
-                self.mutations
-                    .send(M::ReconcileMissingDrafts(missing_thread_ids))
-                    .await;
+                self.emit(M::ReconcileMissingDrafts(missing_thread_ids));
             }
             AgentResponse::ThreadDeleted { thread_id } => {
-                self.mutations
-                    .send(M::ForgetDeletedThreadDraft(thread_id))
-                    .await;
+                self.emit(M::ForgetDeletedThreadDraft(thread_id));
             }
             AgentResponse::OpenThreadsPanel => {
-                self.mutations.send(M::OpenSessionsPanel).await;
+                self.emit(M::OpenSessionsPanel);
             }
             AgentResponse::ThreadTreeSnapshot {
                 thread_id: session_id,
@@ -274,17 +242,17 @@ impl TranslatorState {
                 // A tree query is thread-scoped: reject a reply that
                 // raced a primary-thread switch.
                 if self.live_session == session_id {
-                    self.mutations.send(M::SessionTree(tree)).await;
+                    self.emit(M::SessionTree(tree));
                 }
             }
             AgentResponse::OpenTreePanel => {
-                self.mutations.send(M::OpenTreePanel).await;
+                self.emit(M::OpenTreePanel);
             }
             AgentResponse::ThreadDetail(detail) => {
-                self.mutations.send(M::SessionDetail(detail)).await;
+                self.emit(M::SessionDetail(detail));
             }
             AgentResponse::ConnectionDetail(detail) => {
-                self.mutations.send(M::ConnectionDetail(detail)).await;
+                self.emit(M::ConnectionDetail(detail));
             }
             AgentResponse::TokenUsageReport {
                 thread_id: session_id,
@@ -294,22 +262,20 @@ impl TranslatorState {
                 // thread the frontend is viewing — a reply that raced a
                 // thread switch would populate the modal with the
                 // previous thread's rows.
-                let viewed = self.viewed_session_id.lock().await.clone();
-                if viewed.as_deref() == Some(session_id.as_str()) {
-                    self.mutations.send(M::TokenReport(Some(report))).await;
+                if facts.viewed_session_id == session_id {
+                    self.emit(M::TokenReport(Some(report)));
                 }
             }
             AgentResponse::UsageStatsReport { report } => {
                 // Thread-independent by design.
-                self.mutations.send(M::UsageStats(report)).await;
+                self.emit(M::UsageStats(report));
             }
             AgentResponse::ContextPlan { thread_id, plan } => {
                 // The plan is measured by one `Agent`, so it belongs to exactly
                 // one thread: a reply that raced a switch would populate this
                 // dialog with another thread's prompt.
-                let viewed = self.viewed_session_id.lock().await.clone();
-                if viewed.as_deref() == Some(thread_id.as_str()) {
-                    self.mutations.send(M::ContextPlan(plan)).await;
+                if facts.viewed_session_id == thread_id {
+                    self.emit(M::ContextPlan(plan));
                 }
             }
             AgentResponse::ComposerCompletions {
@@ -318,34 +284,30 @@ impl TranslatorState {
                 cursor,
                 items,
             } => {
-                self.mutations
-                    .send(M::CompletionSignal(
-                        event_loop::mutations::CompletionSignal {
-                            request_id,
-                            input: text,
-                            cursor,
-                            items,
-                        },
-                    ))
-                    .await;
+                self.emit(M::CompletionSignal(
+                    event_loop::mutations::CompletionSignal {
+                        request_id,
+                        input: text,
+                        cursor,
+                        items,
+                    },
+                ));
             }
             AgentResponse::ThreadContext(snapshot) => {
-                self.mutations.send(M::SessionContext(snapshot)).await;
+                self.emit(M::SessionContext(snapshot));
             }
             AgentResponse::ThreadPhase(update) => {
-                self.mutations
-                    .send(M::SessionPhase {
-                        thread_id: Some(update.thread_id),
-                        phase: update.phase,
-                    })
-                    .await;
+                self.emit(M::SessionPhase {
+                    thread_id: Some(update.thread_id),
+                    phase: update.phase,
+                });
             }
             _ => {}
         }
     }
 
     /// Harness snapshots and the posture toggles they mirror.
-    pub(super) async fn handle_harness_event(&mut self, session_id: String, event: RoundEvent) {
+    pub(super) fn handle_harness_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::HarnessState(snapshot) => {
                 {
@@ -364,8 +326,7 @@ impl TranslatorState {
                         running,
                         can_retry: snapshot.retry_pending && !running,
                     },
-                )
-                .await;
+                );
 
                 // The workspace-trust posture rides the harness snapshot into
                 // the applier, which reconciles it *per thread*: a review is a
@@ -376,7 +337,7 @@ impl TranslatorState {
                     // command component still Pending will
                     // never receive its reply on this pass
                     // mark Cancelled.
-                    self.transcript(&session_id, E::CancelPendingCommands).await;
+                    self.transcript(&session_id, E::CancelPendingCommands);
                 }
                 if !running && self.thread_mut(&session_id).needs_round_rebase {
                     // A session switch replaced the transcript
@@ -389,16 +350,13 @@ impl TranslatorState {
                         E::RebaseRounds {
                             round_counter: snapshot.round_counter,
                         },
-                    )
-                    .await;
+                    );
                     self.thread_mut(&session_id).needs_round_rebase = false;
                 }
-                self.mutations
-                    .send(M::Harness {
-                        thread_id: Some(session_id.clone()),
-                        snapshot: snapshot.clone(),
-                    })
-                    .await;
+                self.emit(M::Harness {
+                    thread_id: Some(session_id.clone()),
+                    snapshot: snapshot.clone(),
+                });
 
                 // A harness state change is always a round
                 // boundary. If the previous round ended
@@ -413,27 +371,22 @@ impl TranslatorState {
                 if !running {
                     self.thread_mut(&session_id).retry_progress = None;
                 }
-                self.transcript(&session_id, E::FinalizeOrphanedReasoning { duration_ms })
-                    .await;
+                self.transcript(&session_id, E::FinalizeOrphanedReasoning { duration_ms });
             }
             RoundEvent::TodosUpdated(_) => {}
             RoundEvent::UnattendedChanged(enabled) => {
                 self.thread_mut(&session_id).harness.unattended = enabled;
-                self.mutations
-                    .send(M::HarnessUnattended {
-                        thread_id: Some(session_id),
-                        enabled,
-                    })
-                    .await;
+                self.emit(M::HarnessUnattended {
+                    thread_id: Some(session_id),
+                    enabled,
+                });
             }
             RoundEvent::ConfinementChanged(confined) => {
                 self.thread_mut(&session_id).harness.confined = confined;
-                self.mutations
-                    .send(M::HarnessConfined {
-                        thread_id: Some(session_id),
-                        confined,
-                    })
-                    .await;
+                self.emit(M::HarnessConfined {
+                    thread_id: Some(session_id),
+                    confined,
+                });
             }
             _ => {}
         }

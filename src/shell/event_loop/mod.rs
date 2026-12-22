@@ -4,6 +4,7 @@ pub(crate) mod apply;
 pub(crate) mod apply_link;
 pub(crate) mod component_input;
 pub(crate) mod input_reader;
+pub(crate) mod link;
 pub(crate) mod mutations;
 pub(crate) mod render;
 pub(crate) mod runtime;
@@ -13,11 +14,12 @@ pub(crate) mod translators;
 
 #[cfg(test)]
 pub(crate) use actions::modal_page_step;
+pub(crate) use link::LinkTranslation;
 /// The transcript edit vocabulary is re-exported for the shell's event loop and
 /// for the test harness that drives it.
 #[cfg(test)]
 pub(crate) use mutations::TranscriptEdit;
-pub(crate) use mutations::{AppMutation, CompletionSignal};
+pub(crate) use mutations::{AppMutation, CompletionSignal, LoopInput};
 #[cfg(test)]
 pub(crate) use render::render_frame;
 pub(crate) use runtime::{UiRuntime, now_epoch_ms};
@@ -165,7 +167,8 @@ struct FrozenFrame<'a, W: io::Write> {
     runtime: &'a UiRuntime,
     session: &'a crate::shell::HookStartSource,
     input: &'a mut input_reader::InputSource,
-    mutation_rx: &'a mut mpsc::Receiver<AppMutation>,
+    link: &'a mut LinkTranslation,
+    mutation_rx: &'a mut mpsc::Receiver<LoopInput>,
     copy_rx: &'a mut mpsc::UnboundedReceiver<Result<clipboard::CopyOutcome, String>>,
     paste_rx: &'a mut mpsc::UnboundedReceiver<clipboard::ClipboardRead>,
     copy_tx: &'a mpsc::UnboundedSender<Result<clipboard::CopyOutcome, String>>,
@@ -178,10 +181,11 @@ struct FrozenFrame<'a, W: io::Write> {
 
 impl<W: io::Write> FrozenFrame<'_, W> {
     async fn run(self) -> io::Result<actions::ActionFlow> {
-        // Server-owned state stays current even while frozen.
-        while let Ok(mutation) = self.mutation_rx.try_recv() {
-            apply::apply(self.app, self.runtime, mutation);
-        }
+        // Server-owned state stays current even while frozen: out-of-loop
+        // inbox items (including a connection handoff) land first, then the
+        // connection's own streams are drained without waiting.
+        drain_control_inputs(self.app, self.link, self.mutation_rx);
+        self.link.drain_pending(self.app);
         // Clipboard results are user-originated; drop them rather than apply a
         // paste the user cannot see. The unbounded channels are drained each
         // pass so they cannot accumulate.
@@ -206,6 +210,9 @@ impl<W: io::Write> FrozenFrame<'_, W> {
                     frozen_batch.push(ev);
                 }
             }
+            // A server frame wakes the pass so the next one drains and applies
+            // it; the notice screen itself does not repaint for it.
+            _ = self.link.wait_one(self.app) => {}
             _ = self.runtime.dirty_notify.notified() => {}
             _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
         }
@@ -240,16 +247,35 @@ impl<W: io::Write> FrozenFrame<'_, W> {
     }
 }
 
+/// Drain the loop's out-of-loop inbox: mutations from producers that genuinely
+/// run outside the loop (supervisor link lifecycle, control-verb receipts,
+/// blocking tasks) and connection handoffs. FIFO order is preserved, so a
+/// `LinkEstablished` always lands before the handoff that follows it.
+fn drain_control_inputs(
+    app: &mut App,
+    link: &mut LinkTranslation,
+    mutation_rx: &mut mpsc::Receiver<LoopInput>,
+) -> bool {
+    let mut frame_dirty = false;
+    while let Ok(input) = mutation_rx.try_recv() {
+        match input {
+            LoopInput::Mutation(mutation) => frame_dirty |= apply::apply(app, mutation),
+            LoopInput::LinkHandoff(inputs) => frame_dirty |= link.install(app, inputs),
+        }
+    }
+    frame_dirty
+}
+
 /// Drain the background channels and the per-frame surface timers.
 ///
 /// Returns whether anything changed state that the next render must show.
-/// Ordering matters: clipboard feedback lands before translator mutations, and
-/// surface sync, toast expiry and drag motion run after the applier has written
-/// the frame's server-originated state.
+/// Ordering matters: clipboard feedback lands before the applier runs on the
+/// connection's frames, and surface sync, toast expiry and drag motion run
+/// after the applier has written the frame's server-originated state.
 fn drain_background_channels(
     app: &mut App,
-    runtime: &UiRuntime,
-    mutation_rx: &mut mpsc::Receiver<AppMutation>,
+    link: &mut LinkTranslation,
+    mutation_rx: &mut mpsc::Receiver<LoopInput>,
     copy_rx: &mut mpsc::UnboundedReceiver<Result<clipboard::CopyOutcome, String>>,
     paste_rx: &mut mpsc::UnboundedReceiver<clipboard::ClipboardRead>,
 ) -> bool {
@@ -265,16 +291,12 @@ fn drain_background_channels(
         frame_dirty = true;
     }
 
-    // M1: drain every pending translator mutation into `App`.
-    // The applier is the sole `App` writer for server-originated state;
-    // this pass runs before any reconciliation or render.
-    while let Ok(mutation) = mutation_rx.try_recv() {
-        if apply::apply(app, runtime, mutation) {
-            frame_dirty = true;
-        }
-    }
+    // Out-of-loop inbox, then the connection's own streams. The applier is the
+    // sole `App` writer; this pass runs before any reconciliation or render.
+    frame_dirty |= drain_control_inputs(app, link, mutation_rx);
+    frame_dirty |= link.drain_pending(app);
 
-    sync_request_surfaces(app, runtime);
+    sync_request_surfaces(app);
 
     if tick_toast_timers(app) {
         frame_dirty = true;
@@ -456,7 +478,8 @@ pub(crate) async fn run_app_loop(
     terminal: &mut Terminal<std::io::Stdout>,
     app: &mut App,
     runtime: UiRuntime,
-    mutation_rx: mpsc::Receiver<AppMutation>,
+    mut link: LinkTranslation,
+    mutation_rx: mpsc::Receiver<LoopInput>,
     session: crate::shell::HookStartSource,
     input: &mut input_reader::InputSource,
 ) -> io::Result<()> {
@@ -507,6 +530,7 @@ pub(crate) async fn run_app_loop(
                 runtime: &runtime,
                 session: &session,
                 input,
+                link: &mut link,
                 mutation_rx: &mut mutation_rx,
                 copy_rx: &mut copy_rx,
                 paste_rx: &mut paste_rx,
@@ -534,22 +558,21 @@ pub(crate) async fn run_app_loop(
         let mut frame_dirty = input_redraw_pending;
         input_redraw_pending = false;
 
-        if drain_background_channels(app, &runtime, &mut mutation_rx, &mut copy_rx, &mut paste_rx) {
+        if drain_background_channels(
+            app,
+            &mut link,
+            &mut mutation_rx,
+            &mut copy_rx,
+            &mut paste_rx,
+        ) {
             frame_dirty = true;
         }
 
-        let (displayed_transcript_changed, viewed_session_id) =
-            sync_transcripts_and_session(app, &runtime).await;
+        let (displayed_transcript_changed, viewed_session_id) = sync_transcripts_and_session(app);
 
-        // one comparison per frame catches every path that can change
-        // the desk — user tab actions, server-driven mounts, and retirement of
-        // a restored tab — without instrumenting each mutation site.
-        app.surfaces
-            .bench
-            .sync(app.surfaces.surfaces.thread_signature());
         crate::shell::update_task::poll_update(app);
 
-        let (open_sessions, open_tree) = consume_navigation_signals(app, &runtime);
+        let (open_sessions, open_tree) = consume_navigation_signals(app);
         if open_sessions {
             crate::shell::event_loop::actions::enter_panel(
                 app,
@@ -592,8 +615,14 @@ pub(crate) async fn run_app_loop(
         // transcript-layout estimate (with the scroll clamp that reads it)
         // describe a layout that is not on screen.
         let composer_active = app.current_scene().is_chat_pane() && !app.trust_review_open();
+        let history_preview =
+            app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch);
         let current_composer_height = if composer_active {
-            crate::shell::render::calculate_composer_height(viewport_rect, &app.composer.input)
+            crate::shell::render::calculate_composer_slot_height(
+                viewport_rect,
+                &app.composer.input,
+                history_preview,
+            )
         } else {
             0
         };
@@ -797,61 +826,100 @@ pub(crate) async fn run_app_loop(
         let poll_interval =
             next_poll_interval(app, animating, tab_live, carousel_active, frame_wait);
 
-        tokio::select! {
-            biased;
-            Some(first_event) = input.recv() => {
-                let mut batch = Vec::with_capacity(8);
-                batch.push(first_event);
-                while let Ok(ev) = input.try_recv() {
-                    batch.push(ev);
+        // Wait for the next wake.
+        //
+        // A coalescible stream delta inside the paint budget is translated and
+        // applied immediately but does *not* end the wait: the frame pass above
+        // already fixed the paint cadence (`STREAM_FRAME_INTERVAL`), and the
+        // `sleep` arm wakes the loop at that boundary. Anything else — an input
+        // event, a control frame, a closed stream, an inbox wakeup — ends the
+        // wait and re-runs the frame pass.
+        loop {
+            // A frame owed by a just-applied stream delta paints at the next
+            // budget boundary; without one, wait for the loop's own poll
+            // interval (toasts, animation, hysteresis).
+            let wait = if input_redraw_pending {
+                last_paint.map_or(std::time::Duration::from_millis(1), |last| {
+                    crate::shell::STREAM_FRAME_INTERVAL
+                        .saturating_sub(last.elapsed())
+                        .max(std::time::Duration::from_millis(1))
+                })
+            } else {
+                poll_interval
+            };
+            tokio::select! {
+                biased;
+                Some(first_event) = input.recv() => {
+                    let mut batch = Vec::with_capacity(8);
+                    batch.push(first_event);
+                    while let Ok(ev) = input.try_recv() {
+                        batch.push(ev);
+                    }
+                    let batch = coalesce_hover_events(batch);
+                    // A resize inside this batch may have shrunk the terminal
+                    // below the minimum. Re-evaluate and block the remaining
+                    // events so a single tick cannot mutate state behind a notice
+                    // that has not been painted yet.
+                    let mut frozen_now = false;
+                    for event in batch {
+                        if matches!(event, Event::Resize(..)) {
+                            terminal_resized = true;
+                            let (w, h) = terminal.size();
+                            frozen_now = nuo_ui_primitives::design::below_minimum(w, h);
+                        }
+                        if frozen_now && !frozen_event_passthrough(&event) {
+                            continue;
+                        }
+                        if abort_unconnected_link_if_requested(app, &event) {
+                            return Ok(());
+                        }
+                        let flow = process_one_event(
+                            &event,
+                            app,
+                            terminal,
+                            &runtime,
+                            &session,
+                            &viewed_session_id,
+                            &copy_tx,
+                            &copy_pending,
+                            &paste_tx,
+                            &mut input_redraw_pending,
+                        ).await?;
+                        if matches!(flow, actions::ActionFlow::Exit) {
+                            return Ok(());
+                        }
+                    }
+                    break;
                 }
-                let batch = coalesce_hover_events(batch);
-                // A resize inside this batch may have shrunk the terminal
-                // below the minimum. Re-evaluate and block the remaining
-                // events so a single tick cannot mutate state behind a notice
-                // that has not been painted yet.
-                let mut frozen_now = false;
-                for event in batch {
-                    if matches!(event, Event::Resize(..)) {
-                        terminal_resized = true;
-                        let (w, h) = terminal.size();
-                        frozen_now = nuo_ui_primitives::design::below_minimum(w, h);
-                    }
-                    if frozen_now && !frozen_event_passthrough(&event) {
-                        continue;
-                    }
-                    if abort_unconnected_link_if_requested(app, &event) {
-                        return Ok(());
-                    }
-                    let flow = process_one_event(
-                        &event,
-                        app,
-                        terminal,
-                        &runtime,
-                        &session,
-                        &viewed_session_id,
-                        &copy_tx,
-                        &copy_pending,
-                        &paste_tx,
-                        &mut input_redraw_pending,
-                    ).await?;
-                    if matches!(flow, actions::ActionFlow::Exit) {
-                        return Ok(());
+                wake = link.wait_one(app) => {
+                    // Every translated frame is a frame worth checking the paint
+                    // budget for (the old per-stream translators marked the loop
+                    // dirty for each frame they forwarded).
+                    input_redraw_pending = true;
+                    match wake {
+                        link::LinkWake::Stream
+                            if last_paint.is_some_and(|last| {
+                                last.elapsed() < crate::shell::STREAM_FRAME_INTERVAL
+                            }) => {}
+                        _ => break,
                     }
                 }
+                Some(copy_result) = copy_rx.recv() => {
+                    clipboard_ops::set_copy_feedback(app, copy_result);
+                    input_redraw_pending = true;
+                    break;
+                }
+                Some(read) = paste_rx.recv() => {
+                    clipboard_ops::apply_clipboard_paste(app, read);
+                    input_redraw_pending = true;
+                    break;
+                }
+                _ = runtime.dirty_notify.notified() => {
+                    input_redraw_pending = true;
+                    break;
+                }
+                _ = tokio::time::sleep(wait) => break,
             }
-            Some(copy_result) = copy_rx.recv() => {
-                clipboard_ops::set_copy_feedback(app, copy_result);
-                input_redraw_pending = true;
-            }
-            Some(read) = paste_rx.recv() => {
-                clipboard_ops::apply_clipboard_paste(app, read);
-                input_redraw_pending = true;
-            }
-            _ = runtime.dirty_notify.notified() => {
-                input_redraw_pending = true;
-            }
-            _ = tokio::time::sleep(poll_interval) => {}
         }
     }
 }
@@ -1045,6 +1113,9 @@ impl QuerySnapshots {
             d.index = 0;
             d.scroll = 0;
             d.follow = true;
+            // The result set was rebuilt from a new query: the next paint
+            // re-anchors the preview to the new first match (or the top).
+            d.preview.reanchor();
         }
         if let Some(before) = self.models
             && app.active_dialog() == Some(crate::shell::surfaces::DialogKind::Models)
@@ -1725,5 +1796,60 @@ mod hover_coalescing_tests {
             !input_redraw_pending,
             "hover over inert space with unchanged target must not dirty a frame"
         );
+    }
+}
+
+#[cfg(test)]
+mod link_handoff_tests {
+    //! The loop-inbox ordering contract of `[INV-SRVPHASE-09]`.
+    use super::*;
+    use crate::shell::app::state::ClientLinkPhase;
+    use crate::shell::client::ClientOutbound;
+    use crate::shell::event_loop::link::LinkInputs;
+
+    #[tokio::test]
+    async fn a_handoff_installs_before_the_first_frame_is_readable() {
+        let mut app = crate::shell::tests::new_app_for_relay_tests();
+        let mut link =
+            LinkTranslation::detached(Arc::new(nuo_view::tui_config::TuiConfig::default()));
+        let (tx, mut rx) = mpsc::channel::<LoopInput>(8);
+        let (req_tx, _req_rx) = mpsc::channel::<ClientOutbound>(8);
+        let (resp_tx, resp_rx) = mpsc::channel(8);
+        let (_monitor_tx, monitor_rx) = mpsc::channel(8);
+
+        // A frame is already buffered on the new connection before it is
+        // handed over.
+        resp_tx
+            .send(nuo_protocol::AgentResponse::OpenTreePanel)
+            .await
+            .unwrap();
+        tx.send(LoopInput::Mutation(AppMutation::LinkEstablished {
+            server_id: "srv".to_string(),
+            server_phase: nuo_protocol::ServerPhase::Ready,
+            persistence_health: None,
+            req_tx,
+        }))
+        .await
+        .unwrap();
+        tx.send(LoopInput::LinkHandoff(LinkInputs {
+            resp_rx,
+            monitor_rx,
+            link_event_rx: None,
+            link_lost: Arc::new(std::sync::Mutex::new(None)),
+        }))
+        .await
+        .unwrap();
+
+        // Draining the inbox installs the link, after `LinkEstablished`.
+        assert!(drain_control_inputs(&mut app, &mut link, &mut rx));
+        assert!(matches!(app.link.phase, ClientLinkPhase::Connected { .. }));
+        assert!(
+            !app.link.open_tree_signal,
+            "no frame may be read before the handoff is installed"
+        );
+
+        // Only then does the buffered frame become readable.
+        assert!(link.drain_pending(&mut app));
+        assert!(app.link.open_tree_signal);
     }
 }

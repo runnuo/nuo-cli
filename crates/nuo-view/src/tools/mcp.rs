@@ -1,6 +1,6 @@
 //! Model Context Protocol (MCP) tool presenter.
 
-use super::{ArgLayout, ResultKind, SemanticLine, ToolPresenter, ToolView};
+use super::{SemanticLine, ToolPresenter, ToolView};
 
 pub struct McpPresenter;
 
@@ -53,14 +53,6 @@ impl ToolPresenter for McpPresenter {
 
     fn summary(&self, view: &ToolView) -> String {
         self.render_summary(view).to_plain_text()
-    }
-
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Code
-    }
-
-    fn arg_layout(&self) -> ArgLayout {
-        ArgLayout::KeyValue
     }
 }
 

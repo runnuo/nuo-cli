@@ -1,0 +1,15 @@
+# Cargo environment configuration template for local development.
+# Copy to `.cargo/config.toml` (git-ignored) to activate local build acceleration.
+#
+# 1. Fast linker (mold on Linux):
+#    mold reduces Rust binary link times markedly compared to GNU ld.
+#    Requires `mold` installed on the host (e.g. `apt install mold` or `pacman -S mold`).
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+# 2. Compiler cache (sccache) — optional, NOT recommended with incremental builds:
+#    sccache cannot cache rustc incremental sessions (`dev`, `dev_fast`, `test`).
+#    Enable it only when running with `CARGO_INCREMENTAL=0` (as CI does), or on
+#    machines doing frequent clean non-incremental/release builds.
+# [build]
+# rustc-wrapper = "sccache"

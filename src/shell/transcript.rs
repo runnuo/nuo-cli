@@ -475,14 +475,17 @@ fn transcript_from_core_inner(
                         meta.duration_ms.unwrap_or(0),
                     ),
                     None => match ui_view {
-                        Some(view) => (
-                            nuo_protocol::ToolOutput::View {
-                                text: output.to_string(),
-                                view,
-                                failed: false,
-                            },
-                            0,
-                        ),
+                        Some(view) => {
+                            let failed = view.failed;
+                            (
+                                nuo_protocol::ToolOutput::View {
+                                    text: output.to_string(),
+                                    view,
+                                    failed,
+                                },
+                                0,
+                            )
+                        }
                         None => (nuo_protocol::ToolOutput::text(output), 0),
                     },
                 };

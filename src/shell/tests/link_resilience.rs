@@ -64,16 +64,16 @@ fn an_unknown_wire_variant_does_not_end_the_stream() {
 #[test]
 fn a_lost_link_is_disclosed_and_never_quits_the_client() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     assert!(!app.link.link_down, "fixture starts with a live link");
     let notices_before = app.notice_log().len();
 
     let repainted = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::LinkLost {
-            reason: "the server closed the connection".to_string(),
+            loss: crate::transport::LinkLoss::Transport(
+                "the server closed the connection".to_string(),
+            ),
         },
     );
 
@@ -123,9 +123,8 @@ fn a_lost_link_is_disclosed_and_never_quits_the_client() {
 #[test]
 fn a_server_exit_instruction_still_quits() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    crate::shell::event_loop::apply::apply(&mut app, &runtime, AppMutation::Quit);
+    crate::shell::event_loop::apply::apply(&mut app, AppMutation::Quit);
 
     assert!(
         app.link
@@ -145,9 +144,8 @@ fn a_server_exit_instruction_still_quits() {
 #[test]
 fn a_server_exit_does_not_request_a_relink() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    crate::shell::event_loop::apply::apply(&mut app, &runtime, AppMutation::Quit);
+    crate::shell::event_loop::apply::apply(&mut app, AppMutation::Quit);
 
     assert!(
         !app.link.relink_requested,
@@ -164,14 +162,12 @@ fn a_server_exit_does_not_request_a_relink() {
 #[test]
 fn the_link_loss_disclosure_repeats_the_transport_error() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     const REASON: &str = "IPC read error: Connection reset by peer (os error 104)";
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::LinkLost {
-            reason: REASON.to_string(),
+            loss: crate::transport::LinkLoss::Transport(REASON.to_string()),
         },
     );
 

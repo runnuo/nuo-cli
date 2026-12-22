@@ -1,15 +1,12 @@
 //! Presenter for `execute_command` (and legacy persisted `bash` steps).
 
-use super::{ArgLayout, ResultKind, ToolPresenter, ToolView, truncate};
+use super::{ToolPresenter, ToolView, truncate};
 
 pub struct ExecuteCommandPresenter;
 
 impl ToolPresenter for ExecuteCommandPresenter {
     fn summary(&self, view: &ToolView) -> String {
-        view.str("command")
-            .and_then(extract_comm)
-            .map(|comm| format!("Run {}", truncate(&comm, 64)))
-            .unwrap_or_else(|| "Run command".to_string())
+        self.render_summary(view).to_plain_text()
     }
 
     fn render_summary<'a>(
@@ -17,21 +14,13 @@ impl ToolPresenter for ExecuteCommandPresenter {
         view: &'a ToolView,
     ) -> nuo_ui_primitives::components::inline_layout::SemanticLine<'a> {
         if let Some(cmd) = view.str("command")
-            && let Some(comm) = extract_comm(cmd)
+            && let Some(summary) = command_summary(cmd)
         {
             return nuo_ui_primitives::components::inline_layout::SemanticLine::new()
                 .push_fixed("Run ")
-                .push_flexible(comm);
+                .push_flexible(truncate(&summary, 64));
         }
         nuo_ui_primitives::components::inline_layout::SemanticLine::plain("Run command")
-    }
-
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Command
-    }
-
-    fn arg_layout(&self) -> ArgLayout {
-        ArgLayout::Command
     }
 
     /// Collapsed by default: shell invocations can produce voluminous output
@@ -42,56 +31,6 @@ impl ToolPresenter for ExecuteCommandPresenter {
     fn default_expanded(&self) -> bool {
         false
     }
-}
-
-/// Canonical executable base name (`comm` in Linux `/proc/[pid]/comm` / `pkill <comm>`).
-///
-/// Strips directory paths (`/usr/bin/`, `C:\tools\`), Windows file extensions (`.exe`, `.cmd`),
-/// and wrapper utilities (`sudo`, `env`, `nohup`).
-pub fn extract_comm(command: &str) -> Option<String> {
-    for words in shell_segments(command) {
-        let mut words_iter = words.into_iter().skip_while(|word| is_assignment(word));
-        while let Some(candidate) = words_iter.next() {
-            if matches!(
-                candidate.as_str(),
-                "cd" | "export" | "unset" | "set" | "source" | "." | "umask" | "ulimit"
-            ) {
-                break;
-            }
-
-            let mut comm = normalize_comm(&candidate);
-            if comm.is_empty() {
-                continue;
-            }
-
-            if is_wrapper(&comm) {
-                let mut next_target = None;
-                while let Some(arg) = words_iter.next() {
-                    if arg.starts_with('-') {
-                        if arg == "-u" || arg == "-g" || arg == "-C" {
-                            let _ = words_iter.next();
-                        }
-                        continue;
-                    }
-                    if is_assignment(&arg) {
-                        continue;
-                    }
-                    next_target = Some(arg);
-                    break;
-                }
-                if let Some(target) = next_target {
-                    comm = normalize_comm(&target);
-                } else {
-                    continue;
-                }
-            }
-
-            if !comm.is_empty() {
-                return Some(comm);
-            }
-        }
-    }
-    None
 }
 
 /// Normalizes a path or command string into its bare `comm` name.
@@ -124,7 +63,6 @@ fn is_wrapper(comm: &str) -> bool {
 /// Surfaces the executable (`comm`) and key arguments (e.g. `Run python3 test.py`,
 /// `Run cargo test`) while skipping shell setup boilerplate (`cd ... &&`,
 /// variable assignments, wrapper utilities). Multi-line scripts use their first executable segment.
-#[cfg(test)]
 fn command_summary(command: &str) -> Option<String> {
     for words in shell_segments(command) {
         let mut words_iter = words.into_iter().skip_while(|word| is_assignment(word));
@@ -285,7 +223,7 @@ fn is_assignment(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{command_summary, extract_comm, normalize_comm};
+    use super::{command_summary, normalize_comm};
 
     #[test]
     fn command_summary_includes_executable_and_args() {
@@ -318,32 +256,6 @@ mod tests {
             command_summary("python3 -c 's=open(\"foo\").read()\nprint(s)'"),
             Some("python3 -c s=open(\"foo\").read() print(s)".into())
         );
-    }
-
-    #[test]
-    fn command_comm_extracts_canonical_name() {
-        assert_eq!(extract_comm("cargo test"), Some("cargo".into()));
-        assert_eq!(
-            extract_comm("sudo -E /usr/bin/git status"),
-            Some("git".into())
-        );
-        assert_eq!(
-            extract_comm("env RUST_LOG=info ./target/debug/server"),
-            Some("server".into())
-        );
-        assert_eq!(
-            extract_comm(r#""C:\Program Files\Git\bin\git.exe" commit -m "fix""#),
-            Some("git".into())
-        );
-        assert_eq!(
-            extract_comm(r#"C:\Tools\Git\bin\git.exe status"#),
-            Some("git".into())
-        );
-        assert_eq!(
-            extract_comm(r#"C:\Program\ Files\Git\bin\git.exe commit"#),
-            Some("git".into())
-        );
-        assert_eq!(extract_comm("npm.cmd run build"), Some("npm".into()));
     }
 
     #[test]

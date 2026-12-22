@@ -8,8 +8,10 @@ Build and install the standalone `nuo` binary, launch the interactive TUI, run h
 
 ```bash
 cargo build --release --bin nuo
-# Or build and install into ${PREFIX:-$HOME/.local}/bin/nuo from this checkout:
-./scripts/dev/build-install-run.sh
+# Or build and install into ${PREFIX:-$HOME/.local}/bin/nuo from this checkout
+# (`--release` selects the shipping profile; the default `dev_fast` profile is
+# optimized but incremental, so an edit rebuilds in seconds):
+./scripts/dev/build-and-install.sh
 ```
 
 Verify the binary:
@@ -29,9 +31,18 @@ When `nuo-server` is running locally (via `systemd --user` socket activation, a 
 
 ### Remote Server
 
+Workspaces are co-located with `nuo-server`, so remote launches never send your local `cwd` to the remote host:
+
 ```bash
 # Supply NUO_TOKEN from your secret manager.
+# Bare launch opens the remote Dashboard to pick a thread or start a new one.
 nuo --remote wss://nuo.example.com
+
+# Target an explicit absolute workspace path on the remote server:
+nuo --remote wss://nuo.example.com --project /srv/projects/my-app
+
+# Attach directly to a remote thread:
+nuo --remote wss://nuo.example.com -t <thread_id>
 ```
 
 ---

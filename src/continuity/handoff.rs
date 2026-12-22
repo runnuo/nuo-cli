@@ -1,13 +1,11 @@
-//! `Handoff`: the one-shot ticket an in-place restart leaves behind.
+//! `Handoff`: the one-shot ticket an in-place `/restart` leaves behind.
 //!
-//! A cold start restores an [`super::bench::Bench`] because no one is holding
-//! the desk. An in-place `/restart` is different: the exiting process knows
-//! *exactly* which window it was, including a secondary window in a project
-//! whose bench belongs to someone else. Re-deriving that from an entry key
-//! would hand the successor the wrong desk.
+//! Cold starts always open clean. An in-place `/restart` is different: the
+//! exiting process is replacing its own image and wants the successor to mount
+//! the exact tabs this window had open.
 //!
-//! So the successor is handed a ticket instead — private, one-shot, and
-//! short-lived (`[INV-HANDOFF-04]`):
+//! So the successor is handed a ticket — private, one-shot, and short-lived
+//! (`[INV-HANDOFF-04]`):
 //!
 //! - written atomically with owner-only permissions, in the state directory;
 //! - named by its path in `NUO_HANDOFF_FILE`, not smuggled through argv (which
@@ -21,8 +19,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::entry::EntryKey;
-
 /// The environment variable naming the ticket to consume.
 pub const HANDOFF_ENV: &str = "NUO_HANDOFF_FILE";
 
@@ -34,7 +30,7 @@ pub const MAX_HANDOFF_AGE: std::time::Duration = std::time::Duration::from_secs(
 pub const MAX_ORPHAN_AGE: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The on-disk schema version of a ticket.
-pub const HANDOFF_SCHEMA: u32 = 1;
+pub const HANDOFF_SCHEMA: u32 = 2;
 
 /// One window's private state, passed across an in-place image replacement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,8 +38,6 @@ pub struct Handoff {
     /// Schema version; a future number is rejected rather than guessed at.
     #[serde(default = "default_schema")]
     pub schema: u32,
-    /// The entry this window belongs to, encoded via [`EntryKey::encode`].
-    pub entry_key: String,
     /// Open thread ids, in tab order.
     #[serde(default)]
     pub open_threads: Vec<String>,
@@ -69,10 +63,9 @@ fn default_schema() -> u32 {
 
 impl Handoff {
     /// Build a ticket for one window.
-    pub fn new(entry: &EntryKey, open_threads: Vec<String>, active_thread: Option<String>) -> Self {
+    pub fn new(open_threads: Vec<String>, active_thread: Option<String>) -> Self {
         Self {
             schema: HANDOFF_SCHEMA,
-            entry_key: entry.encode(),
             open_threads,
             active_thread,
             launch_args: Vec::new(),
@@ -84,11 +77,6 @@ impl Handoff {
     pub fn with_launch_args(mut self, launch_args: Vec<String>) -> Self {
         self.launch_args = launch_args;
         self
-    }
-
-    /// The entry this ticket restores, when the encoding is one we understand.
-    pub fn entry(&self) -> Option<EntryKey> {
-        EntryKey::parse(&self.entry_key)
     }
 
     /// Whether this ticket is too old to honour.
@@ -267,21 +255,10 @@ fn random_u32() -> u32 {
 mod tests {
     use super::*;
 
-    fn entry() -> EntryKey {
-        EntryKey::Role {
-            role: "philosophist".into(),
-        }
-    }
-
     #[test]
-    fn a_ticket_round_trips_and_names_its_entry() {
+    fn a_ticket_round_trips_open_tabs_and_focus() {
         let dir = tempfile::tempdir().unwrap();
-        let handoff = Handoff::new(
-            &entry(),
-            vec!["th_1".into(), "th_2".into()],
-            Some("th_2".into()),
-        );
-        assert_eq!(handoff.entry(), Some(entry()));
+        let handoff = Handoff::new(vec!["th_1".into(), "th_2".into()], Some("th_2".into()));
 
         let path = write(dir.path(), &handoff).unwrap();
         let bytes = std::fs::read(&path).unwrap();
@@ -292,15 +269,15 @@ mod tests {
     #[test]
     fn tickets_claim_unique_names() {
         let dir = tempfile::tempdir().unwrap();
-        let a = write(dir.path(), &Handoff::new(&entry(), vec!["a".into()], None)).unwrap();
-        let b = write(dir.path(), &Handoff::new(&entry(), vec!["b".into()], None)).unwrap();
+        let a = write(dir.path(), &Handoff::new(vec!["a".into()], None)).unwrap();
+        let b = write(dir.path(), &Handoff::new(vec!["b".into()], None)).unwrap();
         assert_ne!(a, b);
         assert!(a.exists() && b.exists());
     }
 
     #[test]
     fn the_age_gate_rejects_a_stale_ticket() {
-        let handoff = Handoff::new(&entry(), vec!["a".into()], None);
+        let handoff = Handoff::new(vec!["a".into()], None);
         let just_now = handoff.created_at_ms;
         assert!(!handoff.is_expired(just_now));
         assert!(!handoff.is_expired(just_now + 1_000));
@@ -312,7 +289,7 @@ mod tests {
     #[test]
     fn the_sweeper_removes_only_old_ticket_files() {
         let dir = tempfile::tempdir().unwrap();
-        let live = write(dir.path(), &Handoff::new(&entry(), vec![], None)).unwrap();
+        let live = write(dir.path(), &Handoff::new(vec![], None)).unwrap();
         let unrelated = dir.path().join("notes.json");
         std::fs::write(&unrelated, b"{}").unwrap();
 
@@ -335,7 +312,7 @@ mod tests {
     fn a_future_schema_is_not_guessed_at() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("handoff-9-cafebabe.json");
-        std::fs::write(&path, br#"{"schema": 42, "entry_key": "role:ops"}"#).unwrap();
+        std::fs::write(&path, br#"{"schema": 42}"#).unwrap();
         let parsed: Handoff = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_ne!(parsed.schema, HANDOFF_SCHEMA);
     }

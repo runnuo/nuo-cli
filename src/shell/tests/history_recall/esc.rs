@@ -106,20 +106,27 @@ async fn test_history_search_keeps_composer_active_and_shows_hints() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    // The composer must NOT be marked as handed over to the transcript: the
-    // history-search extension keeps the composer plane live.
+    // The composer plane must NOT be marked as handed over to the transcript:
+    // the history-search extension keeps it live behind the preview.
     assert!(
         !screen.contains("Shift-Tab composer"),
         "the composer plane must stay live in history search: {screen}"
     );
 
-    // Composer top row must show history search badge
+    // The composer slot now carries the read-only preview: its top row names
+    // the role and reassures that the unsent draft survived.
     assert!(
-        screen.contains("[history search  draft saved]"),
-        "top row must display history search badge: {screen}"
+        screen.contains("[preview  draft saved]"),
+        "preview top row must name the slot and the saved draft: {screen}"
     );
 
-    // Composer hint row must show history search action hints
+    // The list panel above carries the query field and the matched entry.
+    assert!(
+        screen.contains("History") && screen.contains("existing entry"),
+        "history panel must list the match above the preview: {screen}"
+    );
+
+    // Preview meta row must show the history search action hints
     assert!(
         screen.contains("close") && screen.contains("insert"),
         "hint row must display history hints: {screen}"

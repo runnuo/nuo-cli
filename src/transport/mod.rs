@@ -109,8 +109,8 @@ mod remote;
 mod tests;
 
 pub use attach::{
-    AttachError, ClientOutbound, Handshake, LinkEvent, LinkLostMarker, ServerHelloInfo, ServerLink,
-    send_control_over_link,
+    AttachError, ClientOutbound, Handshake, LinkEvent, LinkLoss, LinkLostMarker, ServerHelloInfo,
+    ServerLink, send_control_over_link,
 };
 use attach::{AttachResult, ServerLinkResult};
 pub use control::ControlOutcome;

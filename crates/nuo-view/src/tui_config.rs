@@ -1,6 +1,6 @@
 //! Pure zero-IO TUI presentation configuration model (`[INV-ARCH-VIEW-ZERO-IO]`).
 //!
-//! Disk loading/saving (`$XDG_CONFIG_HOME/nuo/terminal.toml`) and keymap
+//! Disk loading/saving (`$XDG_CONFIG_HOME/nuo-cli/terminal.toml`) and keymap
 //! override resolution remain in `nuo::shell::config`; this module owns the
 //! declarative data types and pure disclosure-default accessors consumed by
 //! `nuo_view::views::settings`.

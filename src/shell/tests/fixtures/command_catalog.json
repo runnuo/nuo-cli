@@ -297,7 +297,7 @@
         },
         {
           "name": "reload",
-          "summary": "re-scan $XDG_CONFIG_HOME/nuo/providers/ and sync plugin specs",
+          "summary": "re-scan $XDG_CONFIG_HOME/nuo-server/providers/ and sync plugin specs",
           "effect": "mutation"
         }
       ]

@@ -229,7 +229,13 @@ async fn help_dialog_body_click_is_inert_and_footer_dismisses() {
 async fn click_dismisses_an_open_dropdown_through_the_real_dispatch() {
     let (mut app, _tmp) = seeded_app();
     app.surfaces.surfaces.select_tab(2);
-    let dropdown = nuo_view::views::settings::build_websearch_provider_dropdown("exa", None);
+    let view = crate::shell::tests::plugin_config_fixture(0);
+    let field = view.field("search.provider").expect("provider field");
+    let dropdown = nuo_view::views::settings::plugin::build_option_dropdown(
+        field,
+        "keyless",
+        "plugin_config:demo:search.provider",
+    );
     app.surfaces.config_dropdown = Some((
         dropdown,
         nuo_ui_primitives::components::dropdown::DropdownAnchor::center_screen(),

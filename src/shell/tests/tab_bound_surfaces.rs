@@ -32,14 +32,14 @@ fn two_tabs() -> (App, mpsc::Receiver<ClientOutbound>, UiRuntime) {
     app.surfaces.surfaces.select_tab(0);
     app.activate_thread_workspace(A);
     app.hand_composer_to_current_thread();
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     (app, rx, runtime)
 }
 
 fn go_to(app: &mut App, runtime: &UiRuntime, index: usize) {
     let viewed = app.session.current_session_id.clone();
     activate_tab_at_index(app, index, runtime, &viewed);
-    sync_request_surfaces(app, runtime);
+    sync_request_surfaces(app);
 }
 
 fn permission(id: &str) -> nuo_protocol::PermissionRequest {
@@ -96,7 +96,7 @@ fn requests(rx: &mut mpsc::Receiver<ClientOutbound>) -> Vec<(Option<String>, Age
 fn a_background_threads_request_marks_its_tab_and_never_takes_the_foreground() {
     let (mut app, _rx, runtime) = two_tabs();
     app.human.pending_permissions.push(B, permission("b1"));
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
 
     assert_eq!(
         app.active_sheet(),
@@ -129,7 +129,7 @@ async fn rejecting_settles_only_the_viewed_threads_batch() {
     app.human.pending_permissions.push(A, permission("a1"));
     app.human.pending_permissions.push(B, permission("b1"));
     app.human.pending_permissions.push(A, permission("a2"));
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(app.active_sheet(), Some(SheetKind::Permission));
     requests(&mut rx);
 
@@ -153,7 +153,7 @@ async fn rejecting_settles_only_the_viewed_threads_batch() {
 fn a_question_answer_in_progress_survives_leaving_its_tab() {
     let (mut app, _rx, runtime) = two_tabs();
     app.human.pending_questions.push(A, question("q1"));
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(app.active_sheet(), Some(SheetKind::Question));
     let model = app.human.question.as_mut().expect("question mounted");
     model.update_mut(crate::shell::question_model::QuestionAction::Down);
@@ -176,10 +176,10 @@ fn stdin_typed_into_a_prompt_is_never_parked_as_the_draft() {
     // `[INV-ASK-02]`: the stdin prompt borrows the composer buffer — possibly
     // for a password. The draft ledger is durable, so the buffer must never be
     // mistaken for the thread's draft, by a transition or by the autosave tick.
-    let (mut app, _rx, runtime) = two_tabs();
+    let (mut app, _rx, _) = two_tabs();
     app.composer.input = "my draft".to_string();
     app.human.pending_inputs.push(A, stdin("in1"));
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(app.active_sheet(), Some(SheetKind::InputInjection));
 
     // `[INV-INPUT-01]`: stdin lives in its own buffer, never in `composer.input`.
@@ -199,7 +199,7 @@ fn leaving_a_tab_with_a_stdin_prompt_keeps_the_arriving_threads_draft() {
     app.composer.input = "b's draft".to_string();
     go_to(&mut app, &runtime, 0);
     app.human.pending_inputs.push(A, stdin("in1"));
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(app.active_sheet(), Some(SheetKind::InputInjection));
 
     go_to(&mut app, &runtime, 1);
@@ -375,7 +375,7 @@ async fn stdin_submit_reads_dedicated_buffer_and_preserves_composer_draft() {
     let (mut app, mut rx, runtime) = two_tabs();
     app.composer.input = "untouched draft".to_string();
     app.human.pending_inputs.push(A, stdin("in1"));
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(app.active_sheet(), Some(SheetKind::InputInjection));
     assert_eq!(app.composer.input, "untouched draft");
 

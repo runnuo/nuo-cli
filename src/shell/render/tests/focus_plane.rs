@@ -183,6 +183,7 @@ fn paint_detailed(
 /// test-only memory leak that also hid the lifetime the real props have.
 fn stage_props(theme: &Theme, plane: FocusPlane) -> StageProps<'_> {
     StageProps {
+        history_preview: false,
         backoff: None,
         activity: "",
         awaiting_permission: false,

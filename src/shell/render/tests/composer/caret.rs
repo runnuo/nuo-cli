@@ -176,7 +176,6 @@ fn draw_composer_highlighted_accents_only_the_command_token() {
                 image_count: 0,
                 paste_count: 0,
                 hints: crate::shell::composer_hints::ComposerHints::default(),
-                ghost_text: None,
             },
             "/repeat".len(),
         );
@@ -241,7 +240,6 @@ fn draw_composer_highlight_clamps_at_wrap_boundary() {
                 image_count: 0,
                 paste_count: 0,
                 hints: crate::shell::composer_hints::ComposerHints::default(),
-                ghost_text: None,
             },
             "/sessions".len(),
         );
@@ -397,7 +395,6 @@ fn composer_render_preserves_scroll_excursion_until_caret_follow_rearms() {
                 image_count: 0,
                 paste_count: 0,
                 hints: crate::shell::composer_hints::ComposerHints::default(),
-                ghost_text: None,
             },
         );
     });
@@ -448,7 +445,6 @@ fn composer_render_preserves_scroll_excursion_until_caret_follow_rearms() {
                 image_count: 0,
                 paste_count: 0,
                 hints: crate::shell::composer_hints::ComposerHints::default(),
-                ghost_text: None,
             },
         );
     });

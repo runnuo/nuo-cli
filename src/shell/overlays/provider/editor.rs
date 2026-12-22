@@ -424,9 +424,9 @@ pub fn draw_model_editor(
     area
 }
 
-/// Focused one-field editor used by singleton web provider setup.
+/// Focused one-field editor for a plugin setting (a text or secret field).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_web_value_editor(
+pub fn draw_plugin_value_editor(
     frame: &mut Frame,
     title: &str,
     label: &str,
@@ -444,7 +444,7 @@ pub fn draw_web_value_editor(
     modal_header_parts(
         frame,
         modal.header,
-        &breadcrumb_parts("Web tools", title),
+        &breadcrumb_parts("Plugin settings", title),
         theme,
     );
 
@@ -455,9 +455,9 @@ pub fn draw_web_value_editor(
         "•".repeat(visible.chars().count())
     } else if visible.is_empty() {
         if secret {
-            "enter token…".into()
+            "enter secret…".into()
         } else {
-            "enter URL…".into()
+            "enter value…".into()
         }
     } else {
         visible

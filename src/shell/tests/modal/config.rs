@@ -193,8 +193,9 @@ fn config_view_navigation_and_theme_preview() {
     );
     assert_eq!(app.surfaces.config_category, 0);
 
-    // Cycling down through all 5 categories
-    for expected_cat in [1, 2, 3, 4, 0] {
+    // Cycling down through every page the server's snapshot implies: three
+    // built-in pages when no plugin declares a configuration schema.
+    for expected_cat in [1, 2, 0] {
         crate::shell::event_loop::handle_modal_down(&mut app, "s1");
         assert_eq!(app.surfaces.config_category, expected_cat);
     }
@@ -260,8 +261,8 @@ fn config_view_monochrome_profile_navigation_and_item_counts() {
     );
     assert_eq!(app.surfaces.config_category, 0);
 
-    // Categories are always all 5, cleanly available on all profiles
-    for expected_cat in [1, 2, 3, 4, 0] {
+    // Every page is available on every profile, monochrome included.
+    for expected_cat in [1, 2, 0] {
         crate::shell::event_loop::handle_modal_down(&mut app, "s1");
         assert_eq!(app.surfaces.config_category, expected_cat);
     }

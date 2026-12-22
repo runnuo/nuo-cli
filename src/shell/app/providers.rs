@@ -225,10 +225,9 @@ impl App {
         self.provider_editor.custom_edit_id = None;
         let default_name = match &self.provider_editor.custom_auth {
             nuo_protocol::ConnectionAuth::Negotiated { provider } => match provider.as_ref() {
-                "chatgpt" => "ChatGPT Subscription",
-                "copilot" => "Copilot",
+                "openai-codex" | "chatgpt" => "OpenAI Codex",
+                "github-copilot" | "copilot" => "Copilot",
                 "google-antigravity" => "Google Antigravity",
-                "qoder" => "Qoder",
                 _ => "xAI",
             },
             nuo_protocol::ConnectionAuth::Static => "Custom",

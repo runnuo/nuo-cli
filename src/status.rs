@@ -136,8 +136,8 @@ pub async fn run(
         }
         render(&info, &state, opts);
     }
-    if let Ok(Some(reason)) = link.closed_rx.await {
-        return Err(reason.into());
+    if let Ok(Some(loss)) = link.closed_rx.await {
+        return Err(loss.detail().to_string().into());
     }
     Ok(())
 }
@@ -303,10 +303,12 @@ fn format_diagnostics_with(diag: &ServerDiagnostics, time_format: &TimeZone) -> 
         out.push_str("                    Check the supervisor logs for startup errors.\n");
     } else if !diag.lock_held && diag.discovery_record.is_some() {
         out.push_str("Stale discovery record: Process is gone but discovery record remains.\n");
-        out.push_str("                    Start a new server with `nuo-server service start`.\n");
+        out.push_str("                    Start a new server with `nuo-server run` or through your supervisor.\n");
     } else if !diag.lock_held {
         out.push_str("No session server is running.\n");
-        out.push_str("                    Start one with `nuo-server service start`.\n");
+        out.push_str(
+            "                    Start one with `nuo-server run` or through your supervisor.\n",
+        );
     } else {
         out.push_str("Server state is transitioning or unresponsive.\n");
     }
@@ -581,7 +583,7 @@ pub(crate) fn table(snapshot: &MonitorSnapshot) -> String {
             hosting_cell(row),
             round_turn(row),
             row.output_tokens,
-            fmt_elapsed(row.elapsed_ms),
+            fmt_elapsed(row_elapsed_ms(row)),
             detail(row),
         ));
     }
@@ -640,6 +642,23 @@ fn truncate_chars(s: &str, n: usize) -> String {
 
 fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
+}
+
+/// How long the row's round has been running, derived here from the wire's
+/// `round_started_at_ms` and this process's clock.
+///
+/// The wire carries the cause (when the round started), never a ticking
+/// duration: a value that changes by itself on every read cannot be diffed or
+/// deduplicated (`[INV-FLOW-03]`).
+fn row_elapsed_ms(row: &MonitoredThread) -> u64 {
+    let Some(started) = row.round_started_at_ms else {
+        return 0;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    now_ms.saturating_sub(started)
 }
 
 fn fmt_elapsed(ms: u64) -> String {

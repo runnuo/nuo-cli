@@ -270,7 +270,7 @@ impl ReleaseReceipt {
         let Some(prefix) = target.ancestors().nth(2) else {
             return Ok(None);
         };
-        let dir = prefix.join("share/nuo/installer");
+        let dir = prefix.join("share/nuo-cli/installer");
         let receipt = dir.join("cli.sha256");
         if !receipt.try_exists().map_err(|e| e.to_string())? {
             return Ok(None);
@@ -479,7 +479,7 @@ mod tests {
     fn update_advances_only_a_matching_installer_receipt() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("bin/nuo");
-        let receipt = dir.path().join("share/nuo/installer/cli.sha256");
+        let receipt = dir.path().join("share/nuo-cli/installer/cli.sha256");
         let replace = |bytes| commit(&stage(&target, "0.1.0", bytes).unwrap());
         replace(b"standalone").unwrap();
         assert!(!receipt.exists());

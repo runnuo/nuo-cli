@@ -96,6 +96,7 @@ pub async fn run_headless(
     while let Some(resp) = rx.recv().await {
         match &resp {
             AgentResponse::ThreadSnapshot(snapshot) => {
+                nuo_view::tools::set_declared_tool_display(snapshot.tool_display.clone());
                 provider = snapshot.provider.clone();
                 model = snapshot.model.clone();
                 continue;
@@ -405,6 +406,7 @@ pub async fn run_headless(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()
+        .map(|loss| loss.detail().to_string())
         .unwrap_or_else(|| "the server closed the connection before completing".to_string());
     Err(format!("server link lost before the run completed: {reason}").into())
 }

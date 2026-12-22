@@ -119,7 +119,7 @@ impl DiagnosticRecord {
             } => {
                 extra.push(("tool", name.clone()));
                 extra.push(("status", tool_status_label(*status).to_string()));
-                if let Some(code) = command_exit(name, output.as_deref(), structured.as_deref()) {
+                if let Some(code) = command_exit(output.as_deref(), structured.as_deref()) {
                     extra.push(("exit", code.to_string()));
                 }
                 if let Some(bytes) = output.as_ref().map(|o| o.len()) {
@@ -231,11 +231,10 @@ fn tool_status_label(status: ToolStepStatus) -> &'static str {
 /// renderer paints (`tools::shell_output`), so the header can never claim an
 /// exit code the user does not see.
 fn command_exit(
-    name: &str,
     output: Option<&str>,
     structured: Option<&nuo_protocol::ToolOutput>,
 ) -> Option<i32> {
-    if !crate::tools::shell_output::is_command_body(name, structured) {
+    if !crate::tools::shell_output::is_command_body(structured) {
         return None;
     }
     crate::tools::shell_output::ShellOutput::derive(output.unwrap_or(""), structured).exit
@@ -320,12 +319,12 @@ mod tests {
         let record = DiagnosticRecord::from_message(&msg).expect("notice has a body");
         let rendered = record.render(&DiagnosticContext {
             thread_id: Some("01HXYZ"),
-            log_path: Some("/home/u/.local/share/nuo/logs/client.log"),
+            log_path: Some("/home/u/.local/state/nuo-cli/log/client.log"),
         });
         let (header, body) = rendered.split_once("\n\n").expect("header/body split");
         assert!(header.contains("thread=01HXYZ"));
         assert!(
-            header.contains("log=/home/u/.local/share/nuo/logs/client.log"),
+            header.contains("log=/home/u/.local/state/nuo-cli/log/client.log"),
             "a path without whitespace stays unquoted: {header}"
         );
         assert!(body.contains("OpenAI HTTP 500 Server Error"));

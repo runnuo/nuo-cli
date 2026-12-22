@@ -230,7 +230,6 @@ fn deletion_intent_is_cleared_when_the_item_leaves() {
     // The item leaves through the terminal mutation (admitted, not cancelled).
     assert!(crate::shell::event_loop::apply::apply(
         &mut app,
-        &crate::shell::event_loop::UiRuntime::minimal_for_test(),
         crate::shell::event_loop::AppMutation::DispatchRemoved {
             session_id: "s".to_string(),
             input_id: "st-1".to_string(),
@@ -256,7 +255,6 @@ fn deletion_intent_is_cleared_when_the_item_leaves() {
 #[test]
 fn queue_snapshot_preserves_client_owned_rows() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     app.composer
         .pending_dispatch
@@ -271,7 +269,6 @@ fn queue_snapshot_preserves_client_owned_rows() {
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::QueueSnapshot {
             session_id: "s".to_string(),
             items: vec![nuo_protocol::QueuedMessage {
@@ -312,7 +309,6 @@ fn queue_snapshot_preserves_client_owned_rows() {
 #[test]
 fn steer_text_survives_a_snapshot_then_a_missed_round() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.live_session_id = "s".to_string();
     app.session.current_session_id = "s".to_string();
 
@@ -325,7 +321,6 @@ fn steer_text_survives_a_snapshot_then_a_missed_round() {
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::QueueSnapshot {
             session_id: "s".to_string(),
             items: Vec::new(),
@@ -334,7 +329,6 @@ fn steer_text_survives_a_snapshot_then_a_missed_round() {
     );
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::SteerMissed {
             session_id: "s".to_string(),
             input_id: "st-1".to_string(),
@@ -364,14 +358,12 @@ fn steer_text_survives_a_snapshot_then_a_missed_round() {
 #[test]
 fn an_unrecoverable_steer_is_disclosed_in_the_notice_log() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.live_session_id = "s".to_string();
     app.session.current_session_id = "s".to_string();
     let before = app.notice_log().len();
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::SteerMissed {
             session_id: "s".to_string(),
             input_id: "never-staged".to_string(),
@@ -398,7 +390,6 @@ fn an_unrecoverable_steer_is_disclosed_in_the_notice_log() {
 #[test]
 fn a_lost_cancel_keeps_the_deletion_intent_until_the_item_leaves() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.live_session_id = "s".to_string();
     app.session.current_session_id = "s".to_string();
 
@@ -412,7 +403,6 @@ fn a_lost_cancel_keeps_the_deletion_intent_until_the_item_leaves() {
         .insert(("s".to_string(), "st-1".to_string()));
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::SteerCancelFailedCleared {
             session_id: "s".to_string(),
             input_id: "st-1".to_string(),
@@ -428,7 +418,6 @@ fn a_lost_cancel_keeps_the_deletion_intent_until_the_item_leaves() {
     // The admission ends the item, and the flag goes with it.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::DispatchRemoved {
             session_id: "s".to_string(),
             input_id: "st-1".to_string(),
@@ -446,7 +435,6 @@ fn a_lost_cancel_keeps_the_deletion_intent_until_the_item_leaves() {
         .insert(("s".to_string(), "st-2".to_string()));
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::SteerCancelFailedCleared {
             session_id: "s".to_string(),
             input_id: "st-2".to_string(),
@@ -467,7 +455,6 @@ fn a_lost_cancel_keeps_the_deletion_intent_until_the_item_leaves() {
 #[test]
 fn a_deleted_steer_is_not_restored_when_its_round_ends() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.session.live_session_id = "s".to_string();
     app.session.current_session_id = "s".to_string();
 
@@ -480,7 +467,6 @@ fn a_deleted_steer_is_not_restored_when_its_round_ends() {
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::SteerMissed {
             session_id: "s".to_string(),
             input_id: "st-1".to_string(),

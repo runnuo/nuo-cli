@@ -787,25 +787,37 @@ fn startup_overlay_env_resolution_accepts_settings_and_nav() {
         test_env(Some("settings"), None),
         Some(crate::shell::StartupOverlay::Settings { category: None })
     );
+    // The page name is carried verbatim: page order depends on which plugins
+    // the server reports, so a name cannot be resolved before the snapshot.
     assert_eq!(
-        test_env(Some("settings:web"), None),
-        Some(crate::shell::StartupOverlay::Settings { category: Some(3) })
+        test_env(Some("settings:web/search"), None),
+        Some(crate::shell::StartupOverlay::Settings {
+            category: Some("web/search".to_string())
+        })
     );
     assert_eq!(
         test_env(Some("settings:components"), None),
-        Some(crate::shell::StartupOverlay::Settings { category: Some(1) })
+        Some(crate::shell::StartupOverlay::Settings {
+            category: Some("components".to_string())
+        })
     );
     assert_eq!(
         test_env(Some("settings:2"), None),
-        Some(crate::shell::StartupOverlay::Settings { category: Some(2) })
+        Some(crate::shell::StartupOverlay::Settings {
+            category: Some("2".to_string())
+        })
     );
     assert_eq!(
-        test_env(Some("settings"), Some("system")),
-        Some(crate::shell::StartupOverlay::Settings { category: Some(4) })
+        test_env(None, Some("system")),
+        Some(crate::shell::StartupOverlay::Settings {
+            category: Some("system".to_string())
+        })
     );
     assert_eq!(
         test_env(None, Some("interactive")),
-        Some(crate::shell::StartupOverlay::Settings { category: Some(1) })
+        Some(crate::shell::StartupOverlay::Settings {
+            category: Some("interactive".to_string())
+        })
     );
     assert_eq!(
         test_env(Some("dashboard"), None),
@@ -825,7 +837,6 @@ fn per_thread_effort_is_isolated_across_tabs_on_the_same_model() {
     use crate::shell::event_loop::mutations::AppMutation;
 
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     // Global picker advertises route default "high" for `(openai, gpt-5)`.
     app.surfaces.provider_picker = nuo_protocol::ProviderPickerSnapshot {
         templates: Vec::new(),
@@ -871,7 +882,6 @@ fn per_thread_effort_is_isolated_across_tabs_on_the_same_model() {
 
     apply(
         &mut app,
-        &runtime,
         AppMutation::ProviderSwitched {
             thread_id: Some(tid_a.clone()),
             provider: "openai".to_string(),
@@ -882,7 +892,6 @@ fn per_thread_effort_is_isolated_across_tabs_on_the_same_model() {
     );
     apply(
         &mut app,
-        &runtime,
         AppMutation::ProviderSwitched {
             thread_id: Some(tid_b.clone()),
             provider: "openai".to_string(),
@@ -909,7 +918,6 @@ fn per_thread_effort_is_isolated_across_tabs_on_the_same_model() {
     // suppresses the model-bar effort badge without disturbing other tabs.
     apply(
         &mut app,
-        &runtime,
         AppMutation::ProviderSwitched {
             thread_id: Some(tid_b.clone()),
             provider: "openai".to_string(),

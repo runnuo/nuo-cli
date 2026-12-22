@@ -143,17 +143,6 @@ fn read_unstructured_with_offset_and_continuation_hint() {
 }
 
 #[test]
-fn execute_command_expanded_renders_markers_and_output() {
-    let m = tool_step(
-        "execute_command",
-        r#"{"command":"cargo test"}"#,
-        Some("running 3 tests\n.\n.\n.\ntest result: ok. 3 passed\nSTDOUT:\nbuilt ok\nExit 0\n"),
-        true,
-    );
-    insta::assert_snapshot!(render_grid(&m, 80, 40));
-}
-
-#[test]
 fn execute_command_expanded_renders_structured_shell() {
     // Structured Shell: stdout and stderr render as separate color bands and a
     // non-zero exit produces an `exit N` footer (the failure is also reflected
@@ -818,12 +807,88 @@ fn fact_row_successor<'a>(rows: &[&'a str], fact: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// A restored transcript carries only the persisted declarative `UiView`
+/// (`ToolOutput::View`), never the typed `Shell` payload. The view terminal
+/// must paint, fold, footer, and register copy regions exactly like the live
+/// typed step — one terminal renderer, not two.
+#[test]
+fn execute_command_restored_view_renders_like_typed_shell() {
+    let stdout = (1..=20)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut lines = Vec::new();
+    for i in 1..=20 {
+        lines.push(nuo_protocol::ShellLine {
+            stream: nuo_protocol::ShellStream::Out,
+            text: format!("line {i}"),
+        });
+        if i == 1 {
+            lines.push(nuo_protocol::ShellLine {
+                stream: nuo_protocol::ShellStream::Err,
+                text: "warning: b".into(),
+            });
+        }
+    }
+    let shell = nuo_protocol::ToolOutput::Shell {
+        command: "cargo build".into(),
+        stdout,
+        stderr: "warning: b".into(),
+        lines,
+        exit: Some(1),
+        truncated: false,
+        truncated_note: None,
+        termination: nuo_protocol::ShellTermination::Timeout,
+        detached_job_id: None,
+    };
+    let view = shell
+        .to_ui_view()
+        .expect("shell projects to a terminal view");
+    let failed = view.failed;
+    let text = shell.to_text();
+    let args = r#"{"command":"cargo build"}"#;
+
+    let typed = tool_step_structured("execute_command", args, shell, true);
+    let restored = tool_step_structured(
+        "execute_command",
+        args,
+        nuo_protocol::ToolOutput::View { text, view, failed },
+        true,
+    );
+
+    let (typed_grid, typed_map) = render_grid_with_map(&typed, 80, 30);
+    let (restored_grid, restored_map) = render_grid_with_map(&restored, 80, 30);
+    assert_eq!(
+        restored_grid, typed_grid,
+        "restored view terminal drifted from the typed shell rendering"
+    );
+    assert!(restored_grid.contains("$ cargo build"), "{restored_grid}");
+    assert!(restored_grid.contains("lines hidden"), "{restored_grid}");
+    assert!(
+        restored_grid.contains("terminated — timed out"),
+        "{restored_grid}"
+    );
+    assert_invocation_regions_quote_the_model(&restored, &restored_map);
+    assert_eq!(
+        typed_map.regions().len(),
+        restored_map.regions().len(),
+        "restored view must register the same selectable regions"
+    );
+}
+
 #[test]
 fn search_text_expanded_renders_grouped_matches() {
-    let m = tool_step(
+    let m = tool_step_structured(
         "search_text",
         r#"{"query":"foo","path":"src"}"#,
-        Some("Found 3 match(es):\nsrc/a.rs:10:let foo = 1;\nsrc/a.rs:22:foo();\nsrc/b.rs:5:foo,"),
+        nuo_protocol::ToolOutput::Matches {
+            pattern: "foo".into(),
+            lines: vec![
+                "src/a.rs:10:let foo = 1;".into(),
+                "src/a.rs:22:foo();".into(),
+                "src/b.rs:5:foo,".into(),
+            ],
+        },
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 40));
@@ -881,10 +946,17 @@ fn read_url_expanded_renders_article_reader() {
 
 #[test]
 fn edit_text_expanded_renders_diff() {
-    let m = tool_step(
+    let m = tool_step_structured(
         "edit_text",
         r#"{"path":"a.rs","old_string":"let x = 1;","new_string":"let x = 2;"}"#,
-        Some("Edited a.rs"),
+        nuo_protocol::ToolOutput::Patch {
+            path: "a.rs".into(),
+            op: nuo_protocol::PatchOp::Edit,
+            old: "let x = 1;".into(),
+            new: "let x = 2;".into(),
+            start_line: 0,
+            warnings: Vec::new(),
+        },
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 30));
@@ -892,10 +964,25 @@ fn edit_text_expanded_renders_diff() {
 
 #[test]
 fn edit_text_prose_diff_suppresses_noisy_word_highlights() {
-    let m = tool_step(
+    let old = "Because the frame is a pure function of state, anything that changes state — a streamed token, a permission request, a mouse drag — shows up on the very next frame with no manual invalidation.";
+    let new = "Because the frame is a pure function of state, diff compares the back grid against the front grid and walks only the dirty rows from each row's dirty column.";
+    let args = serde_json::json!({
+        "path": "docs/explanation/tui.md",
+        "old_string": old,
+        "new_string": new,
+    })
+    .to_string();
+    let m = tool_step_structured(
         "edit_text",
-        r#"{"path":"docs/explanation/tui.md","old_string":"Because the frame is a pure function of state, anything that changes state — a streamed token, a permission request, a mouse drag — shows up on the very next frame with no manual invalidation.","new_string":"Because the frame is a pure function of state, diff compares the back grid against the front grid and walks only the dirty rows from each row's dirty column."}"#,
-        Some("Edited docs/explanation/tui.md"),
+        &args,
+        nuo_protocol::ToolOutput::Patch {
+            path: "docs/explanation/tui.md".into(),
+            op: nuo_protocol::PatchOp::Edit,
+            old: old.into(),
+            new: new.into(),
+            start_line: 0,
+            warnings: Vec::new(),
+        },
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 100, 30));
@@ -905,10 +992,20 @@ fn edit_text_prose_diff_suppresses_noisy_word_highlights() {
 fn edit_text_multihunk_interleaves_changes() {
     // Two separated single-token edits: the LCS diff must interleave
     // context/remove/add per hunk rather than all-remove-then-all-add.
-    let m = tool_step(
+    let old = "fn one() {\n    return 1;\n}\n\nfn two() {\n    return 2;\n}\n";
+    let new = "fn one() {\n    return 10;\n}\n\nfn two() {\n    return 20;\n}\n";
+    let args = serde_json::json!({"path":"a.rs","old_string":old,"new_string":new}).to_string();
+    let m = tool_step_structured(
         "edit_text",
-        r#"{"path":"a.rs","old_string":"fn one() {\n    return 1;\n}\n\nfn two() {\n    return 2;\n}\n","new_string":"fn one() {\n    return 10;\n}\n\nfn two() {\n    return 20;\n}\n"}"#,
-        Some("Edited a.rs"),
+        &args,
+        nuo_protocol::ToolOutput::Patch {
+            path: "a.rs".into(),
+            op: nuo_protocol::PatchOp::Edit,
+            old: old.into(),
+            new: new.into(),
+            start_line: 0,
+            warnings: Vec::new(),
+        },
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 40));
@@ -936,7 +1033,19 @@ fn edit_text_distant_changes_render_explicit_hunks() {
         serde_json::to_string(old).unwrap(),
         serde_json::to_string(new).unwrap(),
     );
-    let m = tool_step("edit_text", &args, Some("Edited a.rs"), true);
+    let m = tool_step_structured(
+        "edit_text",
+        &args,
+        nuo_protocol::ToolOutput::Patch {
+            path: "a.rs".into(),
+            op: nuo_protocol::PatchOp::Edit,
+            old: old.into(),
+            new: new.into(),
+            start_line: 0,
+            warnings: Vec::new(),
+        },
+        true,
+    );
     insta::assert_snapshot!(render_grid(&m, 80, 40));
 }
 
@@ -944,16 +1053,19 @@ fn edit_text_distant_changes_render_explicit_hunks() {
 /// so the shared prefix is not repeated on every row (the 27-ADR case).
 #[test]
 fn find_files_expanded_groups_entries_under_directory_titles() {
-    let output = concat!(
-        "[3 entries]\n",
-        "docs/adr/0001-x.md\n",
-        "docs/adr/0002-y.md\n",
-        "src/main.rs",
-    );
-    let m = tool_step(
+    let m = tool_step_structured(
         "find_files",
         r#"{"patterns":["*.md"],"path":"."}"#,
-        Some(output),
+        nuo_protocol::ToolOutput::Listing {
+            entries: vec![
+                "docs/adr/0001-x.md".into(),
+                "docs/adr/0002-y.md".into(),
+                "src/main.rs".into(),
+            ],
+            total: Some(3),
+            truncated: false,
+            hint: None,
+        },
         true,
     );
     let grid = render_grid(&m, 80, 30);
@@ -1099,23 +1211,6 @@ fn write_file_expanded_renders_diff_with_additions() {
     assert!(rendered.contains("#121F16"));
 }
 
-#[test]
-fn write_file_legacy_arguments_renders_diff() {
-    let m = tool_step(
-        "write_file",
-        r#"{"path":"src/main.rs","content":"fn main() {\n    println!(\"hi\");\n}"}"#,
-        Some("Wrote src/main.rs"),
-        true,
-    );
-    let rendered = render_grid(&m, 80, 20);
-
-    assert!(rendered.contains("Write src/main.rs +3"));
-    assert!(rendered.contains("+ fn main() {"));
-    assert!(rendered.contains("+     println!(\"hi\");"));
-    assert!(rendered.contains("+ }"));
-    assert!(rendered.contains("@@ -0,0 +1,3 @@"));
-}
-
 // Tool-step batch spacing
 //
 // Known same-turn tool steps stack flush regardless of disclosure state. The
@@ -1157,12 +1252,16 @@ fn ask_user_expanded_renders_question_answer_pairs() {
         ["Vertical stepper", "Delta column"]
     ])
     .to_string();
+    let parsed_args: serde_json::Value = serde_json::from_str(&arguments).unwrap();
+    let questions: Vec<nuo_protocol::UserQuestion> =
+        serde_json::from_value(parsed_args["questions"].clone()).unwrap();
+    let answers: Vec<Vec<String>> = serde_json::from_str(&answer).unwrap();
+    let text = format!("User answered the question(s). Selected option labels:\n{answer}");
+    let view = nuo_protocol::user_question_view(&questions, Some(&answers), text.clone());
     let m = tool_step_structured(
         "ask_user",
         &arguments,
-        nuo_protocol::ToolOutput::Text(format!(
-            "User answered the question(s). Selected option labels:\n{answer}"
-        )),
+        nuo_protocol::ToolOutput::view(text, view),
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 14));
@@ -1179,12 +1278,15 @@ fn ask_user_expanded_cancelled_renders_no_answer() {
         ]
     })
     .to_string();
+    let parsed_args: serde_json::Value = serde_json::from_str(&arguments).unwrap();
+    let questions: Vec<nuo_protocol::UserQuestion> =
+        serde_json::from_value(parsed_args["questions"].clone()).unwrap();
+    let text = "User cancelled the question; no answer was provided.".to_string();
+    let view = nuo_protocol::user_question_view(&questions, None, text.clone());
     let m = tool_step_structured(
         "ask_user",
         &arguments,
-        nuo_protocol::ToolOutput::Text(
-            "User cancelled the question; no answer was provided.".to_string(),
-        ),
+        nuo_protocol::ToolOutput::view(text, view),
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 8));

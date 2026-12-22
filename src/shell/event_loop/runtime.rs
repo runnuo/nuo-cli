@@ -1,35 +1,21 @@
-//! Loop ↔ translator coordination facts (M1).
+//! Loop coordination facts: the *only* state the event loop shares with
+//! producers that run outside it.
 //!
-//! After the translator seam, the response listener and the monitor client
-//! own **no** application state: they send
-//! [`crate::shell::event_loop::mutations::AppMutation`]s (see
-//! `mutations.rs`) and the event loop — the sole `App` writer — applies
-//! them. What remains here is *not* mirrored state. These are the few
-//! cross-task coordination facts that cannot be a mutation because they flow
-//! the other way (loop → translator), or because they are pure wakeup
-//! machinery:
+//! Wire translation runs **inside** the event loop (see
+//! [`crate::shell::event_loop::link`]), so the loop needs no mirror of `App`
+//! for it: it reads `App` directly when it translates. What remains here is
+//! genuinely cross-task:
 //!
-//! - [`UiRuntime::viewed_session_id`] — the loop publishes the session the
-//!   user is viewing each frame; the translator reads it to scope
-//!   on-demand replies (e.g. `TokenUsageReport` routing) that must not
-//!   populate the modal after a session switch raced them.
-//! - [`UiRuntime::is_responding`] — the stream-coalescing hint. The
-//!   translator reads it to decide whether a high-frequency stream update
-//!   may wait for the 10 fps heartbeat instead of waking the loop per
-//!   delta; both sides write it.
-//! - [`UiRuntime::awaiting_oauth_add`] — mirror of `App::awaiting_oauth_add`
-//!   so the translator can tell the OAuth add-flow (URL shown in the modal)
-//!   from a reconnect (URL shown in the transcript) and avoid duplicating
-//!   the URL into the transcript.
+//! - [`UiRuntime::mutations`] — the ordered, bounded inbox on which the
+//!   connection supervisor (link lifecycle and connection handoff), control
+//!   verbs and blocking tasks deliver work to the loop.
 //! - [`UiRuntime::dirty`] / [`UiRuntime::dirty_notify`] — the redraw
-//!   signal/wakeup pair: translators flip the flag and notify so the loop's
-//!   `select!` wakes immediately; high-frequency stream updates rely on the
-//!   loop's heartbeat instead.
+//!   flag/wakeup pair: an out-of-loop producer flips the flag and notifies so
+//!   the loop's `select!` wakes immediately instead of waiting for its poll
+//!   interval.
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-use tokio::sync::Mutex;
 
 pub(crate) fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -42,15 +28,8 @@ pub(crate) fn now_epoch_ms() -> u64 {
 pub struct UiRuntime {
     pub dirty: Arc<AtomicBool>,
     pub dirty_notify: Arc<tokio::sync::Notify>,
-    /// Stream-coalescing hint (loop ↔ translator; see module docs).
-    pub is_responding: Arc<AtomicBool>,
-    /// Mirror of `App::awaiting_oauth_add` (loop → translator; see module docs).
-    pub awaiting_oauth_add: Arc<AtomicBool>,
-    /// The session the user is currently viewing (loop → translator;
-    /// see module docs).
-    pub viewed_session_id: Arc<Mutex<Option<String>>>,
-    /// The mutation channel's sink, reachable from loop-side spawns
-    /// (dashboard control receipts) and handed to the translators.
+    /// The loop inbox's sink, for producers outside the loop (supervisor link
+    /// lifecycle, control-verb receipts, blocking tasks).
     pub(crate) mutations: crate::shell::event_loop::mutations::MutationSink,
 }
 
@@ -58,13 +37,10 @@ impl UiRuntime {
     #[cfg(test)]
     pub fn minimal_for_test() -> Self {
         let (tx, _rx) =
-            tokio::sync::mpsc::channel::<crate::shell::event_loop::mutations::AppMutation>(16);
+            tokio::sync::mpsc::channel::<crate::shell::event_loop::mutations::LoopInput>(16);
         Self {
             dirty: Arc::new(AtomicBool::new(false)),
             dirty_notify: Arc::new(tokio::sync::Notify::new()),
-            is_responding: Arc::new(AtomicBool::new(false)),
-            awaiting_oauth_add: Arc::new(AtomicBool::new(false)),
-            viewed_session_id: Arc::new(Mutex::new(None)),
             mutations: crate::shell::event_loop::mutations::MutationSink::new(tx),
         }
     }

@@ -44,10 +44,11 @@ mod dialogs;
 
 pub use dialogs::{
     ConnectionDetailDialog, ConnectionsDialog, ContextPlanDialog, DialogOutcome, DialogRenderCtx,
-    DialogView, Dialogs, HelpDialog, HistorySearchDialog, McpDialog, ModelsDialog, NoticesDialog,
-    PaletteDialog, PermissionsDialog, PortShareDialog, QueueDialog, QuotasDialog,
-    SessionTraceDialog, SessionTreeDialog, SessionsDialog, SkillsDialog, ThreadStatsDialog,
-    ThreadsDialog, ToolsDialog, TraceAttemptKey, TraceView, UsageStatsDialog, WorkspaceTrustDialog,
+    DialogView, Dialogs, HelpDialog, HistoryPreviewState, HistorySearchDialog, McpDialog,
+    ModelsDialog, NoticesDialog, PaletteDialog, PermissionsDialog, PortShareDialog, QueueDialog,
+    QuotasDialog, SessionTraceDialog, SessionTreeDialog, SessionsDialog, SkillsDialog,
+    ThreadStatsDialog, ThreadsDialog, ToolsDialog, TraceAttemptKey, TraceView, UsageStatsDialog,
+    WorkspaceTrustDialog,
 };
 
 pub use nuo_view::view_header::{ClientTab, SceneKind, TabKind};
@@ -552,27 +553,6 @@ impl SurfaceRouter {
     /// Currently active tab, if any.
     pub fn active_tab(&self) -> Option<&ClientTab> {
         self.tabs.get(self.active_tab)
-    }
-
-    /// The thread tabs in order, plus the focused thread id.
-    ///
-    /// This is the *only* projection a bench stores. Dashboard and settings
-    /// tabs carry no thread id and are therefore invisible here: a desk is a
-    /// list of threads, not of views, so opening the dashboard must never
-    /// rewrite what the user had open.
-    pub fn thread_signature(&self) -> (Vec<String>, Option<String>) {
-        let open: Vec<String> = self
-            .tabs
-            .iter()
-            .filter_map(|tab| tab.thread_id())
-            .map(str::to_string)
-            .collect();
-        let active = self
-            .tabs
-            .get(self.active_tab)
-            .and_then(|tab| tab.thread_id())
-            .map(str::to_string);
-        (open, active)
     }
 
     /// Currently active tab mutably, if any.

@@ -9,21 +9,19 @@ use super::{E, M, TranslatorState, now_ms};
 
 impl TranslatorState {
     /// Control-plane notices/errors and local client operations.
-    pub(super) async fn handle_notice_and_client_ops(&mut self, resp: AgentResponse) {
+    pub(super) fn handle_notice_and_client_ops(&mut self, resp: AgentResponse) {
         match resp {
             AgentResponse::Error(msg) => {
-                self.mutations.send(M::ClearSwitchingSession).await;
+                self.emit(M::ClearSwitchingSession);
                 // A control-plane error is a receipt: the toast
                 // surface carries it, the conversation does not.
-                self.mutations
-                    .send(M::NoticeDisclosure(
-                        crate::shell::app::notice_catalog::ClientNotice::LocalFault {
-                            topic: crate::shell::app::notice_catalog::ClientTopic::Client,
-                            message: msg,
-                        }
-                        .render(),
-                    ))
-                    .await;
+                self.emit(M::NoticeDisclosure(
+                    crate::shell::app::notice_catalog::ClientNotice::LocalFault {
+                        topic: crate::shell::app::notice_catalog::ClientTopic::Client,
+                        message: msg,
+                    }
+                    .render(),
+                ));
             }
             AgentResponse::TuiLayoutUpdated(_value) => {
                 // The apply path already set `app.viewport.transcript_layout`
@@ -32,26 +30,34 @@ impl TranslatorState {
             AgentResponse::TuiColorSchemeUpdated { .. } => {
                 // Applied optimistically; save failures arrive as `Error`.
             }
-            AgentResponse::WebSearchConfigSnapshot(snapshot) => {
-                self.mutations.send(M::WebConfig(Some(snapshot))).await;
+            AgentResponse::PluginConfigSnapshot(views) => {
+                self.emit(M::PluginConfig(views));
             }
-            AgentResponse::WebSearchConfigUpdated(snapshot) => {
-                // Authoritative post-update ack: re-render from persisted
-                // state, discarding any optimistic local edit.
-                self.mutations.send(M::WebConfig(Some(snapshot))).await;
+            AgentResponse::PluginConfigUpdated(view) => {
+                // Authoritative post-update ack for one plugin: swap just that
+                // entry, so every other plugin's page stays as it was.
+                self.emit(M::PluginConfigUpdated(Box::new(view)));
             }
             AgentResponse::CopyToClipboard { text } => {
-                let _ = crate::shell::clipboard::copy(&text).await;
+                // The loop must never block on a clipboard write: the outcome
+                // is discarded exactly as before, but on its own bounded task.
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(
+                        crate::shell::clipboard_ops::CLIP_TIMEOUT,
+                        crate::shell::clipboard::copy(&text),
+                    )
+                    .await;
+                });
             }
             AgentResponse::Exit => {
-                self.mutations.send(M::Quit).await;
+                self.emit(M::Quit);
             }
             _ => {}
         }
     }
 
     /// Round-level notices and terminal errors.
-    pub(super) async fn handle_notice_event(&mut self, session_id: String, event: RoundEvent) {
+    pub(super) fn handle_notice_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::Notice(notice) => {
                 // A trust **failure** is the review surface's round-trip
@@ -67,12 +73,10 @@ impl TranslatorState {
                 // feeding it here would render the workspace's own posture as if
                 // it were an error.
                 if notice.kind == nuo_protocol::NoticeKind::TrustFailure {
-                    self.mutations
-                        .send(M::TrustReviewAttestationError {
-                            thread_id: Some(session_id.clone()),
-                            message: notice.render_text(),
-                        })
-                        .await;
+                    self.emit(M::TrustReviewAttestationError {
+                        thread_id: Some(session_id.clone()),
+                        message: notice.render_text(),
+                    });
                 }
                 // The layer is derived from the surface context,
                 // never chosen by the producer and never the
@@ -94,11 +98,9 @@ impl TranslatorState {
                     // projects the wire notice into the funnel
                     // payload, taking the topic from
                     // the closed wire vocabulary.
-                    self.mutations
-                        .send(M::NoticeDisclosure(
-                            crate::shell::app::notice_catalog::RenderedNotice::from_core(&notice),
-                        ))
-                        .await;
+                    self.emit(M::NoticeDisclosure(
+                        crate::shell::app::notice_catalog::RenderedNotice::from_core(&notice),
+                    ));
                 }
             }
             RoundEvent::Error(e) => {
@@ -117,8 +119,7 @@ impl TranslatorState {
                 } else {
                     e
                 };
-                self.transcript(&session_id, E::RetractPendingToolSteps)
-                    .await;
+                self.transcript(&session_id, E::RetractPendingToolSteps);
                 let notice = TranscriptMessage::notice(NoticeSeverity::Error, message)
                     .with_sent_at_ms(now_ms());
                 self.transcript(
@@ -127,11 +128,9 @@ impl TranslatorState {
                         class: nuo_protocol::EventClass::TurnOutcome,
                         message: notice,
                     },
-                )
-                .await;
+                );
 
-                self.chrome(&session_id, event_loop::mutations::ChromeEdit::RoundFailed)
-                    .await;
+                self.chrome(&session_id, event_loop::mutations::ChromeEdit::RoundFailed);
             }
             _ => {}
         }
@@ -139,7 +138,7 @@ impl TranslatorState {
 
     /// Provider retry scheduling.
     #[allow(clippy::single_match)]
-    pub(super) async fn handle_retry_event(&mut self, session_id: String, event: RoundEvent) {
+    pub(super) fn handle_retry_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::RetryScheduled {
                 attempt,
@@ -147,8 +146,7 @@ impl TranslatorState {
                 delay_ms,
                 message,
             } => {
-                self.transcript(&session_id, E::RetractPendingToolSteps)
-                    .await;
+                self.transcript(&session_id, E::RetractPendingToolSteps);
                 let delay = std::time::Duration::from_millis(delay_ms);
                 let retry_at = std::time::Instant::now() + delay;
                 let progress = match self.thread_mut(&session_id).retry_progress.take() {
@@ -173,8 +171,7 @@ impl TranslatorState {
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::TransportSetback(published),
-                )
-                .await;
+                );
 
                 // The receipt: the setback is retained in the
                 // notice log (a viewport the user can open,
@@ -189,31 +186,25 @@ impl TranslatorState {
                 } else {
                     format!("{receipt} — {provider}/{model}: {fault}")
                 };
-                self.mutations
-                    .send(M::NoticeDisclosure(
-                        crate::shell::app::notice_catalog::ClientNotice::ProviderRetryScheduled {
-                            summary,
-                            // The detail is the fault verbatim so
-                            // the provider's full body stays
-                            // readable and pasteable in the viewer
-                            // now that the transcript no longer
-                            // carries it.
-                            detail: nuo_view::model::notice_text::display_text(&message),
-                        }
-                        .render(),
-                    ))
-                    .await;
+                self.emit(M::NoticeDisclosure(
+                    crate::shell::app::notice_catalog::ClientNotice::ProviderRetryScheduled {
+                        summary,
+                        // The detail is the fault verbatim so
+                        // the provider's full body stays
+                        // readable and pasteable in the viewer
+                        // now that the transcript no longer
+                        // carries it.
+                        detail: nuo_view::model::notice_text::display_text(&message),
+                    }
+                    .render(),
+                ));
             }
             _ => {}
         }
     }
 
     /// Background job lifecycle notices.
-    pub(super) async fn handle_background_job_event(
-        &mut self,
-        session_id: String,
-        event: RoundEvent,
-    ) {
+    pub(super) fn handle_background_job_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::BackgroundJobStarted(info) => {
                 let label = match &info.spec {
@@ -227,14 +218,12 @@ impl TranslatorState {
                         description, label, ..
                     } => label.as_deref().unwrap_or(description.as_str()),
                 };
-                self.mutations
-                    .send(M::BackgroundTaskStarted {
-                        thread_id: Some(session_id.clone()),
-                        id: info.id.0.clone(),
-                        label: label.to_string(),
-                        started_at_ms: info.created_at_ms,
-                    })
-                    .await;
+                self.emit(M::BackgroundTaskStarted {
+                    thread_id: Some(session_id.clone()),
+                    id: info.id.0.clone(),
+                    label: label.to_string(),
+                    started_at_ms: info.created_at_ms,
+                });
                 let message = TranscriptMessage::notice(
                     NoticeSeverity::Info,
                     format!("Background job started: {label} ({})", info.id.0),
@@ -246,8 +235,7 @@ impl TranslatorState {
                         class: nuo_protocol::EventClass::TurnOutcome,
                         message,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::BackgroundJobProgress { .. } => {}
             RoundEvent::BackgroundJobReady { job_id } => {
@@ -263,8 +251,7 @@ impl TranslatorState {
                         class: nuo_protocol::EventClass::TurnOutcome,
                         message,
                     },
-                )
-                .await;
+                );
             }
             RoundEvent::BackgroundJobCompleted(outcome) => {
                 let (label, is_success, exit_code, duration_secs) = match &outcome.state {
@@ -319,15 +306,13 @@ impl TranslatorState {
                         0,
                     ),
                 };
-                self.mutations
-                    .send(M::BackgroundTaskCompleted {
-                        thread_id: Some(session_id.clone()),
-                        id: outcome.job_id.0.clone(),
-                        success: is_success,
-                        exit_code,
-                        duration_secs,
-                    })
-                    .await;
+                self.emit(M::BackgroundTaskCompleted {
+                    thread_id: Some(session_id.clone()),
+                    id: outcome.job_id.0.clone(),
+                    success: is_success,
+                    exit_code,
+                    duration_secs,
+                });
                 let severity = if is_success {
                     NoticeSeverity::Info
                 } else {
@@ -340,8 +325,7 @@ impl TranslatorState {
                         class: nuo_protocol::EventClass::TurnOutcome,
                         message,
                     },
-                )
-                .await;
+                );
             }
             _ => {}
         }

@@ -1529,7 +1529,7 @@ fn announced_command_and_find_steps_advance_with_arguments() {
     )));
     assert_eq!(
         cmd_step.tool_step_summary().expect("summary"),
-        "Run git (running)"
+        "Run git status (running)"
     );
 
     let mut find_step = TranscriptMessage::tool_step_announced("c2", "find_files");
@@ -1584,10 +1584,6 @@ fn adr0046_streaming_projection_and_bifurcated_lifecycle() {
         .expect("semantic summary");
     assert_eq!(line.to_plain_text(), "Edit src/model/auth.rs");
     assert_eq!(suffix.as_deref(), Some(" (receiving input 0 KB)"));
-
-    // Diff hunks can already be extracted before JSON finishes!
-    let hunks = crate::tools::diff_hunks_for("edit_text", partial_args);
-    assert_eq!(hunks.len(), 1);
 
     // 3. Arguments complete and tool is dispatched (Ingesting -> Executing)
     let complete_args =

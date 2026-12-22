@@ -175,8 +175,8 @@ pub(crate) fn start_fresh_thread_bare(app: &mut App) {
         } else {
             None
         };
-    let cwd = app.session.cwd.clone();
-    let sent = app.subscribe_thread(nuo_protocol::ThreadTarget::New { options: None }, Some(cwd));
+    let project = app.session.project_scope.clone();
+    let sent = app.subscribe_thread(nuo_protocol::ThreadTarget::New { options: None }, project);
     if !sent {
         // Nothing is in flight, so nothing will replace the empty thread: keep it.
         app.session.replace_empty_thread = None;

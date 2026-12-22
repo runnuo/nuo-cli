@@ -22,8 +22,11 @@ impl App {
         match self.link.tx.try_send(outbound) {
             Ok(()) => true,
             Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                self.record_client_notice(ClientNotice::LinkSendFailed);
-                tracing::warn!("outbound Wire queue full; intent rejected");
+                // Full is backpressure, not a lost link: the socket is alive and
+                // the intent simply could not be accepted. Reporting it as a
+                // dead connection would be false (`[INV-FLOW-02]`).
+                self.record_client_notice(ClientNotice::LinkSendBusy);
+                tracing::warn!("outbound Wire queue full; intent refused");
                 false
             }
             Err(_) => {

@@ -46,6 +46,7 @@ pub fn dashboard(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
         frame,
         DashboardProps {
             time_format: ctx.time_format,
+            now_secs: (super::super::fixtures::FIXED_NOW_SECS),
             rows: &rows,
             selected: 0,
             focus: DashboardFocus::List,

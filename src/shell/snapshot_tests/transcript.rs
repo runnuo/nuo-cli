@@ -36,9 +36,10 @@ fn resize_reanchors_the_manual_viewport_top() {
     let mut cache = HeightCache::default();
 
     // Locate the anchor target (MARK03) at 80 columns with scroll 0. The grid
-    // is a *window* onto the stream: the transcript band starts below the
-    // viewport's top margin, so a painted grid row's content-line offset is
-    // `grid_row - VIEWPORT_TOP_MARGIN`. The window must also be tall enough
+    // is a *window* onto the stream: the transcript sits on the scene surface's
+    // top edge and the stream opens with `STREAM_TOP_GAP_ROWS` blank content
+    // lines, so a painted grid row's content-line offset is
+    // `grid_row - STREAM_TOP_GAP_ROWS`. The window must also be tall enough
     // that MARK03 is actually on screen at scroll 0 — the long leading
     // paragraph pushes it well past a 30-row terminal.
     let wide = render_transcript_frame(&messages, 80, 60, 0usize, Some(&mut cache));
@@ -47,7 +48,7 @@ fn resize_reanchors_the_manual_viewport_top() {
         .lines()
         .position(|row| row.contains("MARK03"))
         .expect("MARK03 is visible at 80 columns")
-        - nuo_ui_primitives::primitives::VIEWPORT_TOP_MARGIN as usize;
+        - nuo_ui_primitives::design::STREAM_TOP_GAP_ROWS;
 
     // Park the viewport exactly on MARK03 and let the pass capture the anchor.
     let parked = render_transcript_frame(&messages, 80, 30, wide_line, Some(&mut cache));
@@ -144,7 +145,7 @@ fn resize_resolves_an_anchor_far_outside_the_stale_window() {
         .lines()
         .position(|row| row.contains("MARK20"))
         .expect("MARK20 is visible at 120 columns")
-        - nuo_ui_primitives::primitives::VIEWPORT_TOP_MARGIN as usize;
+        - nuo_ui_primitives::design::STREAM_TOP_GAP_ROWS;
     let parked = render_transcript_frame(&messages, 120, 24, wide_line, Some(&mut cache));
     assert!(
         first_content_row(&parked.grid).contains("MARK20"),

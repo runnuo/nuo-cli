@@ -7,11 +7,12 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "nuo-cli": ["nuo-host", "nuo-protocol", "nuo-ui-primitives", "nuo-view"],
     "nuo-ui-primitives": [],
-    "nuo-view": ["nuo-protocol", "nuo-ui-primitives"],
+    "nuo-view": ["nuo-protocol", "nuo-ui-primitives", "nuo-ui-view"],
 }
 SIBLINGS = {
     "nuo-host": "nuo-lib",
     "nuo-protocol": "nuo-lib",
+    "nuo-ui-view": "nuo-lib",
 }
 
 

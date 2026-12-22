@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #[cfg(unix)]
 mod uninstall;
+#[cfg(unix)]
+mod wire_fixture;
 
 #[test]
 fn version_works_with_an_empty_home_and_no_daemon() {
@@ -24,7 +26,7 @@ fn version_works_with_an_empty_home_and_no_daemon() {
 fn init_completes_partial_projects_and_preserves_user_files() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("project");
-    std::fs::create_dir_all(project.join(".agents/skills")).unwrap();
+    std::fs::create_dir_all(project.join(".nuo/skills")).unwrap();
     std::fs::write(project.join("AGENTS.md"), "existing").unwrap();
     std::fs::write(project.join(".gitignore"), "local").unwrap();
     for repeat in [false, true] {
@@ -42,8 +44,8 @@ fn init_completes_partial_projects_and_preserves_user_files() {
             repeat
         );
         assert!(project.join(".nuo/instructions/.keep").is_file());
-        assert!(project.join(".agents/skills/example/SKILL.md").is_file());
-        assert!(!project.join(".nuo/skills").exists());
+        assert!(project.join(".nuo/skills/example/SKILL.md").is_file());
+        assert!(!project.join(".agents").exists());
         assert_eq!(
             std::fs::read_to_string(project.join("AGENTS.md")).unwrap(),
             "existing"
@@ -61,9 +63,9 @@ fn init_rejects_redirected_skill_directories() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("project");
     let outside = home.path().join("outside");
-    std::fs::create_dir_all(project.join(".agents")).unwrap();
+    std::fs::create_dir_all(project.join(".nuo")).unwrap();
     std::fs::create_dir(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, project.join(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink(&outside, project.join(".nuo/skills")).unwrap();
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_nuo"))
         .env_clear()
         .env("HOME", home.path())

@@ -1,6 +1,9 @@
 //! Dialog keyboard input: navigation, sub-layers, and actions.
 
-use super::actions::{dialog_body_bounds, handle_dialog_click, handle_dialog_scroll, scroll_delta};
+use super::actions::{
+    ScrollDelta, apply_delta, dialog_body_bounds, handle_dialog_click, handle_dialog_scroll,
+    scroll_delta,
+};
 use super::entities::*;
 use super::navigation::{rotate, rotate_selectable};
 use super::*;
@@ -22,6 +25,9 @@ pub(super) fn input_dialog(
 
     // Viewport scrolling and spatial wheel delegation:
     if let Some(delta) = scroll_delta(action, app) {
+        if view.kind() == DialogKind::HistorySearch {
+            return history_search_scroll(view, action, delta);
+        }
         return handle_dialog_scroll(view, delta);
     }
     if let InputAction::DialogKeysScroll { delta } = action
@@ -44,6 +50,29 @@ pub(super) fn input_dialog(
             crate::shell::surfaces::OverlaySurface::Dialog(view.kind()),
         ));
         if let Some(modal_rect) = modal_bounds {
+            if view.kind() == DialogKind::HistorySearch {
+                // The history panel records the list body's painted rect
+                // (`body_top`/`body_height`) each frame, so a click addresses
+                // exactly the rows the paint used — whatever padding the
+                // active elevation gives the panel.
+                let (body_top, body_height) = {
+                    let d = view
+                        .as_any_mut()
+                        .downcast_mut::<HistorySearchDialog>()
+                        .expect("kind");
+                    (d.body_top, d.body_height)
+                };
+                if body_height > 0
+                    && *y >= body_top
+                    && *y < body_top.saturating_add(body_height)
+                    && *x >= modal_rect.x
+                    && *x < modal_rect.x + modal_rect.width
+                {
+                    let visual_row = (*y - body_top) as usize;
+                    return handle_dialog_click(view, visual_row, app, viewed_session_id);
+                }
+                return DialogOutcome::Consumed;
+            }
             let (body_top, body_bottom) = dialog_body_bounds(view.kind(), modal_rect);
             if *y >= body_top
                 && *y < body_bottom
@@ -219,8 +248,15 @@ pub(super) fn input_dialog(
                 .downcast_mut::<HistorySearchDialog>()
                 .expect("kind");
             let cur = e.index.min(count.saturating_sub(1));
-            e.index = rotate(cur, count, forward);
-            e.follow = true;
+            let next = rotate(cur, count, forward);
+            if next != cur {
+                e.index = next;
+                e.follow = true;
+                // A new entry is a new reading: anchor the composer-slot
+                // preview to it (first match or top) instead of keeping the
+                // previous entry's scroll offset.
+                e.preview.reanchor();
+            }
             DialogOutcome::Consumed
         }
         DialogKind::Threads => {
@@ -409,6 +445,36 @@ pub(super) fn input_dialog(
             DialogOutcome::Consumed
         }
     }
+}
+
+/// History search owns two scrollable surfaces from one action vocabulary:
+/// the wheel (`ScrollUp`/`ScrollDown`) drives the **list** under the pointer,
+/// while the page keys and edge jumps drive the **preview** in the composer
+/// slot — the list already has a keyboard cursor (`↑`/`↓`, `Ctrl+P`/`Ctrl+N`),
+/// so the preview is the reading surface that has no other keyboard scroll.
+#[allow(clippy::expect_used)]
+fn history_search_scroll(
+    view: &mut dyn DialogView,
+    action: &InputAction,
+    delta: ScrollDelta,
+) -> DialogOutcome {
+    use InputAction as A;
+    let e = view
+        .as_any_mut()
+        .downcast_mut::<HistorySearchDialog>()
+        .expect("kind");
+    match action {
+        A::ScrollUp | A::ScrollDown | A::Wheel { .. } => {
+            apply_delta(&mut e.scroll, delta);
+            e.follow = false;
+        }
+        A::ScrollPageUp => e.preview.page_up(),
+        A::ScrollPageDown => e.preview.page_down(),
+        A::ScrollTop => e.preview.to_top(),
+        A::ScrollBottom => e.preview.to_bottom(),
+        _ => return DialogOutcome::Unhandled,
+    }
+    DialogOutcome::Consumed
 }
 
 /// One arrow step through the session-trace drill-down (L1 rounds → L2 turns →

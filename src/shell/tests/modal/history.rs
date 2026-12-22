@@ -194,19 +194,12 @@ async fn adopt_as_draft_replaces_stale_draft_and_is_restored() {
 #[tokio::test]
 async fn slash_dispatch_never_arms_activity_state() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     let session = crate::shell::HookStartSource::Remote {
         session_id: "session-a".to_string(),
     };
 
     super::event_loop::handle_send_slash(&mut app, &session, "/delegate on".to_string()).await;
 
-    assert!(
-        !runtime
-            .is_responding
-            .load(std::sync::atomic::Ordering::SeqCst),
-        "a command must not arm is_responding"
-    );
     assert!(
         app.threads.phase.is_none(),
         "a command must not paint an optimistic activity label"

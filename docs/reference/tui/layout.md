@@ -8,6 +8,21 @@ This page is the review anchor cited by `crates/nuo-view/src/footer_stack.rs` (t
 
 ## 1. Vertical Band Composition
 
+Every full-screen scene is composed on the single shared skeleton in
+`nuo_view::scene_frame::draw_scene_frame`. A scene hands the skeleton its head
+projection (`SceneHead`: TabBar + SceneBar) and the height of its own footer
+band, then paints only the body (and whatever its footer band holds). No scene
+splits the terminal itself.
+
+The skeleton starts the head band at the terminal's top edge — there is no
+top margin above the TabBar — and reserves the terminal's last row for the
+global client bar (`VIEWPORT_BOTTOM_MARGIN`), so a scene footer ends flush
+above that row. This holds whether or not the client holds any tab: the empty
+desk (`SceneKind::Home`) uses the same skeleton as a live thread, which is why
+an empty strip still paints its TabBar on row 0 and its SceneBar on row 1.
+`viewport_rect` (with its `VIEWPORT_TOP_MARGIN`) belongs to floating surfaces
+(modals, completion menus), never to a scene layout.
+
 The shell composes the tab and scene bars, content, scene footer and one global client row in `event_loop/render.rs`.
 
 ```text
@@ -125,6 +140,15 @@ The footer is a **declarative** stack: the caller lists rows `(id, height)` in d
 
 The rows place flush by construction: the zero-gap tokens (`FOOTER_TOP_GAP_ROWS`, `ACTIVITY_COMPOSER_GAP_ROWS`, `COMPOSER_HINT_GAP_ROWS`, all `0`) mean no gap row is ever inserted between adjacent chrome rows. This flush-ness is the contract asserted by `crates/nuo-view/src/footer_stack.rs`.
 
+### 3.1 History Search Borrows the Composer Slot
+
+`Ctrl+R` opens the history search as two cooperating halves with one owner each:
+
+- **List panel** (floating above the composer, never taller than 10 rows + 4 chrome rows: top pad, header, query row, bottom pad). The header names the surface and the match count; the query row is the live fuzzy filter with its own caret (`CaretOwner::Overlay`); the body lists the ranked rows, collapsing multi-line entries to one line with a quantified `↵ N lines` cue. `↑`/`↓` (and `Ctrl+P`/`Ctrl+N`, `Ctrl+R`/`Ctrl+Shift+R`) walk the selection; the wheel over the panel scrolls the list. The panel's ceiling is the lower of the activity bar's top edge and the head band's bottom edge, so it never paints over live chrome.
+- **Preview** (the `FooterRowId::Composer` slot, painted read-only). It shows the selected entry's full text soft-wrapped to the slot width with fuzzy-match highlights, re-anchoring to the first fuzzy match (or the top) whenever the selection or query changes. Its height is a fixed budget for the whole search session — `clamp(chat_viewport_height / 3, 4, chat_viewport_height / 2)` — so browsing candidates never resizes the footer or shifts the list above it. `PgUp`/`PgDn` (and `Ctrl+↑`/`Ctrl+↓`, `Ctrl+Home`/`Ctrl+End`) page the preview; the wheel over the preview scrolls it. Overflow is disclosed only when present: the padding rows turn into `↑ N lines  PgUp` / `↓ N lines  PgDn`, and the meta row appends an `a–b/N lines` readout.
+
+The composer draft is never touched, stashed, or borrowed (`[INV-INPUT-01]`): returning from the search finds it intact, and the preview's badge names the role and whether unsent draft text survived the slot swap.
+
 ---
 
 ## 4. Design Tokens
@@ -188,7 +212,7 @@ The content body's margins are defined in `crates/nuo-ui-primitives/src/primitiv
 
 | Token | Value | Meaning |
 | :--- | :--- | :--- |
-| `VIEWPORT_TOP_MARGIN` | 1 | Content-body top margin (replaced by the head band when a head exists) |
+| `VIEWPORT_TOP_MARGIN` | 1 | Top margin used by `viewport_rect` for floating surfaces (modals, completion menus). Full-screen scenes are composed on `scene_frame` and do not use it |
 | `VIEWPORT_BOTTOM_MARGIN` | 1 | Global client bar below the scene footer |
 | `VIEWPORT_H_MARGIN` | 0 | Content-body horizontal margin |
 

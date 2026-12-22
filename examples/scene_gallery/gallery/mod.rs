@@ -217,16 +217,16 @@ const SCENE_TABLE: &[SceneDef] = &[
         draw: scenes::settings::components,
     },
     SceneDef {
-        id: "settings-web-search",
-        title: "Settings  Web Search",
+        id: "settings-plugin-search",
+        title: "Settings  Plugin Search",
         domain: Domain::Settings,
-        draw: scenes::settings::web_search,
+        draw: scenes::settings::plugin_search,
     },
     SceneDef {
-        id: "settings-web-reader",
-        title: "Settings  Web Reader",
+        id: "settings-plugin-reader",
+        title: "Settings  Plugin Reader",
         domain: Domain::Settings,
-        draw: scenes::settings::web_reader,
+        draw: scenes::settings::plugin_reader,
     },
     SceneDef {
         id: "settings-system",

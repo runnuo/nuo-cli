@@ -1,18 +1,18 @@
-//! The mutation applier (M1): the **sole writer** of `App`.
+//! The mutation applier: the **sole writer** of `App`.
 //!
-//! Every [`AppMutation`] produced by the response translator (and the
-//! monitor client) lands here. The applier is deliberately mechanical: the
-//! translator pre-builds payloads (attribution, effort, positions, fallback
-//! messages, disclosure defaults); the applier executes the edit against
-//! `App` and maintains the two bookkeeping facts the render loop consumes —
-//! the height-cache invalidation and the "transcript changed" flag that
-//! drives bottom-follow scrolling.
+//! Every [`AppMutation`] — produced in-loop by the wire translators, or
+//! delivered over the inbox by an out-of-loop producer (link lifecycle,
+//! control-verb receipts, a blocking task) — lands here. The applier is
+//! deliberately mechanical: the translator pre-builds payloads (attribution,
+//! effort, positions, fallback messages, disclosure defaults); the applier
+//! executes the edit against `App` and maintains the two bookkeeping facts the
+//! render loop consumes — the height-cache invalidation and the "transcript
+//! changed" flag that drives bottom-follow scrolling.
 mod transcript;
 pub(crate) use transcript::apply_transcript_for;
 
 use crate::shell::app::App;
 use crate::shell::event_loop::mutations::{AppMutation, ChromeEdit};
-use crate::shell::event_loop::runtime::UiRuntime;
 
 use nuo_view::phase::Phase;
 
@@ -50,9 +50,20 @@ fn merge_client_local_commands(catalog: &mut nuo_protocol::CommandCatalog) {
     }
 }
 
+/// Apply every mutation in order. Returns whether any of them changed
+/// something a frame must observe (the loop ORs this into its dirty
+/// computation). No mutation is skipped because an earlier one was a no-op.
+pub(crate) fn apply_all(app: &mut App, mutations: impl IntoIterator<Item = AppMutation>) -> bool {
+    let mut changed = false;
+    for mutation in mutations {
+        changed |= apply(app, mutation);
+    }
+    changed
+}
+
 /// Apply one mutation. Returns whether anything changed that a frame must
 /// observe (the loop ORs this into its dirty computation).
-pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -> bool {
+pub(crate) fn apply(app: &mut App, mutation: AppMutation) -> bool {
     match mutation {
         AppMutation::Transcript { thread_id, edit } => {
             apply_transcript_for(app, thread_id.as_deref(), edit)
@@ -60,7 +71,7 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
 
         // ---- Chrome / round lifecycle -------------------------------------
         AppMutation::ChromeEdit { thread_id, edit } => {
-            apply_chrome_mutation(app, runtime, thread_id.as_deref(), edit)
+            apply_chrome_mutation(app, thread_id.as_deref(), edit)
         }
         AppMutation::SetRoundCount { thread_id, round } => {
             let (Some(inst), is_fg) = app.threads.resolve_mut(thread_id.as_deref()) else {
@@ -120,6 +131,7 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
             false
         }
         AppMutation::ForgetDeletedThreadDraft(thread_id) => {
+            app.surfaces.thoughts.forget(&thread_id);
             app.surfaces.drafts.forget(&thread_id);
             app.surfaces.drafts.flush();
             false
@@ -169,7 +181,6 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
             app.session
                 .running_sessions
                 .retain(|id| app.threads.get(id).is_none_or(|t| t.is_responding()));
-            sync_runtime_responding(app, runtime);
             true
         }
         AppMutation::BackgroundTaskStarted {
@@ -260,8 +271,41 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
             inst.current_thinking = thinking;
             is_fg
         }
-        AppMutation::WebConfig(snapshot) => {
-            app.surfaces.websearch_config = snapshot;
+        AppMutation::PluginConfigUpdated(view) => {
+            let views = &mut app.surfaces.plugin_configs;
+            match views
+                .iter_mut()
+                .find(|existing| existing.plugin_id == view.plugin_id)
+            {
+                Some(existing) => *existing = *view,
+                None => views.push(*view),
+            }
+            true
+        }
+        AppMutation::PluginConfig(views) => {
+            app.surfaces.plugin_configs = views;
+            // A startup `nuo settings <name>` request was held until the page
+            // list existed, because the list's length and order depend on
+            // which plugins the server reports.
+            if let Some(name) = app.surfaces.pending_settings_category.take() {
+                let pages = app.settings_pages();
+                match nuo_view::views::settings::resolve_category(&name, &pages) {
+                    Some(index) => {
+                        app.surfaces.config_category = index;
+                        app.surfaces.config_detail_index = 0;
+                        app.surfaces.config_detail_scroll = 0;
+                        app.surfaces.config_hover_index = None;
+                    }
+                    None => {
+                        crate::shell::event_loop::sync::show_local_toast(
+                            app,
+                            format!("Unknown settings page `{name}`"),
+                            true,
+                            std::time::Duration::from_millis(2600),
+                        );
+                    }
+                }
+            }
             true
         }
         AppMutation::ServerEndpoints(report) => apply_server_endpoints(app, report),
@@ -329,7 +373,7 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             true
         }
-        AppMutation::LinkLost { reason } => apply_link_lost(app, reason),
+        AppMutation::LinkLost { loss } => apply_link_lost(app, loss),
         AppMutation::PersistenceHealth(health) => {
             app.session.persistence_health = health;
             true
@@ -365,15 +409,6 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
     }
 }
 
-/// Mirror the aggregate liveness hint into `UiRuntime::is_responding` so
-/// stream delta coalescing stays active whenever *any* resident thread is live.
-fn sync_runtime_responding(app: &App, runtime: &UiRuntime) {
-    let any = app.threads.any_responding() || !app.session.running_sessions.is_empty();
-    runtime
-        .is_responding
-        .store(any, std::sync::atomic::Ordering::SeqCst);
-}
-
 /// Whether `thread_id` belongs to the tab the user is currently looking at.
 ///
 /// When tabs are mounted, only the active tab's thread is viewed — so a
@@ -401,12 +436,7 @@ fn is_viewed_thread_tab(app: &App, thread_id: &str, is_fg: bool) -> bool {
 /// Apply a chrome edit directly to the target [`ThreadInstance`] and mirror the
 /// resulting running state into the session-keyed bookkeeping the keymap and
 /// queue bar consume ( `[INV-INSTANCE-01]` / `[INV-INSTANCE-02]`).
-fn apply_chrome_mutation(
-    app: &mut App,
-    runtime: &UiRuntime,
-    thread_id: Option<&str>,
-    edit: ChromeEdit,
-) -> bool {
+fn apply_chrome_mutation(app: &mut App, thread_id: Option<&str>, edit: ChromeEdit) -> bool {
     let is_turn_perf = matches!(edit, ChromeEdit::TurnPerformance(_));
     let is_round_started = matches!(
         edit,
@@ -459,8 +489,6 @@ fn apply_chrome_mutation(
             app.session.running_sessions.remove(&resolved_id);
         }
     }
-    sync_runtime_responding(app, runtime);
-
     // Foreground chrome changes repaint the activity/model bar. Background
     // threads request a repaint whenever their Tier 1 TabBar status changes
     // (Running, Attention, Succeeded, Failed, or Idle).
@@ -983,7 +1011,13 @@ fn apply_connection_detail(app: &mut App, detail: nuo_protocol::ConnectionDetail
     app.deliver_connection_detail(detail)
 }
 
+/// Fold the host's session rows into the app.
+///
+/// Returns whether anything a frame paints actually changed: an identical row
+/// set must not request a repaint (`[INV-FLOW-03]` — a projection that claims
+/// "changed" unconditionally turns every monitor frame into a full layout).
 fn apply_host_sessions(app: &mut App, rows: Vec<nuo_protocol::MonitoredThread>) -> bool {
+    let changed = app.session.host_sessions != rows;
     let open_thread_ids: std::collections::HashSet<String> = app
         .surfaces
         .surfaces
@@ -1034,7 +1068,7 @@ fn apply_host_sessions(app: &mut App, rows: Vec<nuo_protocol::MonitoredThread>) 
         }
     }
     app.session.host_sessions = rows;
-    true
+    changed
 }
 
 fn apply_server_endpoints(
@@ -1095,7 +1129,7 @@ fn apply_notice_disclosure(
 
 /// A dead link is not an exit: retain the reason, surface it, and let the
 /// attach loop re-dial.
-fn apply_link_lost(app: &mut App, reason: String) -> bool {
+fn apply_link_lost(app: &mut App, loss: crate::transport::LinkLoss) -> bool {
     // a dead link is not an exit. The session is still hosted
     // on the server; only this client's reader stopped, so intents can
     // no longer be delivered — which is exactly what `link_down` already
@@ -1106,10 +1140,10 @@ fn apply_link_lost(app: &mut App, reason: String) -> bool {
     nuo_host::diagnostics::record_event(
         "client",
         "link_lost",
-        &format!("session server link lost: {reason}"),
+        &format!("session server link lost: {}", loss.detail()),
         None,
     );
-    app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LinkLost { reason });
+    app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LinkLost { loss });
     true
 }
 

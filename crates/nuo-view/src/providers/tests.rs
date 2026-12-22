@@ -41,7 +41,7 @@ fn sample_template_specs() -> Vec<ConnectionTemplateSpec> {
             models: Vec::new(),
             default_url: Some("https://chatgpt.com/backend-api/codex/responses".to_string()),
             user_agent: None,
-            auth: ConnectionAuth::negotiated("chatgpt-codex"),
+            auth: ConnectionAuth::negotiated("openai-codex"),
             default_login_method: Some(LoginMethod::Browser),
         },
     ]

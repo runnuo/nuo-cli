@@ -209,6 +209,7 @@ pub fn threads_picker(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
                 session_info_scroll: &mut info_scroll,
                 sessions_loading: false,
                 running_sessions: Some(&running),
+                now_secs: super::super::fixtures::FIXED_NOW_SECS,
             },
             theme,
             ctx.time_format,

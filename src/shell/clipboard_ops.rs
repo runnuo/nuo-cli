@@ -69,7 +69,7 @@ fn show_ephemeral_toast(
 
 /// Bound on each clipboard operation. A stuck reader must never freeze the
 /// event loop's poll cadence.
-const CLIP_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const CLIP_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(super) fn spawn_clipboard_copy(
     tx: &mpsc::UnboundedSender<Result<CopyOutcome, String>>,

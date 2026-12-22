@@ -53,6 +53,141 @@ pub(crate) fn test_command_catalog() -> nuo_protocol::CommandCatalog {
         .expect("command catalog fixture parses")
 }
 
+/// A server-published plugin configuration snapshot for client tests.
+///
+/// One plugin (`demo`) with two groups: `search` carries an enum backend with a
+/// conditional secret and a bounded number, `reader` a boolean — the same
+/// vocabulary any configurable plugin declares, so the tests exercise the
+/// generic page without naming a real plugin.
+pub(crate) fn plugin_config_fixture(revision: u64) -> nuo_protocol::PluginConfigView {
+    use nuo_protocol::{
+        PluginConfigCondition, PluginConfigField, PluginConfigFieldKind, PluginConfigGroup,
+        PluginConfigOption, PluginConfigSchema,
+    };
+    use serde_json::json;
+
+    let field = |id: &str,
+                 group: &str,
+                 label: &str,
+                 kind: PluginConfigFieldKind,
+                 default: Option<serde_json::Value>,
+                 required: bool| PluginConfigField {
+        id: id.into(),
+        group: group.into(),
+        label: label.into(),
+        description: String::new(),
+        kind,
+        default,
+        options: Vec::new(),
+        min: None,
+        max: None,
+        step: None,
+        unit: None,
+        env: None,
+        when: None,
+        required,
+    };
+
+    let mut provider = field(
+        "search.provider",
+        "search",
+        "Provider",
+        PluginConfigFieldKind::Enum,
+        Some(json!("keyless")),
+        false,
+    );
+    provider.options = vec![
+        PluginConfigOption {
+            id: "keyless".into(),
+            label: "Keyless".into(),
+            description: "No credential needed".into(),
+        },
+        PluginConfigOption {
+            id: "hosted".into(),
+            label: "Hosted".into(),
+            description: "Needs an API token".into(),
+        },
+        PluginConfigOption {
+            id: "disabled".into(),
+            label: "Disabled".into(),
+            description: "Turn the backend off".into(),
+        },
+    ];
+    let mut token = field(
+        "search.hosted.token",
+        "search",
+        "API token",
+        PluginConfigFieldKind::Secret,
+        None,
+        true,
+    );
+    token.when = Some(PluginConfigCondition {
+        field: "search.provider".into(),
+        equals: json!("hosted"),
+    });
+    let mut endpoint = field(
+        "search.endpoint",
+        "search",
+        "Endpoint",
+        PluginConfigFieldKind::Text,
+        None,
+        false,
+    );
+    endpoint.when = Some(PluginConfigCondition {
+        field: "search.provider".into(),
+        equals: json!("hosted"),
+    });
+    let mut timeout = field(
+        "timeout_secs",
+        "search",
+        "Timeout",
+        PluginConfigFieldKind::Number,
+        Some(json!(20)),
+        false,
+    );
+    timeout.min = Some(1.0);
+    timeout.max = Some(120.0);
+    timeout.step = Some(5.0);
+    timeout.unit = Some("s".into());
+    let enabled = field(
+        "reader.enabled",
+        "reader",
+        "Enabled",
+        PluginConfigFieldKind::Bool,
+        Some(json!(false)),
+        false,
+    );
+    let schema = PluginConfigSchema {
+        groups: vec![
+            PluginConfigGroup {
+                id: "search".into(),
+                title: "Demo Search".into(),
+                description: "Search backend".into(),
+            },
+            PluginConfigGroup {
+                id: "reader".into(),
+                title: "Demo Reader".into(),
+                description: "Page reader".into(),
+            },
+        ],
+        fields: vec![provider, token, endpoint, timeout, enabled],
+    };
+    let values = schema.defaults();
+    let secrets = schema
+        .fields
+        .iter()
+        .filter(|field| field.is_secret())
+        .map(|field| (field.id.clone(), nuo_protocol::PluginSecretState::Missing))
+        .collect();
+    nuo_protocol::PluginConfigView {
+        plugin_id: "demo".into(),
+        revision,
+        schema,
+        values,
+        secrets,
+    }
+}
+
 fn thread_with_subagents() -> Vec<TranscriptMessage> {
     let mut a = TranscriptMessage::tool_step(
         "task_a",
@@ -179,7 +314,6 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             queue_exit_session: None,
             subscribed_threads: std::collections::HashSet::from(["test-session".to_string()]),
             session_detail: None,
-            cwd: cwd.clone(),
             current_session_id: "test-session".to_string(),
             persistence_health: None,
             server_phase: nuo_protocol::ServerPhase::Ready,
@@ -188,7 +322,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             pending_initial_subscribe: None,
             initial_subscribe_in_flight: false,
             initial_init_options: nuo_protocol::ThreadInitOptions::default(),
-            project_scope: None,
+            project_scope: Some(cwd.clone()),
             live_session_id: "session-test".to_string(),
             tui_config: nuo_view::tui_config::TuiConfig::default(),
             sessions_overview: Vec::new(),
@@ -279,8 +413,8 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             // session for (`test-session`), not on a tab: `headless_thread`
             // names that shape. A client cannot reach it.
             surfaces: crate::shell::surfaces::SurfaceRouter::headless_thread(),
+            thoughts: Default::default(),
             drafts: crate::shell::draft_store::DraftLedger::in_memory(),
-            bench: crate::shell::bench_session::BenchSession::detached(),
             modal_index: 0,
             config_scroll: 0,
             config_focus: crate::shell::overlays::ConfigFocus::Categories,
@@ -293,7 +427,8 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             tab_hover_since: None,
             tab_reveal_active: false,
             tab_shimmer_active: false,
-            websearch_config: None,
+            pending_settings_category: None,
+            plugin_configs: Vec::new(),
             config_dropdown: None,
             config_selected_rect: None,
             dashboard_filter: String::new(),
@@ -539,7 +674,7 @@ fn console_host_rows(app: &mut App) {
         round: 1,
         turn: None,
         output_tokens: 0,
-        elapsed_ms: 0,
+        round_started_at_ms: None,
         current_tool: None,
         activity: None,
         context_tokens: None,
@@ -565,7 +700,6 @@ async fn console_dispatch(app: &mut App, line: &str, create_when_bare: bool) {
 mod attach_readiness;
 mod command_log_scene;
 mod completion;
-mod desk_continuity;
 mod draft_persistence;
 mod elevation_pipeline;
 mod empty_desk;
@@ -577,6 +711,7 @@ mod modal;
 mod notices;
 mod provider_routes;
 mod runtime_views;
+mod scene_skeleton;
 mod steering_admission;
 mod stream_discard;
 mod surface_actions;

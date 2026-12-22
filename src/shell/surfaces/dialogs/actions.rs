@@ -10,7 +10,7 @@ pub(super) enum ScrollDelta {
     ToEnd,
 }
 
-fn apply_delta(scroll: &mut usize, delta: ScrollDelta) {
+pub(super) fn apply_delta(scroll: &mut usize, delta: ScrollDelta) {
     match delta {
         ScrollDelta::Lines(d) if d < 0 => {
             *scroll = scroll.saturating_sub((-d) as usize);
@@ -122,13 +122,10 @@ pub(super) fn handle_dialog_scroll(view: &mut dyn DialogView, delta: ScrollDelta
             DialogOutcome::Consumed
         }
         DialogKind::HistorySearch => {
-            let e = view
-                .as_any_mut()
-                .downcast_mut::<HistorySearchDialog>()
-                .expect("kind");
-            apply_delta(&mut e.scroll, delta);
-            e.follow = false;
-            DialogOutcome::Consumed
+            // History search splits its scroll across two surfaces (wheel =
+            // list, page keys = preview) and is routed by
+            // `input::history_search_scroll` before this generic delta path.
+            DialogOutcome::Unhandled
         }
         DialogKind::Queue => {
             let e = view
@@ -247,10 +244,6 @@ pub(super) fn handle_dialog_scroll(view: &mut dyn DialogView, delta: ScrollDelta
 
 pub(super) fn dialog_body_bounds(kind: DialogKind, modal_rect: Rect) -> (u16, u16) {
     match kind {
-        DialogKind::HistorySearch => (
-            modal_rect.y + 2,
-            modal_rect.y + modal_rect.height.saturating_sub(1),
-        ),
         DialogKind::Palette => (
             modal_rect.y + 5,
             modal_rect.y + modal_rect.height.saturating_sub(3),
@@ -518,9 +511,12 @@ pub(super) fn handle_dialog_click(
                 .expect("kind");
             let count = app.history_rows().len();
             let target_idx = e.scroll + visual_row;
-            if target_idx < count {
+            if target_idx < count && e.index != target_idx {
                 e.index = target_idx;
                 e.follow = true;
+                // A clicked row is a new reading: anchor its preview instead
+                // of keeping the previous entry's scroll window.
+                e.preview.reanchor();
             }
             DialogOutcome::Consumed
         }

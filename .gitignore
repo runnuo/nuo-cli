@@ -7,7 +7,6 @@
 /.nuo
 /.cargo/*
 !/.cargo/config.toml.example
-!/.cargo/local-siblings.toml
 
 # Databases & runtime session artifacts
 *.db

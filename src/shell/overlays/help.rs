@@ -124,12 +124,11 @@ fn chord(key: Key) -> Option<String> {
 /// One verb as a card row, under the user's remaps.
 fn verb_row(verb: &Verb, ctx: &PaletteContext) -> Option<HelpRow> {
     let key = chord(verb.effective_keycap(ctx)?)?;
-    let (desc, reason) = match verb.requires.check(ctx) {
-        crate::shell::keymap::Availability::Unavailable(reason) => {
-            (format!("{} ({reason})", verb.title), Some(reason))
-        }
-        crate::shell::keymap::Availability::Available => (verb.title.to_string(), None),
+    let reason = match verb.requires.check(ctx) {
+        crate::shell::keymap::Availability::Unavailable(reason) => Some(reason),
+        crate::shell::keymap::Availability::Available => None,
     };
+    let desc = verb.title.to_string();
     Some(HelpRow::detailed(key, desc, verb.detail, reason))
 }
 
@@ -141,7 +140,7 @@ fn verb_row(verb: &Verb, ctx: &PaletteContext) -> Option<HelpRow> {
 fn now_scene_rows(ctx: &PaletteContext) -> Vec<HelpRow> {
     let mut rows = Vec::new();
     for group in scene_verbs(ctx.scene()) {
-        for verb in group.iter().filter(|verb| verb.now) {
+        for verb in group.verbs.iter().filter(|verb| verb.now) {
             if verb.requires.check(ctx) != crate::shell::keymap::Availability::Available {
                 continue;
             }
@@ -234,7 +233,7 @@ fn scene_title(ctx: &PaletteContext) -> &'static str {
 pub(crate) fn reference_sections(ctx: &PaletteContext) -> Vec<HelpSection> {
     let mut scene_rows = Vec::new();
     for group in scene_verbs(ctx.scene()) {
-        for verb in group.iter() {
+        for verb in group.verbs.iter() {
             if let Some(row) = verb_row(verb, ctx) {
                 scene_rows.push(row);
             }
@@ -253,12 +252,11 @@ pub(crate) fn reference_sections(ctx: &PaletteContext) -> Vec<HelpSection> {
         };
         // One chord per row: a command bound twice keeps its primary. The
         // reference explains an unmet precondition instead of hiding the row.
-        let (desc, reason) = match (spec.availability)(&ctx.state) {
-            crate::shell::keymap::Availability::Unavailable(reason) => {
-                (format!("{} ({reason})", spec.title()), Some(reason))
-            }
-            crate::shell::keymap::Availability::Available => (spec.title().to_string(), None),
+        let reason = match (spec.availability)(&ctx.state) {
+            crate::shell::keymap::Availability::Unavailable(reason) => Some(reason),
+            crate::shell::keymap::Availability::Available => None,
         };
+        let desc = spec.title().to_string();
         let row = HelpRow::detailed(key, desc, spec.description, reason);
         if is_tab_command(spec.id) {
             tab_rows.push(row);
@@ -407,10 +405,18 @@ fn binding_spans(
     } else {
         theme.keycap_label_style()
     };
+    // A cause follows an em dash, the join grammar's one form for it, and it is
+    // painted here, once: expanding the row used to print the same reason again
+    // on a second line.
+    let mut text = row.desc.clone();
+    if let Some(reason) = row.reason {
+        text.push_str(" — ");
+        text.push_str(reason);
+    }
     vec![
         Span::styled(format_key_padded(&row.key, key_col_w), key_style),
         Span::raw(" ".repeat(JOIN_ENUMERATE_COLS)),
-        Span::styled(fit_desc(&row.desc, budget), desc_style),
+        Span::styled(fit_desc(&text, budget), desc_style),
     ]
 }
 
@@ -493,13 +499,8 @@ pub(crate) fn render_reference_view(
             } else {
                 line
             });
-            if is_selected && expanded {
-                if !row.detail.is_empty() {
-                    lines.push(detail_line(row.detail, body_width, theme.muted()));
-                }
-                if let Some(reason) = row.reason {
-                    lines.push(detail_line(reason, body_width, theme.warn()));
-                }
+            if is_selected && expanded && !row.detail.is_empty() {
+                lines.push(detail_line(row.detail, body_width, theme.muted()));
             }
             row_index += 1;
         }

@@ -29,7 +29,7 @@
 //! nothing rotates until the blocker clears.
 //!
 //! The wordmark source is pluggable: a caller may pass user-supplied lines
-//! (loaded from `$XDG_CONFIG_HOME/nuo/logo.txt`); when absent the built-in
+//! (loaded from `$XDG_CONFIG_HOME/nuo-cli/logo.txt`); when absent the built-in
 //! figlet wordmark is used. Either way the art is measured in **terminal
 //! display columns** (`unicode_width`), clamped to [`MIN_LOGO_COLS`] ×
 //! [`MIN_LOGO_ROWS`] ..= [`MAX_LOGO_COLS`] × [`MAX_LOGO_ROWS`], and only drawn
@@ -987,7 +987,7 @@ fn readiness_section(
 /// arguments, because two of them (`subject` and `guidance`) are the pair whose
 /// confusion this ADR exists to prevent.
 pub struct HeroProps<'a> {
-    /// A caller-supplied wordmark (from `$XDG_CONFIG_HOME/nuo/logo.txt`), when
+    /// A caller-supplied wordmark (from `$XDG_CONFIG_HOME/nuo-cli/logo.txt`), when
     /// present; absent means the built-in figure.
     pub logo: Option<&'a [String]>,
     /// What the hero may claim about the surface beneath it.

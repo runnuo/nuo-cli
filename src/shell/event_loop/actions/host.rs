@@ -218,8 +218,11 @@ async fn dispatch_create(app: &mut App, runtime: &UiRuntime, raw: &str, text: Op
     let tx = app.link.tx.clone();
     let mutations = runtime.mutations.clone();
     let dirty = (runtime.dirty.clone(), runtime.dirty_notify.clone());
-    let project_root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let project = project_root.display().to_string();
+    let project = app
+        .session
+        .project_scope
+        .as_ref()
+        .map(|p| p.display().to_string());
     tokio::spawn(async move {
         let outcome = crate::shell::client::send_control_over_link(
             &tx,

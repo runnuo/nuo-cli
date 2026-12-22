@@ -52,6 +52,9 @@ pub struct SessionsModalProps<'a> {
     pub session_info_scroll: &'a mut usize,
     pub sessions_loading: bool,
     pub running_sessions: Option<&'a std::collections::HashSet<String>>,
+    /// Wall-clock Unix seconds for every relative timestamp in the modal,
+    /// sampled once by the caller; tests and the gallery pass a fixed clock.
+    pub now_secs: u64,
 }
 
 /// One row of the picker's projected lineage forest.
@@ -337,6 +340,7 @@ pub fn draw_sessions_modal(
         session_info_scroll,
         sessions_loading,
         running_sessions,
+        now_secs,
     } = props;
     let area = modal_area(frame, FixedModalSpec::SESSIONS);
     let f = modal_frame(frame, area, theme, true, true);
@@ -444,10 +448,7 @@ pub fn draw_sessions_modal(
         follow_idx,
         SCROLL_EDGE_MARGIN,
     );
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = now_secs;
 
     let end = (start + visible).min(projected.len());
     let mut body: Vec<Line> = Vec::with_capacity(end - start);

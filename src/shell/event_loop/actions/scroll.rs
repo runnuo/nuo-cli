@@ -111,22 +111,35 @@ pub(crate) fn handle_wheel(
             };
             activate_tab_at_index(app, target_idx, runtime, viewed_session_id);
         }
-        Some(UiKey::Overlay(overlay))
-            if app.viewport.ui.contains(UiKey::Overlay(overlay), x, y) =>
-        {
-            if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-                let action = if up {
-                    input::InputAction::ScrollUp
-                } else {
-                    input::InputAction::ScrollDown
-                };
-                let outcome = ent.handle_input(&action, app, viewed_session_id);
-                app.surfaces.surfaces.put_active_view(ent);
-                if outcome.is_consumed() {
-                    return;
+        Some(UiKey::Overlay(overlay)) => {
+            if app.viewport.ui.contains(UiKey::Overlay(overlay), x, y) {
+                if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
+                    let action = if up {
+                        input::InputAction::ScrollUp
+                    } else {
+                        input::InputAction::ScrollDown
+                    };
+                    let outcome = ent.handle_input(&action, app, viewed_session_id);
+                    app.surfaces.surfaces.put_active_view(ent);
+                    if outcome.is_consumed() {
+                        return;
+                    }
                 }
+                scroll_tick(app, !up);
+            } else if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch)
+                && app.viewport.ui.contains(UiKey::Composer, x, y)
+            {
+                // The overlay barrier answers the pointer everywhere beneath
+                // it; inside the history preview (the composer slot) the wheel
+                // belongs to the preview, not to the draft editor the slot is
+                // temporarily standing in for.
+                let lines = if up { -3 } else { 3 };
+                app.surfaces
+                    .surfaces
+                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+                    .preview
+                    .scroll_lines(lines);
             }
-            scroll_tick(app, !up);
         }
         Some(UiKey::SettingsCategory(_)) => {
             app.surfaces.config_scroll = if up {
@@ -174,6 +187,19 @@ pub(crate) fn handle_wheel(
                     }
                 });
             }
+        }
+        Some(UiKey::Composer)
+            if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch) =>
+        {
+            // The composer slot is the history search's read-only preview
+            // while Ctrl+R is open: the wheel over it scrolls the preview,
+            // not the stashed draft editor that is not painted this frame.
+            let lines = if up { -3 } else { 3 };
+            app.surfaces
+                .surfaces
+                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+                .preview
+                .scroll_lines(lines);
         }
         Some(UiKey::Composer) if app.step_input_scroll(up, 4).is_none() => {
             scroll_tick(app, !up);

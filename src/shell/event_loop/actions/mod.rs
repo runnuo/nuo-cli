@@ -56,7 +56,7 @@ pub(crate) use tabs::{
     activate_tab_at_index, handle_add_tab, handle_close_tab, handle_close_tab_at,
 };
 
-pub(crate) use commands::handle_esc_interrupt_with_runtime;
+pub(crate) use commands::handle_esc_interrupt_and_settle;
 #[cfg(test)]
 pub(crate) use commands::{InterruptTarget, handle_esc_interrupt};
 
@@ -173,8 +173,7 @@ pub(super) async fn dispatch_action<W: std::io::Write>(
             handle_terminal_tab_action(app, terminal, action, runtime, viewed_session_id)
         }
         ActionFamily::Composer => {
-            handle_composer_input_action(app, action, runtime, session, viewed_session_id, paste_tx)
-                .await
+            handle_composer_input_action(app, action, session, viewed_session_id, paste_tx).await
         }
         ActionFamily::ProviderConfig => handle_provider_config_action(
             app,
@@ -214,15 +213,7 @@ pub(super) async fn dispatch_action<W: std::io::Write>(
             handle_queue_dispatch_action(app, runtime, viewed_session_id, action)
         }
         ActionFamily::Interrupt => {
-            handle_interrupt_action(
-                app,
-                runtime,
-                viewed_session_id,
-                copy_tx,
-                copy_pending,
-                action,
-            )
-            .await
+            handle_interrupt_action(app, viewed_session_id, copy_tx, copy_pending, action).await
         }
         ActionFamily::Mouse => handle_mouse_action(app, runtime, viewed_session_id, action).await,
     }
@@ -546,20 +537,19 @@ fn handle_terminal_tab_action<W: std::io::Write>(
 async fn handle_composer_input_action(
     app: &mut App,
     action: input::InputAction,
-    runtime: &UiRuntime,
     session: &crate::shell::HookStartSource,
     viewed_session_id: &str,
     paste_tx: &mpsc::UnboundedSender<clipboard::ClipboardRead>,
 ) -> ActionFlow {
     match action {
         input::InputAction::SendChat(text) => {
-            commands::handle_send_chat(app, runtime, viewed_session_id, text).await;
+            commands::handle_send_chat(app, viewed_session_id, text).await;
         }
         input::InputAction::SteerImmediate(text) => {
-            commands::handle_send_steer(app, runtime, viewed_session_id, text).await;
+            commands::handle_send_steer(app, viewed_session_id, text).await;
         }
         input::InputAction::QueueFollowUp(text) => {
-            commands::handle_queue_follow_up(app, runtime, viewed_session_id, text).await;
+            commands::handle_queue_follow_up(app, viewed_session_id, text).await;
         }
         input::InputAction::SendSlash(cmd) => {
             return commands::handle_send_slash(app, session, cmd).await;
@@ -824,24 +814,18 @@ fn handle_provider_config_action(
             handle_config_activate(app);
         }
         input::InputAction::ConfigSegmentPrev => {
-            if app.current_scene() == SceneKind::Settings
-                && crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category)
-                    == crate::shell::overlays::ConfigCategory::WebReader
-            {
-                app.surfaces.config_category =
-                    crate::shell::overlays::ConfigCategory::WebSearch as usize;
+            if app.current_scene() == SceneKind::Settings {
+                let count = app.settings_pages().len().max(1);
+                app.surfaces.config_category = (app.surfaces.config_category + count - 1) % count;
                 app.surfaces.config_detail_index = 0;
                 app.surfaces.config_detail_scroll = 0;
                 app.surfaces.config_hover_index = None;
             }
         }
         input::InputAction::ConfigSegmentNext => {
-            if app.current_scene() == SceneKind::Settings
-                && crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category)
-                    == crate::shell::overlays::ConfigCategory::WebSearch
-            {
-                app.surfaces.config_category =
-                    crate::shell::overlays::ConfigCategory::WebReader as usize;
+            if app.current_scene() == SceneKind::Settings {
+                let count = app.settings_pages().len().max(1);
+                app.surfaces.config_category = (app.surfaces.config_category + 1) % count;
                 app.surfaces.config_detail_index = 0;
                 app.surfaces.config_detail_scroll = 0;
                 app.surfaces.config_hover_index = None;
@@ -1059,7 +1043,7 @@ fn handle_navigation_focus_action(
             );
         }
         input::InputAction::OpenHistory => {
-            if !app.is_composer_focused() {
+            if !app.composer_plane_owns_keyboard() {
                 return ActionFlow::Handled;
             }
             enter_panel(
@@ -1869,7 +1853,6 @@ fn handle_queue_dispatch_action(
 
 async fn handle_interrupt_action(
     app: &mut App,
-    runtime: &UiRuntime,
     viewed_session_id: &str,
     copy_tx: &mpsc::UnboundedSender<Result<clipboard::CopyOutcome, String>>,
     copy_pending: &Arc<AtomicUsize>,
@@ -1882,8 +1865,7 @@ async fn handle_interrupt_action(
             // within that window actually interrupts the running task. A
             // press after the window lapsed starts a fresh window rather
             // than firing a stale confirmation.
-            handle_esc_interrupt_with_runtime(app, runtime, commands::InterruptTarget::Primary)
-                .await;
+            handle_esc_interrupt_and_settle(app, commands::InterruptTarget::Primary);
         }
         input::InputAction::CtrlC => {
             return commands::handle_ctrl_c(app, viewed_session_id, copy_tx, copy_pending);
@@ -1892,8 +1874,7 @@ async fn handle_interrupt_action(
             // Esc inside the Subagent scene: interrupt only the
             // viewed child, with the same armed press-twice contract. It never
             // reaches the primary round, so the outer turn keeps running.
-            handle_esc_interrupt_with_runtime(app, runtime, commands::InterruptTarget::Subagent)
-                .await;
+            handle_esc_interrupt_and_settle(app, commands::InterruptTarget::Subagent);
         }
         _ => {}
     }

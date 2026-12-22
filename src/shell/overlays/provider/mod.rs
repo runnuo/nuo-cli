@@ -13,8 +13,8 @@ mod tests;
 
 pub use connections::{draw_connection_detail_modal, draw_connections_modal};
 pub use editor::{
-    CustomEditorProps, draw_custom_provider_editor, draw_model_editor, draw_preset_chooser,
-    draw_web_value_editor,
+    CustomEditorProps, draw_custom_provider_editor, draw_model_editor, draw_plugin_value_editor,
+    draw_preset_chooser,
 };
 pub use models::draw_models_modal;
 pub use oauth::draw_oauth_pending;

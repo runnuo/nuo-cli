@@ -1,10 +1,10 @@
 ---
-source: nuo-tui/src/snapshot_tests.rs
+source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 8)"
 ---
 - Ask 1 question (0ms)
-  Proceed with the risky path? (2 options)
-  ↳ cancelled — no answer
+  Proceed with the risky path?
+    cancelled — no answer
 
 backgrounds:
 A=#070808  B=#111312  .=reset

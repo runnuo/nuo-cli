@@ -1,39 +1,37 @@
 //! Provider routing, picker and state-delta handling.
 
-use std::sync::atomic::Ordering;
-
 use nuo_protocol::AgentResponse;
 
-use super::{M, TranslatorState};
+use super::{M, TranslateFacts, TranslatorState};
 
 impl TranslatorState {
     /// Provider routing, auth/connect status, picker snapshots and the
     /// provider/context slices of state deltas.
-    pub(super) async fn handle_provider_state(&mut self, resp: AgentResponse) {
+    pub(super) fn handle_provider_state(
+        &mut self,
+        resp: AgentResponse,
+        facts: &TranslateFacts<'_>,
+    ) {
         match resp {
             AgentResponse::RouteSettings {
                 provider_id,
                 model,
                 overrides,
             } => {
-                self.mutations
-                    .send(M::RouteSettings {
-                        provider_id,
-                        model,
-                        overrides,
-                    })
-                    .await;
+                self.emit(M::RouteSettings {
+                    provider_id,
+                    model,
+                    overrides,
+                });
             }
             AgentResponse::PermissionsCleared => {
-                self.mutations.send(M::ClearPermissions).await;
+                self.emit(M::ClearPermissions);
             }
             AgentResponse::ProviderKeys(status) => {
-                self.mutations
-                    .send(M::KeyStatus(status.into_iter().collect()))
-                    .await;
+                self.emit(M::KeyStatus(status.into_iter().collect()));
             }
             AgentResponse::ProviderPicker(snapshot) => {
-                self.mutations.send(M::ProviderPicker(snapshot)).await;
+                self.emit(M::ProviderPicker(snapshot));
             }
             AgentResponse::ProviderSwitched {
                 thread_id,
@@ -65,18 +63,16 @@ impl TranslatorState {
                     ts.effort = effort.clone();
                     ts.thinking = thinking;
                 }
-                self.mutations
-                    .send(M::ProviderSwitched {
-                        thread_id: target_id,
-                        provider,
-                        model,
-                        effort,
-                        thinking,
-                    })
-                    .await;
+                self.emit(M::ProviderSwitched {
+                    thread_id: target_id,
+                    provider,
+                    model,
+                    effort,
+                    thinking,
+                });
             }
             AgentResponse::ProviderQuotas(snapshot) => {
-                self.mutations.send(M::ProviderQuotas(snapshot)).await;
+                self.emit(M::ProviderQuotas(snapshot));
             }
             AgentResponse::ConnectStatus(status) => {
                 match status {
@@ -95,42 +91,34 @@ impl TranslatorState {
                                 }
                             });
                         }
-                        self.mutations
-                            .send(M::Oauth(crate::shell::app::OauthAddSignal::Pending {
-                                url: url.clone(),
-                                user_code: user_code.clone(),
-                                message: message.clone(),
-                            }))
-                            .await;
+                        self.emit(M::Oauth(crate::shell::app::OauthAddSignal::Pending {
+                            url: url.clone(),
+                            user_code: user_code.clone(),
+                            message: message.clone(),
+                        }));
                         // The add-flow surfaces the URL/code in the
                         // OauthPending modal, so suppress the transcript
                         // notice there. Only the reconnect flow gets it.
-                        let in_add_flow = self.awaiting_oauth_add.load(Ordering::SeqCst);
+                        let in_add_flow = facts.awaiting_oauth_add;
                         if !in_add_flow {
-                            self.mutations
-                                .send(M::NoticeDisclosure(
-                                    crate::shell::app::notice_catalog::ClientNotice::OauthPending {
-                                        message: message.clone(),
-                                        url: url.clone(),
-                                        user_code: user_code.clone(),
-                                    }
-                                    .render(),
-                                ))
-                                .await;
+                            self.emit(M::NoticeDisclosure(
+                                crate::shell::app::notice_catalog::ClientNotice::OauthPending {
+                                    message: message.clone(),
+                                    url: url.clone(),
+                                    user_code: user_code.clone(),
+                                }
+                                .render(),
+                            ));
                         }
                     }
                     nuo_protocol::ConnectStatus::Done { provider } => {
-                        self.mutations
-                            .send(M::Oauth(crate::shell::app::OauthAddSignal::Done))
-                            .await;
-                        self.mutations
-                            .send(M::NoticeDisclosure(
-                                crate::shell::app::notice_catalog::ClientNotice::OauthAuthorized {
-                                    provider,
-                                }
-                                .render(),
-                            ))
-                            .await;
+                        self.emit(M::Oauth(crate::shell::app::OauthAddSignal::Done));
+                        self.emit(M::NoticeDisclosure(
+                            crate::shell::app::notice_catalog::ClientNotice::OauthAuthorized {
+                                provider,
+                            }
+                            .render(),
+                        ));
                     }
                     nuo_protocol::ConnectStatus::CatalogSyncWarning {
                         provider,
@@ -141,32 +129,26 @@ impl TranslatorState {
                         // account may not use this provider); a
                         // transient failure is not. Say which.
                         let refused = matches!(kind, nuo_protocol::CatalogSyncFailure::Refused);
-                        self.mutations
-                            .send(M::NoticeDisclosure(
-                                crate::shell::app::notice_catalog::ClientNotice::CatalogSyncWarning {
-                                    provider,
-                                    message,
-                                    refused,
-                                }
-                                .render(),
-                            ))
-                            .await;
+                        self.emit(M::NoticeDisclosure(
+                            crate::shell::app::notice_catalog::ClientNotice::CatalogSyncWarning {
+                                provider,
+                                message,
+                                refused,
+                            }
+                            .render(),
+                        ));
                     }
                     nuo_protocol::ConnectStatus::Failed { provider, message } => {
-                        self.mutations
-                            .send(M::Oauth(crate::shell::app::OauthAddSignal::Failed {
-                                message: message.clone(),
-                            }))
-                            .await;
-                        self.mutations
-                            .send(M::NoticeDisclosure(
-                                crate::shell::app::notice_catalog::ClientNotice::OauthConnectFailed {
-                                    provider,
-                                    message,
-                                }
-                                .render(),
-                            ))
-                            .await;
+                        self.emit(M::Oauth(crate::shell::app::OauthAddSignal::Failed {
+                            message: message.clone(),
+                        }));
+                        self.emit(M::NoticeDisclosure(
+                            crate::shell::app::notice_catalog::ClientNotice::OauthConnectFailed {
+                                provider,
+                                message,
+                            }
+                            .render(),
+                        ));
                     }
                 }
             }
@@ -178,23 +160,19 @@ impl TranslatorState {
                     ts.model = model.clone();
                     ts.effort = delta.effort.clone();
                     ts.thinking = delta.thinking;
-                    self.mutations
-                        .send(M::ProviderSwitched {
-                            thread_id: Some(tid),
-                            provider,
-                            model,
-                            effort: delta.effort,
-                            thinking: delta.thinking,
-                        })
-                        .await;
+                    self.emit(M::ProviderSwitched {
+                        thread_id: Some(tid),
+                        provider,
+                        model,
+                        effort: delta.effort,
+                        thinking: delta.thinking,
+                    });
                 }
                 if let Some(ct) = delta.context_tokens {
-                    self.mutations
-                        .send(M::ContextTokens {
-                            session_id: delta.thread_id,
-                            snapshot: ct,
-                        })
-                        .await;
+                    self.emit(M::ContextTokens {
+                        session_id: delta.thread_id,
+                        snapshot: ct,
+                    });
                 }
             }
             _ => {}

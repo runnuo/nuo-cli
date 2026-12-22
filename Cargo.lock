@@ -1357,6 +1357,7 @@ dependencies = [
  "hex",
  "inventory",
  "jiff",
+ "nuo-ui-view",
  "serde",
  "serde_json",
  "sha2",
@@ -1379,6 +1380,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuo-ui-view"
+version = "0.0.1"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "nuo-view"
 version = "0.0.1"
 dependencies = [
@@ -1386,6 +1394,7 @@ dependencies = [
  "jiff",
  "nuo-protocol",
  "nuo-ui-primitives",
+ "nuo-ui-view",
  "serde",
  "serde_json",
  "similar",

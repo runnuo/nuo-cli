@@ -6,7 +6,7 @@
 //!
 //! ```json
 //! {
-//!   "protocol": 49,
+//!   "protocol": 50,
 //!   "version": "0.0.109",
 //!   "artifacts": {
 //!     "x86_64-unknown-linux-gnu": {
@@ -170,7 +170,7 @@ mod tests {
 
     fn manifest_json(version: &str, digest: &str) -> String {
         format!(
-            r#"{{"protocol":49,"version":"{version}","artifacts":{{"x86_64-unknown-linux-gnu":{{"url":"https://example.test/nuo","sha256":"{digest}"}}}}}}"#
+            r#"{{"protocol":50,"version":"{version}","artifacts":{{"x86_64-unknown-linux-gnu":{{"url":"https://example.test/nuo","sha256":"{digest}"}}}}}}"#
         )
     }
 
@@ -193,12 +193,12 @@ mod tests {
     #[test]
     fn a_manifest_with_no_artifacts_or_version_is_refused() {
         assert!(
-            ReleaseManifest::parse(br#"{"protocol":49,"version":"1.0.0","artifacts":{}}"#).is_err()
+            ReleaseManifest::parse(br#"{"protocol":50,"version":"1.0.0","artifacts":{}}"#).is_err()
         );
         assert!(
             ReleaseManifest::parse(
                 format!(
-                    r#"{{"protocol":49,"version":"  ","artifacts":{{"t":{{"url":"https://x","sha256":"{}"}}}}}}"#,
+                    r#"{{"protocol":50,"version":"  ","artifacts":{{"t":{{"url":"https://x","sha256":"{}"}}}}}}"#,
                     digest()
                 )
                 .as_bytes()
@@ -212,7 +212,7 @@ mod tests {
         let json = manifest_json("1.0.1", &digest());
         for body in [
             json.replace("https://", "http://"),
-            json.replace(r#""protocol":49"#, r#""protocol":0"#),
+            json.replace(r#""protocol":50"#, r#""protocol":0"#),
         ] {
             assert!(ReleaseManifest::parse(body.as_bytes()).is_err());
         }
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn a_non_http_url_is_refused() {
         let body = format!(
-            r#"{{"protocol":49,"version":"1.0.0","artifacts":{{"t":{{"url":"file:///etc/passwd","sha256":"{}"}}}}}}"#,
+            r#"{{"protocol":50,"version":"1.0.0","artifacts":{{"t":{{"url":"file:///etc/passwd","sha256":"{}"}}}}}}"#,
             digest()
         );
         assert!(ReleaseManifest::parse(body.as_bytes()).is_err());

@@ -578,7 +578,6 @@ async fn an_interrupted_round_records_one_anchor_and_no_transport_payload() {
     // dumped into the conversation, produced by a variant named `Interrupted`
     // that bypassed the admission gate.
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     let prompt =
         nuo_view::model::document::TranscriptMessage::new(nuo_protocol::Role::User, "calculate pi")
@@ -595,7 +594,6 @@ async fn an_interrupted_round_records_one_anchor_and_no_transport_payload() {
     );
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ChromeEdit {
             thread_id: None,
             edit: crate::shell::event_loop::mutations::ChromeEdit::TransportSetback(state),
@@ -618,7 +616,6 @@ async fn an_interrupted_round_records_one_anchor_and_no_transport_payload() {
     };
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::Transcript {
             thread_id: None,
             edit: crate::shell::event_loop::TranscriptEdit::Interrupted { record },
@@ -654,12 +651,10 @@ async fn an_interrupted_round_records_one_anchor_and_no_transport_payload() {
 #[tokio::test]
 async fn tool_result_does_not_forge_reasoning_phase() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     // Start with a tool running phase
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ChromeEdit {
             thread_id: None,
             edit: crate::shell::event_loop::mutations::ChromeEdit::PhaseOnly(Some(
@@ -677,7 +672,6 @@ async fn tool_result_does_not_forge_reasoning_phase() {
     // After tool finishes, phase transitions to Preparing, NEVER Reasoning ("thinking")
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::ChromeEdit {
             thread_id: None,
             edit: crate::shell::event_loop::mutations::ChromeEdit::PhaseOnly(Some(
@@ -789,7 +783,6 @@ fn busy_enter_steer_is_staged_out_of_thread() {
     futures::executor::block_on(
         crate::shell::event_loop::actions::commands::handle_send_steer(
             &mut app,
-            &crate::shell::event_loop::UiRuntime::minimal_for_test(),
             "test-session",
             "use rg instead".to_string(),
         ),

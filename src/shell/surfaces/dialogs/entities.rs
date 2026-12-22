@@ -255,11 +255,116 @@ dialog_entity!(ConnectionDetailDialog, ConnectionDetail, {
     detail: Option<nuo_protocol::ConnectionDetail> = None,
 });
 
+/// Scroll state of the read-only history preview that takes the composer
+/// slot while Ctrl+R is open.
+///
+/// The preview owns its own viewport: the list above it is walked by the
+/// selection cursor (with the wheel as a manual scroll), while the preview is
+/// paged by `PgUp`/`PgDn` and by the wheel over its own rows. Keeping the two
+/// offsets separate is what lets a long entry be read without moving the
+/// selection away from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryPreviewState {
+    /// First wrapped row of the selected entry shown at the top of the pane.
+    pub offset: usize,
+    /// Re-anchor the next paint to the first fuzzy match (or the top when the
+    /// query is empty). Set whenever the selected entry or the query changes
+    /// and cleared by the paint that applies it, so re-selecting or refining
+    /// never drops the reader at a stale offset.
+    pub anchor_pending: bool,
+    /// Rows below the last paint's window (`total - visible`). Written by the
+    /// preview renderer; the paging keys clamp against the same number the
+    /// paint used.
+    pub max_scroll: usize,
+    /// Text rows the last paint could show — the paging step. `1` until the
+    /// first paint reports the real geometry.
+    pub page: usize,
+}
+
+impl Default for HistoryPreviewState {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            anchor_pending: true,
+            max_scroll: 0,
+            page: 1,
+        }
+    }
+}
+
+impl HistoryPreviewState {
+    /// Start a new preview from its anchored position (the top, or the first
+    /// fuzzy match once the renderer knows the wrapped layout).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Re-anchor the next paint after the selected entry or the query
+    /// changed. Any in-flight scroll belongs to the previous entry and is
+    /// dropped by that paint.
+    pub fn reanchor(&mut self) {
+        self.anchor_pending = true;
+    }
+
+    /// Move the window by `delta` rows (negative = toward the top), clamped
+    /// to the range the last paint reported. Manual scrolling cancels a
+    /// pending anchor so the next paint keeps the reader's position.
+    pub fn scroll_lines(&mut self, delta: isize) {
+        self.anchor_pending = false;
+        self.offset = if delta < 0 {
+            self.offset.saturating_sub(delta.unsigned_abs())
+        } else {
+            self.offset.saturating_add(delta as usize)
+        }
+        .min(self.max_scroll);
+    }
+
+    /// Page the preview one viewport up.
+    pub fn page_up(&mut self) {
+        self.scroll_lines(-(self.page.max(1) as isize));
+    }
+
+    /// Page the preview one viewport down.
+    pub fn page_down(&mut self) {
+        self.scroll_lines(self.page.max(1) as isize);
+    }
+
+    /// Jump to the first row.
+    pub fn to_top(&mut self) {
+        self.anchor_pending = false;
+        self.offset = 0;
+    }
+
+    /// Jump to the last window.
+    pub fn to_bottom(&mut self) {
+        self.anchor_pending = false;
+        self.offset = self.max_scroll;
+    }
+}
+
 dialog_entity!(HistorySearchDialog, HistorySearch, {
     /// Dedicated fuzzy search query owned by the dialog (`[INV-INPUT-01]`,
     /// ). Never borrows or touches `ComposerState::input`.
     query: TextInput = TextInput::default(),
+    /// Scroll state of the read-only preview painted in the composer slot.
+    preview: HistoryPreviewState = HistoryPreviewState::default(),
+    /// Screen row of the list body's first painted row and the body's painted
+    /// height. Written by the panel renderer, read by pointer hit-testing and
+    /// hover so a click addresses exactly the row that was drawn, whatever
+    /// padding the active elevation gives the panel.
+    body_top: u16 = 0,
+    body_height: u16 = 0,
 });
+
+impl HistorySearchDialog {
+    /// Reset the transient preview and paint bookkeeping when the panel is
+    /// dismissed, re-opened, or its result set is rebuilt.
+    pub fn reset_preview(&mut self) {
+        self.preview.reset();
+        self.body_top = 0;
+        self.body_height = 0;
+    }
+}
 
 dialog_entity!(ThreadsDialog, Threads, {
     /// `true` while the session-info sub-view is open.

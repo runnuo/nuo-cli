@@ -1,13 +1,11 @@
 //! Per-tool body content renderers (bash output, grep, find, diff, file write, code blocks).
 
-pub(crate) mod checklist;
 pub(crate) mod code;
 pub(crate) mod command;
 pub(crate) mod diff;
 pub(crate) mod image;
 pub(crate) mod listing;
 pub(crate) mod matches;
-pub(crate) mod question;
 pub(crate) mod summary;
 pub(crate) mod ui_view;
 pub(crate) mod web;
@@ -15,24 +13,20 @@ pub(crate) mod web;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use checklist::draw_checklist_content;
 pub(crate) use code::{draw_code_content, normalize_code_content};
 pub(crate) use command::{draw_command_content, emit_command_lines};
-pub(crate) use diff::{draw_diff_content, extract_diff_strings_for_tool, find_start_line_in_file};
+pub(crate) use diff::{draw_diff_content, find_start_line_in_file};
 #[cfg(test)]
 pub(crate) use diff::{project_frags_to_wrapped, project_syntax_diff_frags, project_syntax_slice};
 pub(crate) use image::draw_image_content;
 pub(crate) use listing::draw_listing_content;
 pub(crate) use matches::draw_matches_content;
-pub(crate) use question::draw_questions_content;
 #[cfg(test)]
 pub(crate) use summary::semantic_tool_summary_line;
 pub(crate) use summary::{
     draw_blank_rows, draw_semantic_step_summary, draw_step_summary, tool_summary_line,
 };
 pub(crate) use web::{draw_web_article_content, draw_web_search_content};
-#[cfg(test)]
-pub(crate) use web::{parse_fallback_web_article, parse_fallback_web_search};
 
 #[cfg(test)]
 pub(crate) use command::{
@@ -83,17 +77,15 @@ pub(crate) fn draw_tool_error(
 }
 
 /// Render an expanded tool step's content — no `Result`/`Diff` label, no
-/// separator; just the tool-specific block dispatched by `result_kind`. Known
-/// tools with structured output get a specialized renderer; everything else
-/// falls back to a line-numbered code block via [`draw_code_content`]. `bash`
-/// additionally prefixes the block with a `$ command` line so the whole step
-/// reads like a terminal session.
+/// separator. The renderer is selected from the **structured result payload**
+/// (`result_kind`), never from the tool's name: a typed `Shell` or declarative
+/// `Terminal` view gets the command body, `Patch` a diff, `Code` a numbered
+/// block, and so on. Anything unclassified falls back to [`draw_code_content`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tool_result(
     ctx: &mut RenderCtx<'_, '_>,
     mi: usize,
     message_id: u64,
-    name: &str,
     arguments: &str,
     output: &str,
     structured: Option<&nuo_protocol::ToolOutput>,
@@ -119,51 +111,92 @@ pub(crate) fn draw_tool_result(
         return;
     }
 
-    // Tool-agnostic declarative plugin view ([ADR-0021]): any tool emitting
-    // `ToolOutput::View` renders through the universal primitive interpreter
-    // without touching per-tool presenters.
-    if let Some(nuo_protocol::ToolOutput::View { view, .. }) = structured {
-        ui_view::draw_ui_view_content(ctx, mi, block_idx, view, selection, indent, inner_w);
+    // Defense in depth: a view outside the bounded contract degrades to its
+    // size-capped plain-text fallback, never reaching the tree renderer.
+    if let Some(nuo_protocol::ToolOutput::View { view, .. }) = structured
+        && !view.is_valid()
+    {
+        let fallback = nuo_ui_view::bounded_fallback(view, nuo_ui_view::UI_VIEW_DEGRADED_BYTES);
+        draw_code_content(
+            ctx,
+            mi,
+            block_idx,
+            fallback,
+            1,
+            None,
+            nuo_ui_primitives::syntax::Language::Plain,
+            selection,
+            indent,
+            inner_w,
+        );
         return;
     }
 
-    let kind = match crate::tools::presenter_for(name).result_kind() {
-        ResultKind::Auto => match structured {
-            Some(nuo_protocol::ToolOutput::Listing { .. }) => ResultKind::Listing,
-            Some(nuo_protocol::ToolOutput::Image { .. }) => ResultKind::Image,
-            _ => ResultKind::Code,
-        },
-        kind => kind,
-    };
+    // Tool-agnostic declarative plugin view ([ADR-0021]): any tool emitting
+    // `ToolOutput::View` renders through the universal primitive interpreter
+    // (which delegates `Terminal` -> `draw_command_content`, `Diff` ->
+    // `draw_diff_content`, `Code` -> `draw_code_content`, etc.).
+    if let Some(nuo_protocol::ToolOutput::View { view, .. }) = structured {
+        ui_view::draw_ui_view_content(
+            ctx, mi, message_id, block_idx, view, diff_cache, selection, indent, inner_w, revealed,
+        );
+        return;
+    }
+
+    let kind = crate::tools::result_kind(structured);
     match kind {
         ResultKind::Listing => {
             draw_listing_content(ctx, mi, block_idx, output, selection, indent, inner_w)
         }
-        ResultKind::Matches => draw_matches_content(
-            ctx, mi, block_idx, output, arguments, selection, indent, inner_w,
-        ),
-        ResultKind::Image => draw_image_content(
-            ctx, mi, block_idx, output, structured, selection, indent, inner_w,
-        ),
-        ResultKind::Command => {
-            // One authority for the `$ command` line, shared with the block
-            // model and the full-log scene: a second resolver here is how the
-            // painted command and the stored one start to disagree.
-            let command = crate::tools::shell_output::command_invocation(structured, arguments);
-            draw_command_content(
-                ctx, mi, block_idx, output, structured, &command, selection, indent, inner_w,
-                revealed,
-            );
+        ResultKind::Matches => {
+            let pattern = match structured {
+                Some(nuo_protocol::ToolOutput::Matches { pattern, .. }) => Some(pattern.as_str()),
+                _ => None,
+            };
+            draw_matches_content(
+                ctx, mi, block_idx, output, pattern, selection, indent, inner_w,
+            )
         }
-        ResultKind::Auto | ResultKind::Code => {
-            // Prefer the structured payload: `Code::text` is pure file content
-            // (the model-facing `prefix`/`suffix` framing is ignored here) and
-            // `start_line` carries the read `offset` so an offset snippet
-            // numbers from its true file line. `lang` is surfaced as a
-            // language-tag line so the block matches the markdown code band.
-            // Legacy/restored steps without a payload fall back to the
-            // flattened `output` string with `start_line = 0` (slice-relative
-            // 1-based numbering).
+        ResultKind::Image => {
+            if let Some(view) = structured.and_then(nuo_protocol::ToolOutput::to_ui_view) {
+                ui_view::draw_ui_view_content(
+                    ctx, mi, message_id, block_idx, &view, diff_cache, selection, indent, inner_w,
+                    revealed,
+                );
+            } else {
+                draw_image_content(
+                    ctx, mi, block_idx, output, structured, selection, indent, inner_w,
+                );
+            }
+        }
+        ResultKind::Command => {
+            if let Some(mut view) = structured.and_then(nuo_protocol::ToolOutput::to_ui_view) {
+                if let nuo_ui_view::UiNode::Terminal { command, .. } = &mut view.root
+                    && command.is_empty()
+                {
+                    *command = crate::tools::shell_output::command_invocation(structured, arguments);
+                }
+                ui_view::draw_ui_view_content(
+                    ctx, mi, message_id, block_idx, &view, diff_cache, selection, indent, inner_w,
+                    revealed,
+                );
+            } else {
+                let command = crate::tools::shell_output::command_invocation(structured, arguments);
+                let shell_view = crate::tools::shell_output::ShellOutput::derive(output, structured);
+                draw_command_content(
+                    ctx,
+                    mi,
+                    block_idx,
+                    &shell_view,
+                    &command,
+                    selection,
+                    indent,
+                    inner_w,
+                    revealed,
+                );
+            }
+        }
+        ResultKind::Code => {
             let (raw_content, raw_start_line, explicit_lang) = match structured {
                 Some(nuo_protocol::ToolOutput::Code {
                     text,
@@ -171,9 +204,6 @@ pub(crate) fn draw_tool_result(
                     lang,
                     ..
                 }) => (text.as_str(), *start_line, lang.as_deref()),
-                Some(nuo_protocol::ToolOutput::Patch {
-                    new, start_line, ..
-                }) => (new.as_str(), *start_line, None),
                 _ => (output, 0, None),
             };
 
@@ -217,108 +247,12 @@ pub(crate) fn draw_tool_result(
             )
         }
         ResultKind::Diff => {
-            // Prefer the structured Patch payload (old/new from the result);
-            // fall back to argument-derived rows only for legacy/restored
-            // completed steps. Both paths are cached by stable message id and
-            // exact source, so animation frames never repeat Myers/word diffing.
-            let path_buf: Option<String> = match structured {
-                Some(nuo_protocol::ToolOutput::Patch { .. }) => None,
-                _ => {
-                    let map = if let Ok(serde_json::Value::Object(obj)) =
-                        serde_json::from_str::<serde_json::Value>(arguments)
-                    {
-                        obj
-                    } else {
-                        crate::tools::parse_streaming_arguments(arguments)
-                    };
-                    map.get("path")
-                        .or_else(|| map.get("file_path"))
-                        .or_else(|| map.get("filename"))
-                        .or_else(|| map.get("file"))
-                        .and_then(|p| p.as_str())
-                        .map(|s| s.to_string())
-                }
-            };
-            let path_ref = match structured {
-                Some(nuo_protocol::ToolOutput::Patch { path, .. }) => Some(path.as_str()),
-                _ => path_buf.as_deref(),
-            };
-            let lang = path_ref
-                .map(nuo_ui_primitives::syntax::Language::from_path)
-                .unwrap_or(nuo_ui_primitives::syntax::Language::Plain);
-
-            let hunks = match structured {
-                Some(nuo_protocol::ToolOutput::Patch {
-                    old,
-                    new,
-                    start_line,
-                    ..
-                }) => {
-                    let mut start = *start_line;
-                    if start == 0
-                        && let Some(path) = path_ref
-                        && let Some(resolved) =
-                            find_start_line_in_file(path, ctx.workspace_root, old, new)
-                    {
-                        start = resolved;
-                    }
-                    diff_cache.patch(message_id, old, new, start)
-                }
-                _ => {
-                    let (old_buf, new_buf) = extract_diff_strings_for_tool(name, arguments);
-                    if !old_buf.is_empty() || !new_buf.is_empty() {
-                        let start = if let Some(path) = path_ref {
-                            find_start_line_in_file(path, ctx.workspace_root, &old_buf, &new_buf)
-                                .unwrap_or(0)
-                        } else {
-                            0
-                        };
-                        diff_cache.patch(message_id, &old_buf, &new_buf, start)
-                    } else {
-                        diff_cache.legacy_arguments(message_id, name, arguments)
-                    }
-                }
-            };
-            if let Some(nuo_protocol::ToolOutput::Patch { warnings, .. }) = structured {
-                for warning in warnings {
-                    let text = format!("Warning: {warning}");
-                    let bg = ctx.theme.code_surface();
-                    let style = Style::default().bg(bg).fg(ctx.theme.warn());
-                    let _ = emit_command_lines(
-                        ctx,
-                        mi,
-                        block_idx,
-                        indent,
-                        inner_w.max(1),
-                        Style::default().bg(bg),
-                        block_selection_range(selection, mi, block_idx),
-                        &text,
-                        style,
-                        0,
-                    );
-                }
-            }
-            if hunks.is_empty() && !output.trim().is_empty() {
-                draw_code_content(
-                    ctx,
-                    mi,
-                    block_idx,
-                    output,
-                    1,
-                    None,
-                    nuo_ui_primitives::syntax::Language::Plain,
-                    selection,
-                    indent,
-                    inner_w,
+            if let Some(view) = structured.and_then(nuo_protocol::ToolOutput::to_ui_view) {
+                ui_view::draw_ui_view_content(
+                    ctx, mi, message_id, block_idx, &view, diff_cache, selection, indent, inner_w,
+                    revealed,
                 );
-            } else {
-                draw_diff_content(ctx, hunks.as_ref(), indent, inner_w, lang);
             }
-        }
-        ResultKind::Checklist => {
-            draw_checklist_content(
-                ctx, mi, block_idx, output, arguments, selection, indent, inner_w,
-            );
         }
         ResultKind::WebSearch => {
             draw_web_search_content(
@@ -328,11 +262,6 @@ pub(crate) fn draw_tool_result(
         ResultKind::WebArticle => {
             draw_web_article_content(
                 ctx, mi, block_idx, output, arguments, structured, selection, indent, inner_w,
-            );
-        }
-        ResultKind::Questions => {
-            draw_questions_content(
-                ctx, mi, block_idx, output, arguments, selection, indent, inner_w,
             );
         }
     }

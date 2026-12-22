@@ -19,10 +19,10 @@ pub use crate::shell::overlays::{
     ContextUsageProps, CustomEditorProps, DiffSceneProps, LogSceneProps, QueueModalProps,
     draw_armed_toast, draw_command_log_scene, draw_connections_modal, draw_copy_toast,
     draw_custom_provider_editor, draw_dashboard, draw_diff_scene, draw_history_panel,
-    draw_input_injection, draw_model_editor, draw_models_modal, draw_notice_toast,
-    draw_oauth_pending, draw_permission_sheet, draw_preset_chooser, draw_provider_delete_confirm,
-    draw_question_modal, draw_session_preview, draw_sessions_modal, draw_web_value_editor,
-    telemetry_attempt_key, telemetry_round_count,
+    draw_history_preview, draw_input_injection, draw_model_editor, draw_models_modal,
+    draw_notice_toast, draw_oauth_pending, draw_permission_sheet, draw_plugin_value_editor,
+    draw_preset_chooser, draw_provider_delete_confirm, draw_question_modal, draw_session_preview,
+    draw_sessions_modal, telemetry_attempt_key, telemetry_round_count,
 };
 #[cfg(test)]
 use graticule::{prohibited_line_end, prohibited_line_start};
@@ -30,7 +30,7 @@ pub(crate) use nuo_ui_primitives::design::{
     ACTIVITY_STRIP_ROWS, COMPOSER_MAX_HEIGHT_DIVISOR, COMPOSER_MIN_HEIGHT,
     COMPOSER_PROMPT_PREFIX_COLS, COMPOSER_RIGHT_PAD_COLS, COMPOSER_VERTICAL_CHROME_ROWS,
     FOOTER_H_INSET, FOOTER_TOP_GAP_ROWS, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS, MODEL_BAR_ROWS,
-    PAGE_HEADER_ROWS, TRANSCRIPT_H_INSET,
+    TRANSCRIPT_H_INSET,
 };
 pub use nuo_ui_primitives::primitives::recess_backdrop;
 
@@ -50,7 +50,7 @@ pub fn tab_body(frame: Rect, tab_strip: Option<Rect>) -> Rect {
         _ => frame,
     }
 }
-use nuo_ui_primitives::primitives::{VIEWPORT_BOTTOM_MARGIN, viewport_rect};
+use nuo_ui_primitives::primitives::VIEWPORT_BOTTOM_MARGIN;
 pub use nuo_ui_primitives::theme::Theme;
 pub use nuo_view::disclosure::StickyInfo;
 use nuo_view::disclosure::draw_sticky_anchor_if_needed;
@@ -79,6 +79,7 @@ pub use nuo_view::landing::{
 };
 /// Transcript arrangement strategy (`turn_band`).
 pub(crate) use nuo_view::layout;
+use nuo_view::scene_frame::{SceneHead, SceneSkeleton, draw_scene_frame};
 #[cfg(test)]
 use nuo_view::text_layout::WrappedLine;
 #[cfg(test)]
@@ -87,20 +88,14 @@ use nuo_view::view_header;
 #[cfg(test)]
 pub(crate) use nuo_view::view_header::ViewKind;
 pub(crate) use nuo_view::view_header::{
-    SceneNavRects, TabBarItem, TabBarNavRects, TabBarProps, TabStatus, ThreadContext, ViewHints,
-    draw_scene_bar, draw_tab_bar,
+    SceneNavRects, TabBarItem, TabBarProps, TabStatus, ThreadContext, ViewHints,
 };
-pub use nuo_view::views::settings::{
-    ConfigCategory, ConfigFocus, SettingsProps, draw_settings_view,
-};
+pub use nuo_view::views::settings::{ConfigFocus, SettingsProps, draw_settings_view};
 // Modules referenced by their bare name within this file.
 use crate::shell::composer_grid::TextGrid;
 use nuo_view::landing;
 
-use graticule::{
-    Alignment, Block as RtBlock, Constraint, Direction, Frame, Layout, Line, Paragraph, Rect, Span,
-    Style,
-};
+use graticule::{Alignment, Block as RtBlock, Frame, Line, Paragraph, Rect, Span, Style};
 
 #[cfg(test)]
 use nuo_protocol::{PermissionRequest, UserQuestionRequest};
@@ -265,6 +260,10 @@ pub struct StageProps<'a> {
     /// text — and *only* the text: the box's height is a function of the wrapped
     /// row count, so it cannot depend on where the caret sits.
     pub input: &'a str,
+    /// True while the Ctrl+R history search is open: the read-only preview
+    /// occupies the composer slot, so the slot's height comes from the fixed
+    /// preview budget instead of the draft text's wrapped row count.
+    pub history_preview: bool,
     /// When true, the hint bar and input box are hidden (overlay modal open).
     pub chrome_hidden: bool,
     /// The persistent one-row outbox summary pinned below the transcript gap.
@@ -321,7 +320,7 @@ pub struct StageProps<'a> {
 pub struct ProjectLandingProps<'a> {
     /// Everything the shared stage chrome needs.
     pub stage: StageProps<'a>,
-    /// User-supplied logo lines loaded from `$XDG_CONFIG_HOME/nuo/logo.txt`.
+    /// User-supplied logo lines loaded from `$XDG_CONFIG_HOME/nuo-cli/logo.txt`.
     pub logo: Option<&'a [String]>,
     /// Layered readiness / setup / tour guidance projected by the shell.
     pub guidance: LandingGuidance,
@@ -393,6 +392,36 @@ pub(crate) fn calculate_composer_height(viewport_size: Rect, input: &str) -> u16
     let max_input_height =
         (viewport_size.height / COMPOSER_MAX_HEIGHT_DIVISOR).max(COMPOSER_MIN_HEIGHT);
     desired_input_height.min(max_input_height)
+}
+
+/// Height of the read-only history preview that borrows the composer slot
+/// while Ctrl+R is open.
+///
+/// A fixed budget for the whole search session — independent of the selected
+/// entry — so walking candidates never resizes the footer or shifts the list
+/// above it: a third of the viewport, floored at the composer's minimum and
+/// capped at the composer's own half-screen maximum. The `PgUp`/`PgDn`
+/// preview scroll is what lets an entry taller than this budget be read in
+/// full.
+pub(crate) fn calculate_history_preview_height(viewport_size: Rect) -> u16 {
+    let third = (viewport_size.height / 3).max(COMPOSER_MIN_HEIGHT);
+    third.min((viewport_size.height / COMPOSER_MAX_HEIGHT_DIVISOR).max(COMPOSER_MIN_HEIGHT))
+}
+
+/// The height of the input slot for this frame: the draft editor grows with
+/// its wrapped text, while the history search preview takes its fixed budget.
+/// One function so the footer planner and the event loop's transcript-height
+/// estimate can never disagree about the slot's size.
+pub(crate) fn calculate_composer_slot_height(
+    viewport_size: Rect,
+    input: &str,
+    history_preview: bool,
+) -> u16 {
+    if history_preview {
+        calculate_history_preview_height(viewport_size)
+    } else {
+        calculate_composer_height(viewport_size, input)
+    }
 }
 
 /// Layout information returned by [`draw_project_landing`] and [`draw_transcript`].
@@ -480,24 +509,6 @@ impl StageRender {
     }
 }
 
-/// The vertical slice occupied by the uniform two-tier head band
-/// and the transcript viewport left beneath it.
-#[derive(Clone, Copy)]
-struct HeadBandRects {
-    /// Tier 1: client-global tab bar.
-    tab: Option<Rect>,
-    /// Tier 2: polymorphic scene bar (includes thread governance + workspace on Thread).
-    scene: Option<Rect>,
-    /// Remaining viewport after the head band.
-    viewport: Rect,
-}
-
-/// Hit-test rects produced while painting the head band.
-struct HeadBandNavRects {
-    tab: TabBarNavRects,
-    scene: SceneNavRects,
-}
-
 /// The footer rows the current frame needs. Visibility is decided before the
 /// row heights, so the two stay in lockstep.
 struct FooterVisibility {
@@ -566,84 +577,6 @@ struct ActivityStripRow<'a, 'p> {
     round_started_at: Option<std::time::Instant>,
 }
 
-/// Carve the top rows of the terminal into the uniform two-tier head band
-/// ( `[INV-HEAD-09]`):
-/// - row 1 is the Client Global TabBar (`draw_tab_bar`)
-/// - row 2 is the Polymorphic SceneBar (`draw_scene_bar`)
-///
-/// The band is a sibling of the transcript, not content inside it, so it
-/// replaces the viewport's top margin rather than nesting under it.
-fn compute_head_band(
-    frame: &Frame<'_>,
-    tab_bar: Option<&TabBarProps<'_>>,
-    page_hints: Option<&ViewHints<'_>>,
-) -> HeadBandRects {
-    let tab_rows = u16::from(tab_bar.is_some());
-    let scene_rows = u16::from(page_hints.is_some());
-    if tab_rows + scene_rows > 0 {
-        debug_assert!(
-            tab_rows + scene_rows <= PAGE_HEADER_ROWS,
-            "the head band is at most {PAGE_HEADER_ROWS} rows"
-        );
-        let full = frame.area();
-        let sub = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(tab_rows),
-                Constraint::Length(scene_rows),
-                Constraint::Min(0),
-            ])
-            .split(full);
-        HeadBandRects {
-            tab: (tab_rows > 0).then_some(sub[0]),
-            scene: (scene_rows > 0).then_some(sub[1]),
-            // Keep the client status row below the model bar, but
-            // drops the top one (the head owns those rows now).
-            viewport: Rect::new(
-                sub[2].x,
-                sub[2].y,
-                sub[2].width,
-                sub[2].height.saturating_sub(VIEWPORT_BOTTOM_MARGIN),
-            ),
-        }
-    } else {
-        HeadBandRects {
-            tab: None,
-            scene: None,
-            // A standalone transcript has no client bar.
-            viewport: Rect {
-                height: frame
-                    .area()
-                    .height
-                    .saturating_sub(nuo_ui_primitives::primitives::VIEWPORT_TOP_MARGIN),
-                ..viewport_rect(frame)
-            },
-        }
-    }
-}
-
-/// Paint the head band's two tiers and return their interactive rects.
-fn draw_head_band(
-    frame: &mut Frame<'_>,
-    rects: &HeadBandRects,
-    tab_bar: Option<&TabBarProps<'_>>,
-    page_hints: Option<&ViewHints<'_>>,
-    thread_context: Option<&ThreadContext<'_>>,
-    theme: &Theme,
-) -> HeadBandNavRects {
-    let tab = if let (Some(bar), Some(rect)) = (tab_bar, rects.tab) {
-        draw_tab_bar(frame, rect, bar, theme)
-    } else {
-        TabBarNavRects::default()
-    };
-    let scene = if let (Some(hints), Some(rect)) = (page_hints, rects.scene) {
-        draw_scene_bar(frame, rect, hints, thread_context, theme)
-    } else {
-        SceneNavRects::default()
-    };
-    HeadBandNavRects { tab, scene }
-}
-
 /// Decide which footer rows are visible.
 ///
 /// The activity bar (animated spinner + activity text) is shown for every
@@ -687,6 +620,7 @@ fn footer_visibility(
 fn plan_footer(
     viewport: Rect,
     input: &str,
+    history_preview: bool,
     chrome_hidden: bool,
     in_subagent: bool,
     visibility: FooterVisibility,
@@ -699,7 +633,7 @@ fn plan_footer(
     let input_box_height = if in_subagent {
         0
     } else {
-        calculate_composer_height(viewport, input)
+        calculate_composer_slot_height(viewport, input, history_preview)
     };
     let hint_height: u16 = if chrome_hidden || in_subagent {
         0
@@ -958,10 +892,7 @@ fn draw_focus_cues(
 
 struct StageFrameGeometry {
     paint: FramePaint,
-    head_band: HeadBandRects,
-    head_nav: HeadBandNavRects,
-    body_area: Rect,
-    footer_area: Rect,
+    skeleton: SceneSkeleton,
     footer_plan: FooterPlan,
 }
 
@@ -999,18 +930,25 @@ fn begin_stage_frame(
     let paint = FramePaint::resolve(props.theme, props.focus_plane);
     let theme = paint.theme();
     let full = frame.area();
-    frame.render_widget(
-        &mut RtBlock::default().style(Style::default().bg(theme.surface())),
-        full,
-    );
 
     if full.width < MIN_TERMINAL_COLS || full.height < MIN_TERMINAL_ROWS {
+        frame.render_widget(
+            &mut RtBlock::default().style(Style::default().bg(theme.surface())),
+            full,
+        );
         draw_too_small_notice(frame, full, theme);
         return None;
     }
 
-    let head_band = compute_head_band(frame, props.tab_bar.as_ref(), props.page_hints.as_ref());
-    let size = head_band.viewport;
+    // One skeleton for every full-screen scene: the head band starts at the
+    // terminal's top edge and the scene surface ends above the global client
+    // bar.
+    let head = SceneHead {
+        tab_bar: props.tab_bar,
+        hints: props.page_hints,
+        thread_context: props.thread_context,
+    };
+    let size = head.content_rect(full);
     let visibility = footer_visibility(
         props.chrome_hidden,
         in_subagent,
@@ -1022,30 +960,16 @@ fn begin_stage_frame(
     let footer_plan = plan_footer(
         size,
         props.input,
+        props.history_preview,
         props.chrome_hidden,
         in_subagent,
         visibility,
     );
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(footer_plan.height)])
-        .split(size);
-
-    let head_nav = draw_head_band(
-        frame,
-        &head_band,
-        props.tab_bar.as_ref(),
-        props.page_hints.as_ref(),
-        props.thread_context.as_ref(),
-        theme,
-    );
+    let skeleton = draw_scene_frame(frame, head, footer_plan.height, theme);
 
     Some(StageFrameGeometry {
         paint,
-        head_band,
-        head_nav,
-        body_area: chunks[0],
-        footer_area: chunks[1],
+        skeleton,
         footer_plan,
     })
 }
@@ -1065,7 +989,7 @@ fn finish_stage_frame(
     sticky: Option<StickyInfo>,
 ) -> StageRender {
     let theme = geometry.paint.theme();
-    let placed_footer = footer_stack::place(geometry.footer_area, &geometry.footer_plan.rows);
+    let placed_footer = footer_stack::place(geometry.skeleton.footer, &geometry.footer_plan.rows);
     draw_activity_row(
         frame,
         &placed_footer,
@@ -1083,25 +1007,32 @@ fn finish_stage_frame(
         theme,
     );
     let (input_rect, hint_rect) = footer_content_rects(&placed_footer, &geometry.footer_plan);
-    let HeadBandNavRects { tab, scene } = geometry.head_nav;
+    let SceneSkeleton {
+        tab_bar: tab_bar_rect,
+        scene_bar: scene_bar_rect,
+        body,
+        tab_bar_nav: tab,
+        scene_nav: scene,
+        ..
+    } = geometry.skeleton;
     StageRender {
         paint: geometry.paint,
         input_rect,
         hint_rect,
         footer: placed_footer,
         content_lines,
-        view_height: geometry.body_area.height,
+        view_height: body.height,
         sticky,
         tab_rects: tab.tab_rects,
         tab_close_rects: tab.close_rects,
         tab_add_rect: tab.add_rect,
         tab_reveal_active: tab.reveal_active,
         tab_shimmer_active: tab.shimmer_active,
-        tab_bar_rect: geometry.head_band.tab,
+        tab_bar_rect,
         tab_prev_rect: tab.prev_rect,
         tab_next_rect: tab.next_rect,
         tab_overflow_rect: tab.overview_rect,
-        scene_bar_rect: geometry.head_band.scene,
+        scene_bar_rect,
         scene_nav_rects: scene,
     }
 }
@@ -1135,7 +1066,7 @@ pub fn draw_project_landing(frame: &mut Frame, props: ProjectLandingProps<'_>) -
 
     let content_lines = landing::draw_landing_hero(
         frame,
-        stage.body_area,
+        stage.skeleton.body,
         landing::HeroProps {
             logo,
             // A thread's first frame teaches the chat's own verbs; the *empty
@@ -1173,6 +1104,7 @@ pub fn draw_trust_review_body(
     review: &crate::shell::trust_review::TrustReviewState,
 ) -> (StageRender, Rect) {
     let quiet = StageProps {
+        history_preview: false,
         activity: "",
         backoff: props.backoff,
         awaiting_permission: false,
@@ -1202,7 +1134,7 @@ pub fn draw_trust_review_body(
         );
     };
 
-    let body = geometry.body_area;
+    let body = geometry.skeleton.body;
     crate::shell::trust_review::draw_trust_review(frame, body, review, geometry.paint.theme());
     (finish_stage_frame(frame, geometry, &quiet, 0, None), body)
 }
@@ -1234,7 +1166,7 @@ pub fn draw_transcript(
         return StageRender::empty(stage_props.theme, stage_props.focus_plane);
     };
 
-    let transcript_area = stage.body_area;
+    let transcript_area = stage.skeleton.body;
     let paint = stage.paint;
     let theme = paint.theme();
     // One value, one truth ( `[INV-FOCUS-03]`): an entry can only be

@@ -80,37 +80,6 @@ pub(crate) fn find_start_line_in_file(
         .or_else(|| find_by_lines(new))
 }
 
-pub(crate) fn extract_diff_strings_for_tool(name: &str, arguments: &str) -> (String, String) {
-    let map = if let Ok(serde_json::Value::Object(obj)) =
-        serde_json::from_str::<serde_json::Value>(arguments)
-    {
-        obj
-    } else {
-        crate::tools::parse_streaming_arguments(arguments)
-    };
-    if map.is_empty() {
-        return (String::new(), String::new());
-    }
-    let get_any = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| map.get(*k).and_then(serde_json::Value::as_str))
-            .map(|s| s.to_string())
-    };
-    let base = name.rsplit_once(':').map(|(_, b)| b).unwrap_or(name);
-    match base {
-        "edit_text" | "edit" | "edit_file" => {
-            let old = get_any(&["old_string", "old_str", "old_text", "old"]).unwrap_or_default();
-            let new = get_any(&["new_string", "new_str", "new_text", "new"]).unwrap_or_default();
-            (old, new)
-        }
-        "write_file" | "write" => {
-            let content = get_any(&["content", "new_string", "text"]).unwrap_or_default();
-            (String::new(), content)
-        }
-        _ => (String::new(), String::new()),
-    }
-}
-
 /// Render explicit Git-style hunks inside an expanded edit step. Every hunk
 /// starts with its authoritative `@@ -N,M +P,Q @@` header, followed by rows
 /// with dual old/new line-number gutters and colored change signs. Hunk

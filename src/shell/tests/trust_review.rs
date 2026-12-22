@@ -19,7 +19,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
-use crate::shell::event_loop::UiRuntime;
 use crate::shell::trust_review::{TrustReviewAction, TrustReviewOutcome};
 use nuo_protocol::{TrustDecision, TrustDomain, WorkspaceSecuritySnapshot, WorkspaceTrustState};
 
@@ -51,17 +50,16 @@ fn harness(snapshot: WorkspaceSecuritySnapshot) -> crate::shell::event_loop::App
     }
 }
 
-fn mount_gate(app: &mut App, runtime: &UiRuntime) {
-    crate::shell::event_loop::apply::apply(app, runtime, harness(quarantined_snapshot()));
+fn mount_gate(app: &mut App) {
+    crate::shell::event_loop::apply::apply(app, harness(quarantined_snapshot()));
 }
 
 #[test]
 fn a_snapshot_that_owes_a_decision_mounts_the_review_on_its_thread() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
     assert!(!app.trust_review_open(), "a fresh app owes nothing");
 
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
     let review = app
         .trust_review()
         .expect("a snapshot awaiting a decision must mount the review");
@@ -76,8 +74,7 @@ fn a_snapshot_that_owes_a_decision_mounts_the_review_on_its_thread() {
 #[test]
 fn a_failed_attestation_resumes_the_decision_and_a_retry_recommits() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
 
     // Enter: everything is reviewed and ticked, so the decision grants all three
     // present domains and the surface enters its in-flight state.
@@ -102,7 +99,6 @@ fn a_failed_attestation_resumes_the_decision_and_a_retry_recommits() {
     // unblock.
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::TrustReviewAttestationError {
             thread_id: None,
             message: "Workspace trust failed: cannot open sqlite db".to_string(),
@@ -141,11 +137,9 @@ fn a_failed_attestation_resumes_the_decision_and_a_retry_recommits() {
 #[test]
 fn an_attestation_error_without_a_mounted_review_is_ignored() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
 
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::TrustReviewAttestationError {
             thread_id: None,
             message: "Workspace trust failed: whatever".to_string(),
@@ -160,8 +154,7 @@ fn an_attestation_error_without_a_mounted_review_is_ignored() {
 #[test]
 fn the_trusted_snapshot_retires_the_review() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
 
     {
         let review = app.threads.trust_review.as_mut().expect("mounted");
@@ -169,7 +162,6 @@ fn the_trusted_snapshot_retires_the_review() {
     }
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::TrustReviewAttestationError {
             thread_id: None,
             message: "Workspace trust failed: cannot open sqlite db".to_string(),
@@ -192,7 +184,7 @@ fn the_trusted_snapshot_retires_the_review() {
         ex_workspace: WorkspaceTrustState::Absent,
         user_assets: WorkspaceTrustState::Absent,
     };
-    crate::shell::event_loop::apply::apply(&mut app, &runtime, harness(trusted));
+    crate::shell::event_loop::apply::apply(&mut app, harness(trusted));
     assert!(!app.trust_review_open(), "the resolved review retires");
 }
 
@@ -202,8 +194,7 @@ fn a_recorded_refusal_retires_the_review_and_it_never_re_opens() {
     // if `Denied` still counted as "needs review", the user would refuse, watch
     // the review vanish, and get the identical question on the next republish.
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
     assert!(app.trust_review_open());
 
     let denied = WorkspaceSecuritySnapshot {
@@ -215,7 +206,7 @@ fn a_recorded_refusal_retires_the_review_and_it_never_re_opens() {
         ex_workspace: WorkspaceTrustState::Absent,
         user_assets: WorkspaceTrustState::Absent,
     };
-    crate::shell::event_loop::apply::apply(&mut app, &runtime, harness(denied.clone()));
+    crate::shell::event_loop::apply::apply(&mut app, harness(denied.clone()));
     assert!(
         !app.trust_review_open(),
         "a recorded refusal retires the review"
@@ -223,7 +214,7 @@ fn a_recorded_refusal_retires_the_review_and_it_never_re_opens() {
 
     // A later periodic republish of the same denied snapshot must not resurrect
     // it: there is no latch, the snapshot is the state.
-    crate::shell::event_loop::apply::apply(&mut app, &runtime, harness(denied));
+    crate::shell::event_loop::apply::apply(&mut app, harness(denied));
     assert!(
         !app.trust_review_open(),
         "a denied workspace must not be re-reviewed on republish"
@@ -234,10 +225,8 @@ fn a_recorded_refusal_retires_the_review_and_it_never_re_opens() {
 fn changed_content_after_a_refusal_is_asked_again_with_only_the_changed_asset() {
     // `Denied` covers the bytes that were refused, not the domain forever.
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         harness(WorkspaceSecuritySnapshot {
             root: "/tmp/proj".to_string(),
             mcp: WorkspaceTrustState::Denied,
@@ -271,11 +260,10 @@ fn a_background_tab_keeps_its_own_review_and_the_foreground_does_not_borrow_it()
     // review a property of the thread, so `viewing` a tab is what makes its
     // decision visible — and parking one is not answering it.
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
     app.session.current_session_id = "thread-a".to_string();
     app.threads.sync_foreground_id("thread-a");
     app.activate_thread_workspace("thread-a");
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
     assert!(app.trust_review_open(), "thread-a owes a decision");
 
     // A second thread with nothing to decide becomes the foreground tab.
@@ -311,8 +299,7 @@ fn a_background_tab_keeps_its_own_review_and_the_foreground_does_not_borrow_it()
 #[test]
 fn the_review_owns_the_keyboard_only_while_it_is_the_painted_surface() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
     assert!(
         app.trust_review_owns_keyboard(),
         "a thread-body review with nothing above it owns the keyboard"
@@ -348,8 +335,7 @@ fn the_review_owns_the_keyboard_only_while_it_is_the_painted_surface() {
 #[test]
 fn a_moved_snapshot_re_offers_the_question_instead_of_spinning() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
     {
         let review = app.threads.trust_review.as_mut().expect("mounted");
         let _ = review.apply(TrustReviewAction::Submit);
@@ -360,7 +346,6 @@ fn a_moved_snapshot_re_offers_the_question_instead_of_spinning() {
     // human: the snapshot owes a decision over a *smaller* set.
     crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         harness(WorkspaceSecuritySnapshot {
             root: "/tmp/proj".to_string(),
             mcp: WorkspaceTrustState::Trusted,
@@ -398,8 +383,7 @@ fn a_moved_snapshot_re_offers_the_question_instead_of_spinning() {
 #[test]
 fn a_decision_the_link_cannot_carry_resumes_the_question() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let runtime = UiRuntime::minimal_for_test();
-    mount_gate(&mut app, &runtime);
+    mount_gate(&mut app);
 
     // No subscribed thread and a dead link: `send_intent` has nowhere to write.
     app.link.link_down = true;

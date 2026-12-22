@@ -14,8 +14,7 @@
 use nuo_protocol::ToolOutput;
 use nuo_protocol::{ShellTermination, normalize_carriage_returns};
 use nuo_ui_primitives::design::{BASH_FOLD_HEAD_ROWS, BASH_FOLD_TAIL_ROWS, bash_fold_applies};
-
-use super::ResultKind;
+use nuo_ui_view::{UiNode, UiTerminalLine, UiView};
 
 /// What each audience holds for a command step's output.
 ///
@@ -73,6 +72,44 @@ pub struct ShellOutput {
     pub termination: ShellTermination,
     /// What each audience holds.
     pub coverage: OutputCoverage,
+    /// Optional producer note (truncation acknowledgement, plugin explanation).
+    /// Rendered in the governance strip only when neither termination nor
+    /// coverage already state the outcome.
+    pub note: Option<String>,
+}
+
+/// Borrowed fields of a [`UiNode::Terminal`] view root.
+pub struct TerminalParts<'a> {
+    pub command: &'a str,
+    pub lines: &'a [UiTerminalLine],
+    pub exit: Option<i32>,
+    pub termination: ShellTermination,
+    pub truncated: bool,
+    pub note: Option<&'a str>,
+}
+
+/// If `view`'s root is a `Terminal` node, borrow its semantic fields.
+pub fn terminal_parts(view: &UiView) -> Option<TerminalParts<'_>> {
+    let UiNode::Terminal {
+        command,
+        lines,
+        exit,
+        termination,
+        truncated,
+        note,
+        ..
+    } = &view.root
+    else {
+        return None;
+    };
+    Some(TerminalParts {
+        command: command.as_str(),
+        lines: lines.as_slice(),
+        exit: *exit,
+        termination: *termination,
+        truncated: *truncated,
+        note: note.as_deref(),
+    })
 }
 
 impl ShellOutput {
@@ -90,20 +127,39 @@ impl ShellOutput {
                 lines,
                 exit,
                 truncated,
+                truncated_note,
                 termination,
                 ..
             }) => Self {
                 rows: structured_rows(lines, stdout, stderr),
                 exit: *exit,
                 termination: *termination,
-                // Structured fields are *not* pre-cut: `truncated` is
-                // a model-context size hint, so the screen holds everything.
                 coverage: if *truncated {
                     OutputCoverage::ModelTruncated
                 } else {
                     OutputCoverage::Full
                 },
+                note: truncated_note.clone(),
             },
+            Some(ToolOutput::View { view, .. }) => {
+                if view.is_valid()
+                    && let Some(parts) = terminal_parts(view)
+                {
+                    Self {
+                        rows: terminal_rows(parts.lines),
+                        exit: parts.exit,
+                        termination: parts.termination,
+                        coverage: if parts.truncated {
+                            OutputCoverage::ModelTruncated
+                        } else {
+                            OutputCoverage::Full
+                        },
+                        note: parts.note.map(str::to_string),
+                    }
+                } else {
+                    Self::from_flat_text(content)
+                }
+            }
             _ => Self::from_flat_text(content),
         }
     }
@@ -185,6 +241,7 @@ impl ShellOutput {
             } else {
                 OutputCoverage::Full
             },
+            note: None,
         }
     }
 
@@ -222,25 +279,31 @@ impl ShellOutput {
 /// as [`ResultKind::Command`] get a terminal-session body, and explicit
 /// `Error` / `PermissionDenied` results render as errors rather than as output.
 pub fn command_step_fold(
-    name: &str,
     output: Option<&str>,
     structured: Option<&ToolOutput>,
 ) -> Option<BashFold> {
-    if !is_command_body(name, structured) {
+    if !is_command_body(structured) {
         return None;
     }
     ShellOutput::derive(output.unwrap_or(""), structured).fold()
 }
 
 /// Whether a step renders a command body at all (and therefore can fold).
-pub fn is_command_body(name: &str, structured: Option<&ToolOutput>) -> bool {
+///
+/// Derived from the structured result only: a typed `Shell` payload or a
+/// declarative `Terminal` view. Never from the tool's name.
+pub fn is_command_body(structured: Option<&ToolOutput>) -> bool {
     if matches!(
         structured,
         Some(ToolOutput::Error { .. } | ToolOutput::PermissionDenied { .. })
     ) {
         return false;
     }
-    super::presenter_for(name).result_kind() == ResultKind::Command
+    matches!(structured, Some(ToolOutput::Shell { .. }))
+        || matches!(
+            structured,
+            Some(ToolOutput::View { view, .. }) if terminal_parts(view).is_some()
+        )
 }
 
 /// The shell command a command step was invoked with, unwrapped.
@@ -258,6 +321,12 @@ pub fn command_invocation(structured: Option<&ToolOutput>, arguments: &str) -> S
         && !command.is_empty()
     {
         return command.clone();
+    }
+    if let Some(ToolOutput::View { view, .. }) = structured
+        && let Some(parts) = terminal_parts(view)
+        && !parts.command.is_empty()
+    {
+        return parts.command.to_string();
     }
     crate::model::document::parse_arguments_kv(arguments)
         .iter()
@@ -327,6 +396,14 @@ fn structured_rows(lines: &[nuo_protocol::ShellLine], stdout: &str, stderr: &str
         );
     }
     rows
+}
+
+/// Materialize a declarative `Terminal` view's rows.
+fn terminal_rows(lines: &[UiTerminalLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| normalize_carriage_returns(&line.text))
+        .collect()
 }
 
 /// Leading parenthesis of every truncation / offload envelope this pipeline has
@@ -547,15 +624,31 @@ mod tests {
         );
     }
 
+    fn shell_struct(stdout: &str) -> ToolOutput {
+        ToolOutput::Shell {
+            command: "cmd".into(),
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            lines: Vec::new(),
+            exit: Some(0),
+            truncated: false,
+            truncated_note: None,
+            termination: Default::default(),
+            detached_job_id: None,
+        }
+    }
+
     #[test]
     fn command_step_fold_ignores_non_command_and_error_steps() {
-        assert!(command_step_fold("read", Some(&numbered(50)), None).is_none());
+        let plain = ToolOutput::text(numbered(50));
+        assert!(command_step_fold(Some(&numbered(50)), Some(&plain)).is_none());
         let err = ToolOutput::Error {
             message: numbered(50),
             detail: None,
         };
-        assert!(command_step_fold("execute_command", Some(&numbered(50)), Some(&err)).is_none());
-        assert!(command_step_fold("execute_command", Some(&numbered(50)), None).is_some());
+        assert!(command_step_fold(Some(&numbered(50)), Some(&err)).is_none());
+        let shell = shell_struct(&numbered(50));
+        assert!(command_step_fold(Some(&numbered(50)), Some(&shell)).is_some());
     }
 
     /// The activation ladder and the renderer must agree on folded-ness, or a
@@ -564,8 +657,9 @@ mod tests {
     fn ladder_and_renderer_agree_on_folded_ness() {
         for rows in 0..(BASH_FOLD_MIN_VERBATIM_ROWS + 4) {
             let text = numbered(rows);
-            let via_renderer = ShellOutput::derive(&text, None).fold().is_some();
-            let via_ladder = command_step_fold("execute_command", Some(&text), None).is_some();
+            let shell = shell_struct(&text);
+            let via_renderer = ShellOutput::derive(&text, Some(&shell)).fold().is_some();
+            let via_ladder = command_step_fold(Some(&text), Some(&shell)).is_some();
             assert_eq!(via_renderer, via_ladder, "{rows} rows");
         }
     }

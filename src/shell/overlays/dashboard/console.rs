@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_console(
     frame: &mut Frame,
     area: Rect,
@@ -8,9 +9,10 @@ pub(crate) fn draw_console(
     focused: bool,
     scroll: &mut usize,
     theme: &Theme,
+    now_secs: u64,
 ) -> Rect {
     let (_, body) = inset_panel(frame, area, "Console", focused, theme);
-    let lines = console_lines(log, row, body.width as usize, theme);
+    let lines = console_lines(log, row, body.width as usize, theme, now_secs);
     render_scrollable(frame, body, lines, scroll, None, theme);
     body
 }
@@ -306,6 +308,7 @@ pub(crate) fn console_lines(
     row: Option<&MonitoredThread>,
     width: usize,
     theme: &Theme,
+    now_secs: u64,
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(vec![
@@ -338,7 +341,7 @@ pub(crate) fn console_lines(
             "selected session".to_string(),
             Style::default().fg(theme.dim()),
         )));
-        lines.extend(session_detail_lines(row, width, theme));
+        lines.extend(session_detail_lines(row, width, theme, now_secs));
     }
     lines
 }

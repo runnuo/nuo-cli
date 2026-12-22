@@ -1,18 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use nuo::continuity::{Bench, BenchStore, EntryKey, LaunchContext};
+use nuo::continuity::{Handoff, handoff};
 
 #[test]
-fn a_restart_restores_focus_only_for_the_matching_launch_context() {
+fn in_place_restart_handoff_round_trips_open_tabs_and_focus() {
     let tmp = tempfile::tempdir().unwrap();
-    let local = EntryKey::derive(LaunchContext::Project(tmp.path()));
-    let remote = EntryKey::derive(LaunchContext::Remote("wss://example.invalid"));
-    let mut bench = Bench::new(vec!["a".into(), "b".into()], Some("b".into()));
-    BenchStore::new(tmp.path().into())
-        .save(&local, &mut bench)
-        .unwrap();
-    let reopened = BenchStore::new(tmp.path().into());
-    assert_eq!(reopened.load(&local).unwrap().focus_target(), Some("b"));
-    assert!(reopened.load(&remote).is_none());
-    reopened.retire(&local, &["b".into()]).unwrap();
-    assert_eq!(reopened.load(&local).unwrap().focus_target(), Some("a"));
+    let ticket = Handoff::new(vec!["a".into(), "b".into()], Some("b".into()));
+    let path = handoff::write(tmp.path(), &ticket).unwrap();
+    let read_back: Handoff = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(read_back.open_threads, vec!["a", "b"]);
+    assert_eq!(read_back.active_thread.as_deref(), Some("b"));
 }

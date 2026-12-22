@@ -196,7 +196,7 @@ pub struct FrameThemeConfig {
     pub marker_fg: Option<String>,
 }
 
-/// Full standalone theme file loaded from `$XDG_CONFIG_HOME/nuo/themes/<id>.toml`.
+/// Full standalone theme file loaded from `$XDG_CONFIG_HOME/nuo-cli/themes/<id>.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemeFile {

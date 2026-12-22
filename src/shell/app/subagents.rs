@@ -115,6 +115,11 @@ impl App {
             return false;
         };
 
+        if self.threads.focus_stack.is_empty() {
+            self.surfaces
+                .thoughts
+                .remember(self.threads.foreground_id(), messages, mi);
+        }
         self.threads.follow_bottom = false;
 
         // `[tui] expand_auto_scroll` (default off): a toggle is a read
@@ -207,6 +212,13 @@ impl App {
             }
             EntryKeyOutcome::Handled { changed } => {
                 if *changed {
+                    if self.threads.focus_stack.is_empty() {
+                        self.surfaces.thoughts.remember(
+                            self.threads.foreground_id(),
+                            &self.threads.messages,
+                            target.message_idx,
+                        );
+                    }
                     self.threads.follow_bottom = false;
                     self.threads.scroll_settle_pending = true;
                     self.threads.layout_height_cache.clear();

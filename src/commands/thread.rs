@@ -64,7 +64,7 @@ pub async fn run(
                     println!("[]");
                 } else {
                     eprintln!(
-                        "nuo: no server is running. Start one with `nuo` or `nuo-server service start`."
+                        "nuo: no server is running. Start `nuo-server` in the foreground or through your service supervisor."
                     );
                 }
                 return Ok(());
@@ -573,7 +573,7 @@ mod tests {
             round: 2,
             turn: Some(1),
             output_tokens: 500,
-            elapsed_ms: 10_000,
+            round_started_at_ms: None,
             current_tool: None,
             activity: None,
             context_tokens: Some(12_500),
@@ -610,7 +610,7 @@ mod tests {
             round: 0,
             turn: None,
             output_tokens: 0,
-            elapsed_ms: 0,
+            round_started_at_ms: None,
             current_tool: None,
             activity: None,
             context_tokens: None,
@@ -668,7 +668,7 @@ mod tests {
             round: 0,
             turn: None,
             output_tokens: 0,
-            elapsed_ms: 0,
+            round_started_at_ms: None,
             current_tool: None,
             activity: None,
             context_tokens: None,
@@ -724,7 +724,7 @@ mod tests {
             round: 0,
             turn: None,
             output_tokens: 0,
-            elapsed_ms: 0,
+            round_started_at_ms: None,
             current_tool: None,
             activity: None,
             context_tokens: None,

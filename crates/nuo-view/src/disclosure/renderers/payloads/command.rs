@@ -70,7 +70,7 @@ fn harness_intervention_surface(term: nuo_protocol::ShellTermination, theme: &Th
 }
 
 /// Map POSIX/standard shell exit codes to canonical explanatory descriptions ( → ).
-fn exit_code_explanation(code: i32) -> &'static str {
+pub(crate) fn exit_code_explanation(code: i32) -> &'static str {
     match code {
         1 => "general error",
         2 => "misuse of shell builtins",
@@ -108,8 +108,7 @@ pub(crate) fn draw_command_content(
     ctx: &mut RenderCtx<'_, '_>,
     mi: usize,
     block_idx: usize,
-    content: &str,
-    structured: Option<&nuo_protocol::ToolOutput>,
+    view: &ShellOutput,
     command: &str,
     selection: &SelectionState,
     indent: usize,
@@ -170,11 +169,6 @@ pub(crate) fn draw_command_content(
         );
     }
 
-    // one derivation for the rows, the outcome, and what each
-    // audience holds — the same `view` derivation the activation ladder
-    // consults, so the fold can only ever hide what activation can reveal.
-    let view = ShellOutput::derive(content, structured);
-
     let wrap_w = inner_w.max(1);
     let mut byte_offset = 0usize;
     if !view.rows.is_empty() {
@@ -226,12 +220,15 @@ pub(crate) fn draw_command_content(
     // limit, cancellation) or when a copy of this log was cut.
     let harness_bg = harness_intervention_surface(view.termination, ctx.theme);
     let harness_pad = Style::default().bg(harness_bg);
-    let governance_entry =
-        termination_footer(view.termination, ctx.theme, harness_bg).or_else(|| {
-            coverage_footer(view.coverage).map(|text| {
-                let warn_style = Style::default().bg(harness_bg).fg(ctx.theme.warn());
-                (text.to_string(), warn_style)
-            })
+    let warn_style = Style::default().bg(harness_bg).fg(ctx.theme.warn());
+    let governance_entry = termination_footer(view.termination, ctx.theme, harness_bg)
+        .or_else(|| coverage_footer(view.coverage).map(|text| (text.to_string(), warn_style)))
+        .or_else(|| {
+            view.note
+                .as_deref()
+                .map(str::trim)
+                .filter(|note| !note.is_empty())
+                .map(|note| (note.to_string(), warn_style))
         });
 
     if let Some((text, style)) = governance_entry {

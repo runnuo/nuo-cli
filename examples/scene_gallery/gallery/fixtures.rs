@@ -43,6 +43,10 @@ pub const SCENE_CONTEXT: &str = "Refactor color tokens";
 /// A fixed wall-clock base for fixture timestamps (2025-11-20T09:58:40Z), so no
 /// scene depends on when it was rendered.
 pub const TS_BASE_MS: u64 = 1_763_650_320_000;
+/// The fixed instant every fixture is rendered at: the base plus 80 seconds.
+pub const FIXED_NOW_MS: u64 = TS_BASE_MS + 80_000;
+/// [`FIXED_NOW_MS`] in Unix seconds, the unit monitor rows and overviews use.
+pub const FIXED_NOW_SECS: u64 = FIXED_NOW_MS / 1000;
 /// The model the fixtures converse with.
 pub const MODEL: &str = "claude-sonnet-4-5";
 /// The provider that serves [`MODEL`].
@@ -247,6 +251,7 @@ impl StageFixture {
             unattended,
         } = params;
         StageProps {
+            history_preview: false,
             activity,
             backoff: None,
             awaiting_permission,
@@ -367,7 +372,8 @@ pub const COLOR_SCHEMES: [ColorSchemePreset; 7] = [
 /// Four fleet rows covering every thread lifecycle plus a lineage fork
 /// (`thr-1e7d55` is a child of `thr-8f2a10`) and one dormant transcript.
 pub fn dashboard_rows() -> Vec<MonitoredThread> {
-    let now = TS_BASE_MS + 80_000;
+    let now_ms = FIXED_NOW_MS;
+    let now = FIXED_NOW_SECS;
 
     let mut r1 = MonitoredThread::empty("thr-8f2a10".to_string());
     r1.title = Some("Palette-native in-flight colors".to_string());
@@ -379,7 +385,7 @@ pub fn dashboard_rows() -> Vec<MonitoredThread> {
     r1.round = 3;
     r1.turn = Some(2);
     r1.output_tokens = 18_420;
-    r1.elapsed_ms = 14_200;
+    r1.round_started_at_ms = Some(now_ms - 14_200);
     r1.current_tool = Some("execute_command".to_string());
     r1.activity = Some("Running cargo nextest".to_string());
     r1.project_root = "/data/projects/nuo".to_string();
@@ -437,7 +443,7 @@ pub fn dashboard_console() -> Vec<ConsoleLine> {
 /// Session-picker rows with one running trunk and two siblings, one of them a
 /// child of the running session (the lineage tree renders the fork).
 pub fn session_overviews() -> Vec<ThreadOverview> {
-    let now = TS_BASE_MS + 80_000;
+    let now = FIXED_NOW_SECS;
     vec![
         ThreadOverview {
             id: "thr-8f2a10".to_string(),
@@ -493,18 +499,132 @@ pub fn expanded_sessions() -> HashSet<String> {
     expanded
 }
 
-/// A populated web-tool contract so the Search and Reader settings categories
+/// A populated plugin configuration snapshot so the plugin settings pages
 /// render their configured values instead of the "not configured" fallback.
-pub fn web_config() -> nuo_protocol::WebConfigView {
-    nuo_protocol::WebConfigView {
+pub fn plugin_config() -> nuo_protocol::PluginConfigView {
+    use nuo_protocol::{
+        PluginConfigCondition, PluginConfigField, PluginConfigFieldKind, PluginConfigGroup,
+        PluginConfigOption, PluginConfigSchema, PluginSecretState,
+    };
+    use serde_json::json;
+
+    let field = |id: &str,
+                 group: &str,
+                 label: &str,
+                 kind: PluginConfigFieldKind,
+                 default: Option<serde_json::Value>,
+                 required: bool| PluginConfigField {
+        id: id.into(),
+        group: group.into(),
+        label: label.into(),
+        description: String::new(),
+        kind,
+        default,
+        options: Vec::new(),
+        min: None,
+        max: None,
+        step: None,
+        unit: None,
+        env: None,
+        when: None,
+        required,
+    };
+    let mut provider = field(
+        "search.provider",
+        "search",
+        "Provider",
+        PluginConfigFieldKind::Enum,
+        Some(json!("exa")),
+        false,
+    );
+    provider.options = vec![
+        PluginConfigOption {
+            id: "exa".into(),
+            label: "Exa".into(),
+            description: "Hosted semantic search".into(),
+        },
+        PluginConfigOption {
+            id: "tavily".into(),
+            label: "Tavily".into(),
+            description: "Hosted search for agents".into(),
+        },
+        PluginConfigOption {
+            id: "disabled".into(),
+            label: "Disabled".into(),
+            description: "Disable web search".into(),
+        },
+    ];
+    let mut token = field(
+        "search.tavily.token",
+        "search",
+        "API token",
+        PluginConfigFieldKind::Secret,
+        None,
+        true,
+    );
+    token.when = Some(PluginConfigCondition {
+        field: "search.provider".into(),
+        equals: json!("tavily"),
+    });
+    let mut timeout = field(
+        "timeout_secs",
+        "search",
+        "Timeout",
+        PluginConfigFieldKind::Number,
+        Some(json!(20)),
+        false,
+    );
+    timeout.min = Some(1.0);
+    timeout.max = Some(120.0);
+    timeout.step = Some(5.0);
+    timeout.unit = Some("seconds".into());
+    let mut reader = field(
+        "reader.provider",
+        "reader",
+        "Provider",
+        PluginConfigFieldKind::Enum,
+        Some(json!("jina")),
+        false,
+    );
+    reader.options = vec![
+        PluginConfigOption {
+            id: "jina".into(),
+            label: "Jina Reader".into(),
+            description: "Rendered page extraction to Markdown".into(),
+        },
+        PluginConfigOption {
+            id: "disabled".into(),
+            label: "Disabled".into(),
+            description: "Disable page reading".into(),
+        },
+    ];
+    let schema = PluginConfigSchema {
+        groups: vec![
+            PluginConfigGroup {
+                id: "search".into(),
+                title: "Web Search".into(),
+                description: "Backend that answers search_web".into(),
+            },
+            PluginConfigGroup {
+                id: "reader".into(),
+                title: "Web Reader".into(),
+                description: "Backend that answers read_url".into(),
+            },
+        ],
+        fields: vec![provider, token, timeout, reader],
+    };
+    let mut values = schema.defaults();
+    values.insert("timeout_secs".into(), json!(20));
+    let secrets = std::collections::BTreeMap::from([(
+        "search.tavily.token".to_string(),
+        PluginSecretState::Missing,
+    )]);
+    nuo_protocol::PluginConfigView {
+        plugin_id: "web".into(),
         revision: 7,
-        provider: nuo_protocol::WebSearchProvider::Exa,
-        reader: nuo_protocol::WebReaderProvider::Jina,
-        timeout_secs: 20,
-        searxng_url: None,
-        search_credential: nuo_protocol::WebCredentialStatus::Environment,
-        reader_credential: nuo_protocol::WebCredentialStatus::Stored,
-        capabilities: Vec::new(),
+        schema,
+        values,
+        secrets,
     }
 }
 

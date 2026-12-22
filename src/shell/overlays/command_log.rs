@@ -31,24 +31,28 @@
 //! [`CommandLog::copy_text`](nuo_view::model::command_log::CommandLog::copy_text),
 //! the same derivation the receipt toast is built from.
 
-use graticule::{
-    Constraint, Direction, Frame, Layout, Line, Modifier, Paragraph, Rect, Span, Style,
-};
+use graticule::{Frame, Line, Modifier, Paragraph, Rect, Span, Style};
 use unicode_width::UnicodeWidthStr;
 
-use crate::shell::render::{Theme, draw_scene_bar, draw_tab_bar};
-use nuo_ui_primitives::design::{COPY_LOG_KEY, JOIN_CAUSE, LOG_SCOPE_KEY};
-use nuo_ui_primitives::primitives::viewport_rect;
+use crate::shell::render::Theme;
+use nuo_ui_primitives::design::{COPY_LOG_KEY, JOIN_CAUSE, LOG_SCOPE_KEY, PAGE_HEADER_ROWS};
 use nuo_view::disclosure::renderers::base::truncate_to_width;
 use nuo_view::model::command_log::CommandLog;
 use nuo_view::model::layout::{BlockRegion, LayoutMap};
+use nuo_view::scene_frame::{SceneHead, draw_scene_frame};
 use nuo_view::text_layout::padded_tail;
 use nuo_view::view_header::{TabBarNavRects, TabBarProps, ViewHints};
 
+/// Breathing row between the scrollable body and the log's footer band.
+const LOG_SCENE_FOOTER_GAP_ROWS: u16 = 1;
+
+/// The scene's own footer band: the breathing row plus the footer row.
+const LOG_SCENE_FOOTER_ROWS: u16 = LOG_SCENE_FOOTER_GAP_ROWS + 1;
+
 /// The scene's fixed vertical chrome outside the body: the two head rows, the
-/// rule under them, and the footer band. Stated once so the body height — and
-/// therefore the scroll clamp — cannot drift from what is painted.
-pub const LOG_SCENE_CHROME_ROWS: u16 = 4;
+/// breathing row under them, and the footer band. Stated once so the body
+/// height — and therefore the scroll clamp — cannot drift from what is painted.
+pub const LOG_SCENE_CHROME_ROWS: u16 = PAGE_HEADER_ROWS + LOG_SCENE_FOOTER_ROWS;
 
 /// Rects the scene reports back so pointer targets can be mounted.
 #[derive(Debug, Clone, Default)]
@@ -100,73 +104,34 @@ pub fn draw_command_log_scene(
         lifecycle_status,
     } = props;
 
-    // A true full-screen surface: clear the whole frame and paint our own
-    // backdrop, exactly as the dashboard does, so no transcript pixel shows
-    // through a short log.
-    frame.render_widget(&mut graticule::Clear::default(), frame.area());
-    frame.render_widget(
-        &mut graticule::Block::default().style(Style::default().bg(theme.app_bg)),
-        frame.area(),
-    );
-
-    let full = frame.area();
-    let area = viewport_rect(frame);
-
-    // Split the viewport explicitly rather than subtracting constants by hand:
-    // head band (TabBar + SceneBar) on top, the shared bottom margin, and between
-    // them a *footer band* and the scrollable body. Stating the tree makes the
-    // body height — and therefore the scroll clamp — a consequence of what is
-    // painted, so a row can never be drawn outside the region that was measured
-    // for it.
-    let rows_area = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),                                   // head band
-            Constraint::Min(1),                                      // body
-            Constraint::Length(1),                                   // gap above the band
-            Constraint::Length(1),                                   // footer band
-            Constraint::Length(if area.height > 8 { 1 } else { 0 }), // bottom margin
-        ])
-        .split(area);
-    let head = Rect {
-        x: full.x,
-        width: full.width,
-        ..rows_area[0]
-    };
-    let body = rows_area[1];
-    let footer = rows_area[3];
-
-    let tab_rects = match tab_bar.as_ref() {
-        Some(bar) => draw_tab_bar(frame, Rect { height: 1, ..head }, bar, theme),
-        None => TabBarNavRects::default(),
-    };
     let context = log_context(log);
-    let (scene_context, scene_warn) = match lifecycle_status {
-        Some(status) => (status, true),
-        None => (
-            context.as_str(),
+    let (scene_context, scene_warn) = match lifecycle_status.map(str::trim) {
+        Some(status) if !status.is_empty() => (Some(status), true),
+        _ => (
+            Some(context.as_str()),
             log.is_some_and(|log| log.outcome_line().is_some()),
         ),
     };
-    draw_scene_bar(
-        frame,
-        Rect {
-            y: head.y.saturating_add(1),
-            height: 1,
-            ..head
-        },
-        &ViewHints {
+    let head = SceneHead {
+        tab_bar,
+        hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::CommandLog,
             role: None,
-            context: Some(scene_context),
+            context: scene_context,
             context_warn: scene_warn,
             breadcrumbs: None,
             can_back: false,
             can_forward: false,
-        },
-        None,
-        theme,
-    );
+        }),
+        thread_context: None,
+    };
+    let skeleton = draw_scene_frame(frame, head, LOG_SCENE_FOOTER_ROWS, theme);
+    let body = skeleton.body;
+    let footer = Rect {
+        y: skeleton.footer.y.saturating_add(LOG_SCENE_FOOTER_GAP_ROWS),
+        height: 1,
+        ..skeleton.footer
+    };
 
     let rows = log.map(|log| log.visible_rows()).unwrap_or(&[]);
     let total = rows.len();
@@ -239,10 +204,10 @@ pub fn draw_command_log_scene(
     // A mouse wheel / PgDn must have somewhere to land: expose the body rect as
     // the scene's scroll target.
     LogSceneRects {
-        area,
+        area: skeleton.area,
         body,
-        tab_bar_rect: Some(Rect { height: 1, ..head }),
-        tab_bar: tab_rects,
+        tab_bar_rect: skeleton.tab_bar,
+        tab_bar: skeleton.tab_bar_nav,
     }
 }
 

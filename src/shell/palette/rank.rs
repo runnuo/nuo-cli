@@ -26,6 +26,14 @@ const CONTEXT_BONUS: i64 = 30;
 /// Bonus per recency slot (most recent earns `RECENT_BONUS * RECENT_LIMIT`).
 const RECENT_BONUS: i64 = 15;
 
+/// Browse sort key: `(section rank, group order, blocked, recency, source order)`.
+/// The group order precedes availability so a group's blocked rows stay under
+/// the group's own heading instead of sinking past the next group.
+type BrowseKey = (u8, u8, bool, usize, usize);
+
+/// Search sort key: `(blocked, score, section rank, group order, source order)`.
+type SearchKey = (bool, i64, u8, u8, usize);
+
 /// One ranked entry.
 #[derive(Debug, Clone)]
 pub(crate) struct Ranked {
@@ -86,7 +94,7 @@ pub(crate) fn rank(entries: Vec<Entry>, query: &Query<'_>, recents: &Recents) ->
 }
 
 fn browse(entries: impl Iterator<Item = (usize, Entry)>, recents: &Recents) -> Vec<Ranked> {
-    let mut keyed: Vec<((u8, bool, usize, usize), Ranked)> = entries
+    let mut keyed: Vec<(BrowseKey, Ranked)> = entries
         .map(|(order, entry)| {
             let recent = recents
                 .position(&entry.key)
@@ -98,6 +106,7 @@ fn browse(entries: impl Iterator<Item = (usize, Entry)>, recents: &Recents) -> V
             };
             let key = (
                 group.rank(),
+                group.order(),
                 !entry.is_available(),
                 recent.unwrap_or(0),
                 order,
@@ -121,7 +130,7 @@ fn search(
     needle: &str,
     recents: &Recents,
 ) -> Vec<Ranked> {
-    let mut scored: Vec<((bool, i64, u8, usize), Ranked)> = entries
+    let mut scored: Vec<(SearchKey, Ranked)> = entries
         .filter_map(|(order, entry)| {
             let (mut score, positions) = match fuzzy_match(&entry.title, needle) {
                 Some(hit) => (hit.score, hit.positions),
@@ -145,7 +154,13 @@ fn search(
             if entry.section.is_here() {
                 score += CONTEXT_BONUS;
             }
-            let key = (!entry.is_available(), -score, entry.section.rank(), order);
+            let key = (
+                !entry.is_available(),
+                -score,
+                entry.section.rank(),
+                entry.section.order(),
+                order,
+            );
             Some((
                 key,
                 Ranked {

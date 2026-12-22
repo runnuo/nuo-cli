@@ -1,6 +1,6 @@
 //! Presenters for file discovery, text search, and shallow directory listing.
 
-use super::{ResultKind, ToolPresenter, ToolView, truncate};
+use super::{ToolPresenter, ToolView, truncate};
 use nuo_ui_primitives::components::inline_layout::SemanticLine;
 use nuo_ui_primitives::components::path::PathView;
 
@@ -27,10 +27,6 @@ impl ToolPresenter for SearchTextPresenter {
 
     fn summary(&self, view: &ToolView) -> String {
         self.render_summary(view).to_plain_text()
-    }
-
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Matches
     }
 }
 
@@ -102,10 +98,6 @@ impl ToolPresenter for FindFilesPresenter {
 
     fn summary(&self, view: &ToolView) -> String {
         self.render_summary(view).to_plain_text()
-    }
-
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Listing
     }
 }
 

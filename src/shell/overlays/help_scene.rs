@@ -5,13 +5,14 @@
 //! in `super::help::build_help_lines`, so the card can never disagree with
 //! the page about a chord or a label.
 
-use graticule::{Constraint, Direction, Frame, Layout, Rect, Style};
+use graticule::{Frame, Rect, Style};
 
 use super::help::{reference_sections, render_reference_view, slash_lines};
 use crate::shell::app::state::{HelpFacet, HelpReferenceState};
-use crate::shell::render::{Theme, draw_scene_bar, draw_tab_bar};
+use crate::shell::render::Theme;
 use nuo_ui_primitives::components::footer::FooterHint;
-use nuo_ui_primitives::primitives::{render_modal_footer, viewport_rect};
+use nuo_ui_primitives::primitives::render_modal_footer;
+use nuo_view::scene_frame::{SceneHead, SceneSkeleton, draw_scene_frame};
 use nuo_view::view_header::{TabBarNavRects, TabBarProps, ViewHints};
 
 /// Rects the scene reports so pointer targets can be mounted.
@@ -35,6 +36,9 @@ pub(crate) struct HelpSceneProps<'a> {
     pub lifecycle_status: Option<&'a str>,
 }
 
+/// The Help scene's footer band: one breathing row above the hint row.
+const HELP_FOOTER_ROWS: u16 = 2;
+
 /// Paint the reference tab and return the rects the caller mounts.
 pub(crate) fn draw_help_scene(
     frame: &mut Frame,
@@ -47,59 +51,34 @@ pub(crate) fn draw_help_scene(
         lifecycle_status,
     } = props;
 
-    frame.render_widget(&mut graticule::Clear::default(), frame.area());
-    frame.render_widget(
-        &mut graticule::Block::default().style(Style::default().bg(theme.app_bg)),
-        frame.area(),
-    );
-
-    let full = frame.area();
-    let area = viewport_rect(frame);
-    let rows_area = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),                                   // head band
-            Constraint::Min(1),                                      // body
-            Constraint::Length(1),                                   // gap
-            Constraint::Length(1),                                   // footer
-            Constraint::Length(if area.height > 8 { 1 } else { 0 }), // margin
-        ])
-        .split(area);
-    let head = Rect {
-        x: full.x,
-        width: full.width,
-        ..rows_area[0]
-    };
-    let body = rows_area[1];
-    let footer = rows_area[3];
-
-    let tab_rects = match tab_bar.as_ref() {
-        Some(bar) => draw_tab_bar(frame, Rect { height: 1, ..head }, bar, theme),
-        None => TabBarNavRects::default(),
-    };
     let context = match &state.query {
         query if !query.is_empty() => format!("\"{query}\""),
         _ => "reference".to_string(),
     };
-    draw_scene_bar(
-        frame,
-        Rect {
-            y: head.y.saturating_add(1),
-            height: 1,
-            ..head
-        },
-        &ViewHints {
+    let (scene_context, context_warn) = match lifecycle_status.map(str::trim) {
+        Some(status) if !status.is_empty() => (Some(status), true),
+        _ => (Some(context.as_str()), false),
+    };
+    let head = SceneHead {
+        tab_bar,
+        hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Help,
             role: None,
-            context: Some(context.as_str()),
-            context_warn: false,
+            context: scene_context,
+            context_warn,
             breadcrumbs: None,
             can_back: false,
             can_forward: false,
-        },
-        None,
-        theme,
-    );
+        }),
+        thread_context: None,
+    };
+    let skeleton = draw_scene_frame(frame, head, HELP_FOOTER_ROWS, theme);
+    let body = skeleton.body;
+    let footer = Rect {
+        y: skeleton.footer.y.saturating_add(HELP_FOOTER_ROWS - 1),
+        height: 1,
+        ..skeleton.footer
+    };
 
     let Some(snapshot) = state.snapshot.as_ref() else {
         let line = graticule::Line::from(graticule::Span::styled(
@@ -109,7 +88,7 @@ pub(crate) fn draw_help_scene(
         frame.render_widget(&mut graticule::Paragraph::new(line), body);
         let hints = vec![FooterHint::always("Esc", "close")];
         render_modal_footer(frame, footer, &hints, theme);
-        return rects(area, head, body, tab_rects);
+        return rects(skeleton, body);
     };
 
     let sections = filter_sections(reference_sections(snapshot), &state.query, state.facet);
@@ -208,16 +187,15 @@ pub(crate) fn draw_help_scene(
     }
     render_modal_footer(frame, footer, &hints, theme);
 
-    let _ = lifecycle_status;
-    rects(area, head, body, tab_rects)
+    rects(skeleton, body)
 }
 
-fn rects(area: Rect, head: Rect, body: Rect, tab_rects: TabBarNavRects) -> HelpSceneRects {
+fn rects(skeleton: SceneSkeleton, body: Rect) -> HelpSceneRects {
     HelpSceneRects {
-        area,
+        area: skeleton.area,
         body,
-        tab_bar_rect: Some(Rect { height: 1, ..head }),
-        tab_bar: tab_rects,
+        tab_bar_rect: skeleton.tab_bar,
+        tab_bar: skeleton.tab_bar_nav,
     }
 }
 

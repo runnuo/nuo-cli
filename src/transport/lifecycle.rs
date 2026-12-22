@@ -96,11 +96,9 @@ pub async fn ensure_server(explicit_port: Option<u16>) -> Result<Discovery, Stri
             }
         }
     }
-    Err(
-        "nuo-server is not running — start it via `nuo-server service start` \
-         or run `nuo-server` directly"
-            .to_string(),
-    )
+    Err("nuo-server is not running — start it via your supervisor \
+         (for example `systemctl --user start nuo-server.service`) or run `nuo-server` directly"
+        .to_string())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

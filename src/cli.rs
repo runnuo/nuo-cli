@@ -33,7 +33,7 @@ pub enum Mode {
     Status(StatusAction),
     /// `nuo update …` — the self-updating client.
     Update(UpdateAction),
-    /// `nuo init [dir]` — scaffold project instructions and `.agents/skills/`.
+    /// `nuo init [dir]` — scaffold project instructions and `.nuo/skills/`.
     ///
     /// A workspace mutation, so it lives here rather than in the composer's slash
     /// vocabulary: the composer serves the thread, its session and its project's runtime
@@ -276,7 +276,7 @@ const COMMANDS: &[Spec] = &[
     Spec {
         name: "init",
         names: &["init"],
-        about: "scaffold project instructions and .agents/skills/",
+        about: "scaffold project instructions and .nuo/skills/",
     },
     Spec {
         name: "completions",
@@ -445,13 +445,13 @@ fn parse_status(args: &[String], mut json: bool) -> Result<Mode, String> {
 /// Returns `None` for a live command.
 fn removed_command_error(cmd: &str) -> Option<String> {
     Some(match cmd {
-        "server" => "use 'nuo status' for diagnostics or 'nuo-server service --help' for administration".into(),
+        "server" => "use 'nuo status' for diagnostics; server lifecycle belongs to your service supervisor".into(),
         "plugin" => "use 'nuo-server plugin --help' for plugin administration".into(),
-        "service" => "use 'nuo-server service --help' for service administration".into(),
+        "service" => "server lifecycle belongs to your service supervisor (for example systemctl --user ...)".into(),
         "run" => "'run' was removed in favor of '--headless'.\n\n tip: use 'nuo --headless <prompt>' or 'nuo -p <prompt>'".into(),
         "config" => "'config' CLI commands were removed.\n\n tip: configuration is declarative in config.toml or managed interactively via /settings in TUI. Run 'nuo status' for environment overview.".into(),
         "mcp" => "'mcp' CLI commands were removed.\n\n tip: MCP servers are configured declaratively in config.toml or managed via /mcp in TUI. Run 'nuo status' to check MCP health.".into(),
-        "skill" | "skills" => "'skill' CLI commands were removed.\n\n tip: skills are discovered from .agents/skills/ or managed via /skills in TUI. Run 'nuo status' for overview.".into(),
+        "skill" | "skills" => "'skill' CLI commands were removed.\n\n tip: skills are discovered from .nuo/skills/ or managed via /skills in TUI. Run 'nuo status' for overview.".into(),
         "resume" => "'resume' was unified into 'nuo -t' / 'nuo thread'.\n\n tip: use 'nuo -t' to select a thread interactively, or 'nuo -t <id>' to resume by id.".into(),
         "session" | "sessions" => "'session' was removed in favor of 'nuo thread'.\n\n tip: use 'nuo thread' to browse threads, or 'nuo thread ls'.".into(),
         _ => return None,

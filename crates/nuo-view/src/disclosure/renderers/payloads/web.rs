@@ -24,15 +24,19 @@ pub(crate) fn draw_web_search_content(
     let pad = Style::default().bg(code_bg);
     let _sel_range = block_selection_range(selection, mi, block_idx);
 
-    let (query, _provider, hits, truncated) = match structured {
-        Some(nuo_protocol::ToolOutput::WebSearch {
-            query,
-            provider,
-            results,
-            truncated,
-        }) => (query.clone(), provider.clone(), results.clone(), *truncated),
-        _ => parse_fallback_web_search(output, arguments),
+    let Some(nuo_protocol::ToolOutput::WebSearch {
+        query,
+        results: hits,
+        truncated,
+        ..
+    }) = structured
+    else {
+        return;
     };
+    let query = query.clone();
+    let hits = hits.clone();
+    let truncated = *truncated;
+    let _ = (output, arguments);
 
     if hits.is_empty() {
         let text = if query.is_empty() {
@@ -181,26 +185,25 @@ pub(crate) fn draw_web_article_content(
     let pad = Style::default().bg(code_bg);
     let _sel_range = block_selection_range(selection, mi, block_idx);
 
-    let (url, title, _domain, markdown, reader, tokens, truncated) = match structured {
-        Some(nuo_protocol::ToolOutput::WebArticle {
-            url,
-            title,
-            domain,
-            markdown,
-            reader,
-            tokens,
-            truncated,
-        }) => (
-            url.clone(),
-            title.clone(),
-            domain.clone(),
-            markdown.clone(),
-            reader.clone(),
-            *tokens,
-            *truncated,
-        ),
-        _ => parse_fallback_web_article(output, arguments),
+    let Some(nuo_protocol::ToolOutput::WebArticle {
+        url,
+        title,
+        markdown,
+        reader,
+        tokens,
+        truncated,
+        ..
+    }) = structured
+    else {
+        return;
     };
+    let url = url.clone();
+    let title = title.clone();
+    let markdown = markdown.clone();
+    let reader = reader.clone();
+    let tokens = *tokens;
+    let truncated = *truncated;
+    let _ = (output, arguments);
 
     // Header line 1: 🔗 URL (clickable link)
     if !url.is_empty() {
@@ -418,121 +421,5 @@ pub(crate) fn draw_web_article_content(
         let used = indent + 2 + note.len();
         spans.push(Span::styled(padded_tail(ctx.full_width, used), pad));
         ctx.paint(Line::from(spans));
-    }
-}
-
-pub(crate) fn parse_fallback_web_search(
-    output: &str,
-    arguments: &str,
-) -> (String, String, Vec<nuo_protocol::WebSearchHit>, bool) {
-    let query = serde_json::from_str::<serde_json::Value>(arguments)
-        .ok()
-        .and_then(|v| {
-            v.get("query")
-                .and_then(|q| q.as_str())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_default();
-
-    let provider = if let Some(idx) = output.find("(via ") {
-        let rest = &output[idx + 5..];
-        rest.split(')').next().unwrap_or("Web").to_string()
-    } else {
-        "Web".to_string()
-    };
-
-    let mut hits = Vec::new();
-    let mut current_title: Option<String> = None;
-    let mut current_url: Option<String> = None;
-    let mut current_snippet = Vec::new();
-
-    for line in output.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("Search results for") || trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with("[... ") && trimmed.ends_with("...]") {
-            continue;
-        }
-        let is_numbered = trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
-            && trimmed.find(". ").is_some();
-        if is_numbered {
-            if let (Some(title), Some(url)) = (current_title.take(), current_url.take()) {
-                let domain = extract_url_host(&url);
-                hits.push(nuo_protocol::WebSearchHit {
-                    title,
-                    url,
-                    domain,
-                    snippet: current_snippet.join(" "),
-                });
-                current_snippet.clear();
-            }
-            let title = trimmed
-                .split_once(". ")
-                .map(|x| x.1)
-                .unwrap_or(trimmed)
-                .to_string();
-            current_title = Some(title);
-        } else if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
-            && current_url.is_none()
-        {
-            current_url = Some(trimmed.to_string());
-        } else if current_title.is_some() {
-            current_snippet.push(trimmed);
-        }
-    }
-
-    if let (Some(title), Some(url)) = (current_title, current_url) {
-        let domain = extract_url_host(&url);
-        hits.push(nuo_protocol::WebSearchHit {
-            title,
-            url,
-            domain,
-            snippet: current_snippet.join(" "),
-        });
-    }
-
-    let truncated = output.contains("more results omitted to fit");
-    (query, provider, hits, truncated)
-}
-
-pub(crate) fn parse_fallback_web_article(
-    output: &str,
-    arguments: &str,
-) -> (String, Option<String>, String, String, String, usize, bool) {
-    let url = serde_json::from_str::<serde_json::Value>(arguments)
-        .ok()
-        .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()))
-        .unwrap_or_default();
-    let domain = extract_url_host(&url);
-
-    let mut cleaned = nuo_protocol::untrusted::body_or_whole(output);
-    let trimmed = cleaned.trim();
-    cleaned = trimmed;
-    let tokens = nuo_protocol::tokenizer::count_tokens(cleaned);
-    let truncated = output.contains("kept the first") || output.contains("truncated to fit");
-    (
-        url,
-        None,
-        domain,
-        cleaned.to_string(),
-        "Reader".to_string(),
-        tokens,
-        truncated,
-    )
-}
-
-fn extract_url_host(url: &str) -> String {
-    let after_scheme = url.split_once("://").map(|x| x.1).unwrap_or(url);
-    let authority = after_scheme
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or(after_scheme);
-    let host = authority.split('@').next_back().unwrap_or(authority);
-    let host = host.split(':').next().unwrap_or(host);
-    if host.is_empty() {
-        "web".to_string()
-    } else {
-        host.to_string()
     }
 }

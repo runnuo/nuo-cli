@@ -6,7 +6,7 @@
 //! line-count suffix in the collapsed summary.
 
 use super::diff::line_diff_counts;
-use super::{ResultKind, ToolPresenter, ToolView};
+use super::{ToolPresenter, ToolView};
 use nuo_ui_primitives::components::inline_layout::SemanticLine;
 use nuo_ui_primitives::components::path::PathView;
 
@@ -47,10 +47,6 @@ impl ToolPresenter for EditPresenter {
         self.render_summary(view).to_plain_text()
     }
 
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Diff
-    }
-
     fn default_expanded(&self) -> bool {
         true
     }
@@ -87,10 +83,6 @@ impl ToolPresenter for WritePresenter {
         self.render_summary(view).to_plain_text()
     }
 
-    fn result_kind(&self) -> ResultKind {
-        ResultKind::Diff
-    }
-
     fn default_expanded(&self) -> bool {
         true
     }
@@ -103,14 +95,12 @@ mod tests {
     #[test]
     fn edit_presenter_defaults_and_diff_kind() {
         let presenter = EditPresenter;
-        assert_eq!(presenter.result_kind(), ResultKind::Diff);
         assert!(presenter.default_expanded());
     }
 
     #[test]
     fn write_presenter_defaults_and_diff_kind() {
         let presenter = WritePresenter;
-        assert_eq!(presenter.result_kind(), ResultKind::Diff);
         assert!(presenter.default_expanded());
     }
 }

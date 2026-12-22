@@ -11,6 +11,25 @@ use crate::shell::surfaces::{DialogKind, OverlaySurface, SceneKind, SheetKind};
 
 #[allow(dead_code)]
 impl App {
+    /// The Settings left-nav pages: the client-owned pages plus one page per
+    /// configuration group every installed plugin declares in the server's
+    /// snapshot.
+    pub(crate) fn settings_pages(&self) -> Vec<nuo_view::views::SettingsCategory> {
+        nuo_view::views::settings_categories(&self.surfaces.plugin_configs)
+    }
+
+    /// The Settings page the cursor currently sits on.
+    pub(crate) fn active_settings_page(&self) -> Option<nuo_view::views::SettingsCategory> {
+        let pages = self.settings_pages();
+        pages
+            .get(
+                self.surfaces
+                    .config_category
+                    .min(pages.len().saturating_sub(1)),
+            )
+            .cloned()
+    }
+
     /// Whether the ambient session context is present for session-scoped
     /// dialogs (`[INV-SURFACE-03]`).
     pub(crate) fn has_session(&self) -> bool {
@@ -39,7 +58,7 @@ impl App {
 
     /// Whether `id` may be opened in the current environment.
     pub(crate) fn dialog_available(&self, id: DialogKind) -> bool {
-        if id == DialogKind::HistorySearch && !self.is_composer_focused() {
+        if id == DialogKind::HistorySearch && !self.composer_plane_owns_keyboard() {
             return false;
         }
         id.is_available(self.current_scene(), self.has_session())
@@ -977,7 +996,7 @@ impl App {
                     output,
                     structured,
                     ..
-                } if is_command_body(name, structured.as_deref()) => {
+                } if is_command_body(structured.as_deref()) => {
                     let output = output.as_deref().unwrap_or("");
                     let fold = ShellOutput::derive(output, structured.as_deref()).fold();
                     let mut log =
@@ -1102,7 +1121,7 @@ impl App {
         self.surfaces.theme_files = crate::shell::config::load_all_theme_files();
     }
 
-    /// Persist current TUI presentation preferences into `$XDG_CONFIG_HOME/nuo/terminal.toml`.
+    /// Persist current TUI presentation preferences into `$XDG_CONFIG_HOME/nuo-cli/terminal.toml`.
     pub fn save_tui_config(&self) {
         let mut cfg = crate::shell::config::load_tui_config();
         cfg.color_scheme = self.surfaces.color_scheme.clone();
@@ -1210,6 +1229,7 @@ impl App {
             dlg.query.clear();
             dlg.index = 0;
             dlg.scroll = 0;
+            dlg.reset_preview();
         }
     }
 
@@ -1302,8 +1322,9 @@ impl App {
                 return;
             }
             if self.surfaces.config_focus == crate::shell::overlays::ConfigFocus::Detail {
-                if crate::shell::overlays::ConfigCategory::from_index(self.surfaces.config_category)
-                    == crate::shell::overlays::ConfigCategory::Appearance
+                if self
+                    .active_settings_page()
+                    .is_some_and(|page| page.is_appearance())
                 {
                     self.surfaces.theme = crate::shell::config::resolve_theme_with_profile(
                         &self.surfaces.color_scheme,

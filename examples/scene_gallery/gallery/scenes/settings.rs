@@ -15,7 +15,7 @@ use nuo_view::view_header::TabBarProps;
 use nuo_view::views::settings::{ConfigFocus, SettingsProps, draw_settings_view};
 
 use super::super::SceneCtx;
-use super::super::fixtures::{StageFixture, web_config};
+use super::super::fixtures::{StageFixture, plugin_config};
 
 /// `/settings` → Appearance: the scheme list beside the live specimen, with the
 /// active scheme's row selected.
@@ -29,23 +29,29 @@ pub fn components(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     paint(frame, ctx, 1, 0, None);
 }
 
-/// `/settings` → Web Search: the configured search provider, its credential
-/// status and the endpoint/timeout rows.
-pub fn web_search(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    let config = web_config();
-    paint(frame, ctx, 2, 0, Some(&config));
+/// `/settings` → a plugin configuration page: the declared fields of the
+/// first group the plugin declares.
+pub fn plugin_search(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
+    let config = plugin_config();
+    let pages = nuo_view::views::settings_categories(std::slice::from_ref(&config));
+    let index = nuo_view::views::settings::resolve_category("web/search", &pages).unwrap_or(0);
+    paint(frame, ctx, index, 0, Some(&config));
 }
 
-/// `/settings` → Web Reader: the reader provider beside the shared credential
-/// and timeout contract.
-pub fn web_reader(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    let config = web_config();
-    paint(frame, ctx, 3, 0, Some(&config));
+/// `/settings` → the plugin's second configuration page.
+pub fn plugin_reader(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
+    let config = plugin_config();
+    let pages = nuo_view::views::settings_categories(std::slice::from_ref(&config));
+    let index = nuo_view::views::settings::resolve_category("web/reader", &pages).unwrap_or(0);
+    paint(frame, ctx, index, 0, Some(&config));
 }
 
 /// `/settings` → System: the workspace path and the terminal-level toggles.
 pub fn system(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    paint(frame, ctx, 4, 0, None);
+    let config = plugin_config();
+    let pages = nuo_view::views::settings_categories(std::slice::from_ref(&config));
+    let index = nuo_view::views::settings::resolve_category("system", &pages).unwrap_or(0);
+    paint(frame, ctx, index, 0, Some(&config));
 }
 
 /// Paint the full settings view for one category.
@@ -58,7 +64,7 @@ fn paint(
     ctx: &SceneCtx<'_>,
     category_index: usize,
     detail_index: usize,
-    web: Option<&nuo_protocol::WebConfigView>,
+    plugin: Option<&nuo_protocol::PluginConfigView>,
 ) {
     let fixture = StageFixture::running();
     let profile = if ctx.theme.is_monochrome() {
@@ -83,7 +89,7 @@ fn paint(
             focus: ConfigFocus::Detail,
             color_scheme: ctx.theme_id,
             custom_color_scheme: &custom,
-            websearch: web,
+            plugin_configs: plugin.map(std::slice::from_ref).unwrap_or(&[]),
             workspace: "/data/projects/nuo",
             theme_files: &[],
             category_scroll: &mut category_scroll,

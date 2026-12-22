@@ -118,11 +118,20 @@ After applying mutations, each frame reconciles derived state before drawing: re
 
 Permission, question and stdin requests are queued with the **thread** whose agent raised them (`app::asks::ThreadAsks`). Each frame mounts the front request of the active tab's thread into the composer slot, and nothing on a Dashboard or Settings tab. A request in any other thread marks that thread's tab `Attention` instead of taking the foreground. Rejecting a permission settles that thread's batch only. A question left with its thread keeps its in-progress answer until the thread is viewed again. A stdin prompt left with its thread unmounts without handing back its stash, because the tab hand-off already parked that thread's draft.
 
+### Thought disclosure
+
+Thought rows start collapsed unless you change the global default in Settings → Components.
+Click a Thought header or focus it and press Enter or Space to toggle it. That choice also sets
+the default for future Thoughts in this thread. Other rows keep their current state.
+
+The CLI saves the preference and individual row states locally across restarts. It records round
+and turn numbers and disclosure flags only. Tool cards and nested subagent views have separate controls.
+
 ### Unsent drafts
 
 A draft belongs to the **thread** it was typed into, not to the tab showing it. `ComposerState::draft_thread` records which thread currently owns the composer buffer, and `App::hand_composer_to_current_thread` is the one hand-off protocol: park the departing thread's draft in the per-thread ledger, install the arriving thread's. It runs on tab activation, tab replacement, tab close, scene entry, the viewed-session change hook, the boot hand-off, and the exit seal — so a switch, a re-attach, a fresh thread (`Alt-t`), or a process restart cannot lose it.
 
-Parking is a **signal comparison**, not a copy: an unchanged draft (same text hash, caret, view offset, and attachment shape) is never cloned and never written. Transitions park synchronously; a one-second tick covers a crash mid-sentence. Drafts live under `$XDG_STATE_HOME/nuo/drafts/`, one JSON file per thread, and a thread holding a draft is **not** empty, so a fresh-thread trigger or `/threads` cannot recycle it. While `↑`/`↓` recall, <kbd>Ctrl-R</kbd> search or a stdin prompt borrows the composer line, the thread's draft is the stash (`stashed_draft`), and a transition or the autosave tick parks that, never the borrowed row. Typed stdin, which may be a password, is never written to the draft ledger ( `[INV-ASK-02]`).
+Parking is a **signal comparison**, not a copy: an unchanged draft (same text hash, caret, view offset, and attachment shape) is never cloned and never written. Transitions park synchronously; a one-second tick covers a crash mid-sentence. Drafts live under `$XDG_STATE_HOME/nuo-cli/drafts/`, one JSON file per thread, and a thread holding a draft is **not** empty, so a fresh-thread trigger or `/threads` cannot recycle it. While `↑`/`↓` recall, <kbd>Ctrl-R</kbd> search or a stdin prompt borrows the composer line, the thread's draft is the stash (`stashed_draft`), and a transition or the autosave tick parks that, never the borrowed row. Typed stdin, which may be a password, is never written to the draft ledger ( `[INV-ASK-02]`).
 
 ---
 
@@ -144,13 +153,18 @@ When a component, task, or agent turn is actively executing, user actions are st
 |---|---|---|
 | *Dialog name* | The verbs of the dialog under the palette (e.g. **Models**: use, favorite, block, refresh) | the palette was opened over that dialog |
 | *Scene name* | The current scene's verbs (e.g. **Diff viewer**: next file, mark reviewed) | no dialog is open |
+| *Narrower group* | The scene's verbs that act on the object under the cursor rather than on the scene (e.g. **Entry**: highlight, expand, copy, jump) | the scene declares one |
 | Recent | Up to five entries you ran recently | you have run something before |
 | Tabs | Every other open tab, with its <kbd>Alt-N</kbd> chord | more than one tab is open |
 | Go to  Session  Actions  App | Destinations and global commands | always |
 
-Each row shows the key that runs the same verb without the palette. That key reflects your `[keybindings]` remaps, and a test resolves every advertised key through the real router. An entry that applies here but cannot run right now (*Interrupt* while idle, *Copy entry* with nothing highlighted) is dimmed and shows why. Pressing <kbd>Enter</kbd> on it repeats the reason and leaves the palette open.
+Each row shows the key that runs the same verb without the palette. That key reflects your `[keybindings]` remaps, and a test resolves every advertised key through the real router. The key column carries keys and nothing else: an entry that applies here but cannot run right now (*Interrupt* while idle, *Copy entry* with nothing highlighted) keeps its key, dimmed, so the chord is still learned, and states why once in the line under the list. Pressing <kbd>Enter</kbd> on it repeats the reason and leaves the palette open.
 
-Typing filters by fuzzy match on the title and highlights the matched letters. Aliases such as `/stats` also match. A leading sigil narrows the search:
+A narrower group's heading carries its precondition for every row in it: **Entry** exists because those verbs need a highlighted transcript entry, so no row repeats that. The rule that decides which verbs belong together lives in `palette::verbs` (`VerbGroup`), beside the verbs themselves, and the help card reads the same groups.
+
+The palette says each thing once. The sigil legend appears in the empty query field and nowhere else; the footer keeps only what the modal itself does (`↑↓` move, `Enter` run, `Esc` close). A danger word (`caution`, `danger`) sits in a fixed slot beside the key column, so those tokens stack down one column instead of trailing each title to wherever it happens to end. The key column is the last thing to lose a column: a long title elides first, and on a terminal too short for query, rule, and list the rule goes before the rows do.
+
+Typing filters by fuzzy match on the title and highlights the matched letters. Aliases such as `/stats` also match. A leading sigil narrows the search. On a narrow terminal the legend drops whole rather than clipping a word:
 
 | Sigil | Searches |
 |---|---|

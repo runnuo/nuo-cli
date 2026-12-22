@@ -120,7 +120,7 @@ fn the_label_is_the_plain_asset_name() {
     ));
     assert_eq!(
         rows.iter().map(|r| r.label).collect::<Vec<_>>(),
-        vec![".nuo/mcp.json", ".agents/skills/", "Project instructions"],
+        vec![".nuo/mcp.json", ".nuo/skills/", "Project instructions"],
         "the label names the asset and nothing else"
     );
     // The row's status is a value on the view, not a substring to parse.
@@ -322,5 +322,5 @@ fn user_assets_quarantine_needs_review_in_workspace_free() {
     );
     let rows = domain_rows(&snap);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].label, "~/.config/nuo/config.toml");
+    assert_eq!(rows[0].label, "~/.config/nuo-server/agent.toml");
 }

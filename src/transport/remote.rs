@@ -33,9 +33,17 @@ impl ClientTarget {
         project: Option<PathBuf>,
         posture: HumanChannelPosture,
     ) -> AttachResult {
+        // Local clients share the server's filesystem, so relative `--project`
+        // paths resolve against local cwd and an omitted `--project` defaults
+        // to local cwd. Remote clients never consult local cwd, while still
+        // preserving an explicitly passed remote `--project`.
         let project = match self {
-            Self::Local(_) => project.or_else(|| std::env::current_dir().ok()),
-            Self::Remote(_) => None,
+            Self::Local(_) => match (project, std::env::current_dir().ok()) {
+                (Some(p), Some(cwd)) if p.is_relative() => Some(cwd.join(p)),
+                (Some(p), _) => Some(p),
+                (None, cwd) => cwd,
+            },
+            Self::Remote(_) => project,
         };
         finish_handshake_with_options(self.dial().await?, target, project, None, posture).await
     }

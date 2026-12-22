@@ -277,6 +277,7 @@ pub(super) fn render_dialog(
                     session_info_scroll: &mut d.info_scroll,
                     sessions_loading: d.loading,
                     running_sessions: Some(&app.session.running_sessions),
+                    now_secs: crate::shell::overlays::dashboard::now_unix_secs(),
                 },
                 ctx.theme,
                 &ctx.app.time_format,
@@ -394,17 +395,18 @@ pub(super) fn render_dialog(
             let ranked = app.history_rows();
             if !ranked.is_empty() && d.index >= ranked.len() {
                 d.index = ranked.len().saturating_sub(1);
+                d.preview.reanchor();
             }
             crate::shell::overlays::draw_history_panel(
                 frame,
                 crate::shell::overlays::history::HistoryPanelProps {
                     history: &app.composer.input_history,
                     ranked: &ranked,
-                    modal_index: d.index,
-                    scroll: &mut d.scroll,
-                    follow_selection: d.follow,
+                    dialog: d,
+                    show_caret: ctx.overlay_owns_caret,
                     input_rect,
                     activity_height: ctx.activity_height,
+                    ceiling: ctx.overlay_ceiling,
                 },
                 ctx.theme,
             )

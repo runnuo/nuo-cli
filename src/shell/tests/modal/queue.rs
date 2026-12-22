@@ -539,7 +539,6 @@ async fn closing_the_queue_panel_after_a_steer_leaves_the_list() {
     // The steer is admitted: its row leaves and the list shrinks to one.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         crate::shell::event_loop::AppMutation::DispatchRemoved {
             session_id: sid.to_string(),
             input_id: "st1".to_string(),

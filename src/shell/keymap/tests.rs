@@ -339,6 +339,38 @@ fn all_commands_have_valid_labels_and_descriptions() {
     }
 }
 
+/// A description adds the fact the row cannot carry: what the command costs, or
+/// what it leaves behind. It never repeats the row.
+///
+/// The row it decorates already shows the title (its own column) and the chord
+/// (its own column), so an echo of either is printed twice on one line. And a
+/// description is prose, not a value: parentheses belong to secondary measures
+/// (`4.2k (7%)`), and ` / ` is the mixed separator the join grammar bans.
+#[test]
+fn a_description_adds_a_fact_instead_of_echoing_the_row() {
+    for cmd in COMMAND_REGISTRY {
+        let d = cmd.description;
+        assert!(
+            !d.contains('(') && !d.contains(')'),
+            "{:?} description is prose, not a parenthetical: {d}",
+            cmd.id
+        );
+        assert!(
+            !d.contains(" / "),
+            "{:?} description uses the banned mixed separator: {d}",
+            cmd.id
+        );
+        assert_ne!(d, cmd.title(), "{:?} description repeats its title", cmd.id);
+        if !cmd.hint.is_empty() && cmd.hint.len() > 3 {
+            assert!(
+                !d.contains(cmd.hint),
+                "{:?} description echoes the chord the row already shows: {d}",
+                cmd.id
+            );
+        }
+    }
+}
+
 #[test]
 fn remap_revokes_the_old_chord() {
     use std::collections::HashMap;

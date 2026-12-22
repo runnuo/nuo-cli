@@ -62,6 +62,7 @@ fn input_box_grows_with_wrapped_content() {
                     layout: nuo_view::layout::Strategy::default(),
                     height_cache: None,
                     stage: StageProps {
+                        history_preview: false,
                         backoff: None,
                         activity: "",
                         awaiting_permission: false,

@@ -21,7 +21,7 @@ fn monitored_row(id: &str, status: nuo_protocol::ThreadActivity) -> nuo_protocol
         round: 1,
         turn: None,
         output_tokens: 0,
-        elapsed_ms: 0,
+        round_started_at_ms: None,
         current_tool: None,
         activity: None,
         context_tokens: None,
@@ -136,7 +136,6 @@ fn scene_projection_produces_titles_and_prioritizes_status_without_stale_host_ru
 #[test]
 fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_restarted() {
     let mut app = new_app_for_relay_tests();
-    let runtime = UiRuntime::minimal_for_test();
 
     app.open_tab(ClientTab::thread("t-a", Some("Alpha")));
     app.open_tab(ClientTab::thread("t-b", Some("Beta")));
@@ -152,7 +151,6 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
     // 1. Background thread t-b completes cleanly → Succeeded (and requests repaint).
     let dirty_b = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("t-b".to_string()),
             edit: ChromeEdit::RoundCompleted(nuo_protocol::RoundSummary::default()),
@@ -167,7 +165,6 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
     // 2. Background thread t-c fails → Failed (and requests repaint).
     let dirty_c = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("t-c".to_string()),
             edit: ChromeEdit::RoundFailed,
@@ -182,7 +179,6 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
     // 3. Foreground viewed thread t-a completes → stays Idle (user is already viewing it).
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("t-a".to_string()),
             edit: ChromeEdit::RoundCompleted(nuo_protocol::RoundSummary::default()),
@@ -198,7 +194,6 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
     // 5. Starting a new round on t-c clears its unseen Failed status and shows Running.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("t-c".to_string()),
             edit: ChromeEdit::RoundLifecycle {
@@ -227,7 +222,6 @@ fn foreground_thread_finishing_or_failing_while_on_dashboard_records_unseen_and_
     // 1. Round completes while user is on Dashboard → Succeeded.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ChromeEdit {
             thread_id: Some("t-fg".to_string()),
             edit: ChromeEdit::RoundCompleted(nuo_protocol::RoundSummary::default()),
@@ -243,7 +237,6 @@ fn foreground_thread_finishing_or_failing_while_on_dashboard_records_unseen_and_
     activate_tab_at_index(&mut app, 1, &runtime, "t-fg");
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::SessionPhase {
             thread_id: Some("t-fg".to_string()),
             phase: nuo_protocol::ThreadPhase::Failed {
@@ -262,7 +255,6 @@ fn foreground_thread_finishing_or_failing_while_on_dashboard_records_unseen_and_
 #[test]
 fn cold_unsubscribed_background_tab_records_succeeded_and_failed_from_host_sessions() {
     let mut app = new_app_for_relay_tests();
-    let runtime = UiRuntime::minimal_for_test();
 
     app.open_tab(ClientTab::thread("t-fg", Some("FG")));
     app.open_tab(ClientTab::thread("t-cold-ok", Some("Cold Ok")));
@@ -273,7 +265,6 @@ fn cold_unsubscribed_background_tab_records_succeeded_and_failed_from_host_sessi
     // Snapshot 1: both cold tabs are Running on the server.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::HostSessions(vec![
             monitored_row("t-cold-ok", nuo_protocol::ThreadActivity::Running),
             monitored_row("t-cold-err", nuo_protocol::ThreadActivity::Running),
@@ -286,7 +277,6 @@ fn cold_unsubscribed_background_tab_records_succeeded_and_failed_from_host_sessi
     // Snapshot 2: one completes (`Idle`), one fails (`Failed`).
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::HostSessions(vec![
             monitored_row("t-cold-ok", nuo_protocol::ThreadActivity::Idle),
             monitored_row("t-cold-err", nuo_protocol::ThreadActivity::Failed),
@@ -598,10 +588,8 @@ fn needs_provider_triggers_for_synced_zero_connection_installs() {
 
     // After server delivers an empty ProviderPicker snapshot (0 connections):
     // NeedsProvider MUST surface rather than staying hidden behind rows.is_empty().
-    let runtime = UiRuntime::minimal_for_test();
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ProviderPicker(nuo_protocol::ProviderPickerSnapshot::default()),
     );
     assert!(app.surfaces.provider_picker_synced);
@@ -634,7 +622,6 @@ fn needs_provider_triggers_for_synced_zero_connection_installs() {
     };
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ProviderPicker(nuo_protocol::ProviderPickerSnapshot {
             templates: Vec::new(),
             default_id: "openai".to_string(),
@@ -649,7 +636,6 @@ fn needs_provider_triggers_for_synced_zero_connection_installs() {
     row.key_ready = true;
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         AppMutation::ProviderPicker(nuo_protocol::ProviderPickerSnapshot {
             templates: Vec::new(),
             default_id: "openai".to_string(),

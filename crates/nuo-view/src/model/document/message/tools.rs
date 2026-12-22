@@ -249,6 +249,7 @@ impl TranscriptMessage {
         structured: nuo_protocol::ToolOutput,
         duration_ms: u64,
     ) -> bool {
+        let structured = structured.into_bounded();
         let MessageKind::ToolStep {
             id: step_id,
             output: step_output,
@@ -516,20 +517,13 @@ impl TranscriptMessage {
     /// the renderer paints — so the ladder and the drawing cannot disagree.
     pub fn tool_step_folded_rows(&self) -> Option<usize> {
         let MessageKind::ToolStep {
-            name,
-            output,
-            structured,
-            ..
+            output, structured, ..
         } = &self.kind
         else {
             return None;
         };
-        crate::tools::shell_output::command_step_fold(
-            name,
-            output.as_deref(),
-            structured.as_deref(),
-        )
-        .map(|fold| fold.hidden)
+        crate::tools::shell_output::command_step_fold(output.as_deref(), structured.as_deref())
+            .map(|fold| fold.hidden)
     }
 
     /// The activation ladder for a command step's disclosure:
@@ -707,8 +701,14 @@ impl TranscriptMessage {
         } else {
             arguments.as_str()
         };
-        let semantic_line = if let Some(nuo_protocol::ToolOutput::View { view, .. }) =
-            structured.as_deref()
+        // A declarative view supplies the collapsed summary for tools the
+        // client has no presenter metadata for (third-party plugins, unknown
+        // names). Registered tools keep their presenter summary so a restored
+        // step reads exactly like the live one.
+        let use_view_summary =
+            crate::tools::component_for(name).is_none() || effective_args.trim().is_empty();
+        let semantic_line = if use_view_summary
+            && let Some(nuo_protocol::ToolOutput::View { view, .. }) = structured.as_deref()
             && let Some(view_summary) = view.summary.as_deref()
         {
             nuo_ui_primitives::components::inline_layout::SemanticLine::new()

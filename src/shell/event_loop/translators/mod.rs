@@ -1,10 +1,12 @@
-//! Stream translators for the event loop (M1).
+//! Wire-frame translators (pure, synchronous).
 //!
-//! The response translator and monitor translator consume wire frames and produce
-//! typed `AppMutation`s onto a bounded channel. They own no application state.
+//! Each translator consumes frames from one of a connection's inbound streams
+//! and produces `AppMutation`s. They own no task and no channel: the event
+//! loop owns the state, drains the outbox and applies the mutations in the
+//! same pass ( [`crate::shell::event_loop::link`] ).
 
 pub(crate) mod monitor;
 pub(crate) mod response;
 
-pub(crate) use monitor::{spawn_link_event_translator, spawn_monitor_translator};
-pub(crate) use response::{ResponseTranslatorConfig, spawn_response_translator};
+pub(crate) use monitor::{MonitorFold, translate_link_event};
+pub(crate) use response::{TranslateFacts, TranslatorInit, TranslatorState};

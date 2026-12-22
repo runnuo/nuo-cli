@@ -946,20 +946,29 @@ async fn reversed_control_replies_and_drain_resolve_all_waiters() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert!(reason.contains("maintenance"));
+    assert_eq!(
+        reason,
+        crate::transport::LinkLoss::ServerShutdown("server is shutting down (maintenance)".into()),
+        "an orderly drain is its own kind of loss, not a transport fault"
+    );
     for (i, reply) in replies.into_iter().enumerate() {
         let result = reply.await.unwrap();
         if i < 2 {
             assert_eq!(result.unwrap().payload, Some((i + 1).to_string()))
         } else {
-            assert_eq!(result.unwrap_err().message, reason)
+            assert_eq!(result.unwrap_err().message, reason.detail())
         }
     }
     assert!(link.req_tx.is_closed());
 }
 
+/// A consumer that stops reading is **backpressure**, not a wire failure
+/// (`[INV-FLOW-01]`): the reader parks on the full queue, the socket stops
+/// being drained, and the server's writer stops — nothing is dropped and
+/// nothing is declared dead. Draining the consumer must yield every frame, in
+/// order, over the same live link.
 #[tokio::test]
-async fn stalled_view_gets_explicit_terminal_reason() {
+async fn a_slow_consumer_backpressures_the_link_instead_of_killing_it() {
     let (link, mut peer) = test_link().await;
     peer.send(Wire::Subscribed {
         request_id: 1,
@@ -969,22 +978,55 @@ async fn stalled_view_gets_explicit_terminal_reason() {
     })
     .await
     .unwrap();
-    for _ in 0..link.resp_rx.max_capacity() {
+
+    // Overflow the queue before anyone reads it.
+    let capacity = link.resp_rx.max_capacity();
+    let total = capacity + 64;
+    for i in 0..total {
         peer.send(Wire::Response {
             thread_id: "test".into(),
             generation: 1,
-            response: AgentResponse::Error("queued".into()),
+            response: AgentResponse::Error(format!("queued {i}")),
         })
         .await
         .unwrap();
     }
+
+    let ServerLink {
+        resp_rx: mut rx,
+        mut closed_rx,
+        ..
+    } = link;
+
     assert!(
-        tokio::time::timeout(Duration::from_secs(2), link.closed_rx)
+        tokio::time::timeout(Duration::from_millis(150), &mut closed_rx)
             .await
-            .unwrap()
-            .unwrap()
-            .unwrap()
-            .contains("queue full")
+            .is_err(),
+        "an unconsumed queue must hold the reader, never end the link"
+    );
+
+    // The first frame is the subscription ack; the rest are the overflow.
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap(),
+        Some(AgentResponse::ThreadSubscribed { .. })
+    ));
+    for i in 0..total {
+        let frame = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("frame {i} must arrive once the consumer drains"))
+            .expect("the channel stays open");
+        match frame {
+            AgentResponse::Error(text) => assert_eq!(text, format!("queued {i}")),
+            other => panic!("unexpected frame {other:?}"),
+        }
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut closed_rx)
+            .await
+            .is_err(),
+        "after a full drain the link is still healthy"
     );
 }
 

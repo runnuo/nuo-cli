@@ -665,10 +665,14 @@ impl App {
                 .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
                 .index = new_len.saturating_sub(1);
         }
-        self.surfaces
+        let dlg = self
             .surfaces
-            .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-            .follow = true;
+            .surfaces
+            .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+        dlg.follow = true;
+        // The list shifted under the cursor: the preview must re-anchor to
+        // the entry that now occupies the selected row.
+        dlg.preview.reanchor();
         removed
     }
 }

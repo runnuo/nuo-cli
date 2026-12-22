@@ -173,7 +173,10 @@ fn resolve(verb: &Verb, scene: SceneKind, overlay: Option<OverlaySurface>) -> In
 #[test]
 fn every_scene_keycap_resolves_to_its_declared_action() {
     for scene in SCENES {
-        for verb in scene_verbs(scene).iter().flat_map(|group| group.iter()) {
+        for verb in scene_verbs(scene)
+            .iter()
+            .flat_map(|group| group.verbs.iter())
+        {
             assert_eq!(
                 resolve(verb, scene, None),
                 verb.action,
@@ -634,4 +637,82 @@ fn session_trace_palette_availability_tracks_trace_view() {
             Availability::Unavailable(_)
         ));
     }
+}
+
+#[test]
+fn the_chord_column_carries_no_prose() {
+    // A blocked row's reason is a sentence; printed where the chords live it
+    // reads as a chord. It belongs under the list, stated once.
+    let screen = draw(100, 34, "", &ctx_in(SceneKind::Thread));
+    assert!(
+        !screen.contains("this thread has no entries yet"),
+        "{screen}"
+    );
+    assert!(!screen.contains("first ("), "{screen}");
+    // The row still teaches its key while it cannot run.
+    assert!(screen.contains("Home"), "{screen}");
+}
+
+#[test]
+fn the_sigil_legend_is_stated_once() {
+    let screen = draw(100, 30, "", &ctx_in(SceneKind::Thread));
+    assert_eq!(screen.matches("@ places").count(), 1, "{screen}");
+    assert!(!screen.contains("filter"), "{screen}");
+}
+
+#[test]
+fn a_narrower_group_names_itself_and_keeps_its_rows_together() {
+    // The entry verbs address the highlighted transcript entry, not the thread.
+    // The heading says so once, so no row has to.
+    let p = browse(&ctx_in(SceneKind::Thread));
+    let entry = Section::Subgroup {
+        label: "Entry",
+        order: 1,
+    };
+    assert!(
+        p.rows
+            .contains(&Row::Header(Section::Scene(SceneKind::Thread))),
+        "the scene keeps its own heading"
+    );
+    assert!(
+        p.rows.contains(&Row::Header(entry)),
+        "the group names itself"
+    );
+
+    // Blocked rows sort after runnable ones *inside* their group: a group that
+    // let another group's rows in between would print its heading twice.
+    let mut seen = Vec::new();
+    for row in &p.rows {
+        let group = match row {
+            Row::Header(section) => *section,
+            Row::Entry(index) => p.entries[*index].group,
+        };
+        if seen.last() != Some(&group) {
+            assert!(
+                !seen.contains(&group),
+                "{group:?} is split by another group: {:?}",
+                p.rows
+            );
+            seen.push(group);
+        }
+    }
+}
+
+#[test]
+fn a_narrow_palette_elides_the_title_and_keeps_the_chord() {
+    // The key is the actionable fact: at 56 columns the title gives up letters
+    // before the chord gives up its column.
+    let screen = draw(56, 16, "", &ctx_in(SceneKind::Thread));
+    assert!(screen.contains("Shift-Tab"), "{screen}");
+    assert!(screen.contains('…'), "the title elides:\n{screen}");
+}
+
+#[test]
+fn a_tiny_palette_spends_its_last_row_on_a_row_not_on_chrome() {
+    let screen = draw(52, 12, "", &ctx_in(SceneKind::Thread));
+    assert!(screen.contains("Commands"), "{screen}");
+    assert!(
+        screen.contains("Shift-Tab"),
+        "a row survives the chrome:\n{screen}"
+    );
 }

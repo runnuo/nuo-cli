@@ -604,16 +604,39 @@ const SETTINGS: &[Verb] = &[
     .requires(Requires::SettingsDetail),
 ];
 
+/// One group of a scene's verbs, as the palette and the `All` card list them.
+///
+/// A group exists when a set of verbs addresses a narrower object than the
+/// scene itself: the chat entry verbs act on the highlighted transcript entry,
+/// not on the thread. Naming that group lets the palette say the precondition
+/// once, in a heading, instead of repeating it on every row.
+pub(crate) struct VerbGroup {
+    /// `None` for the scene's own verbs, whose heading *is* the scene.
+    pub label: Option<&'static str>,
+    pub verbs: &'static [Verb],
+}
+
+const fn group(label: Option<&'static str>, verbs: &'static [Verb]) -> VerbGroup {
+    VerbGroup { label, verbs }
+}
+
 /// The verb groups of a scene, most specific first.
-pub(crate) fn scene_verbs(scene: SceneKind) -> &'static [&'static [Verb]] {
+pub(crate) fn scene_verbs(scene: SceneKind) -> &'static [VerbGroup] {
+    static THREAD_GROUPS: &[VerbGroup] = &[group(None, THREAD), group(Some("Entry"), CHAT)];
+    static SUBAGENT_GROUPS: &[VerbGroup] = &[group(None, SUBAGENT), group(Some("Entry"), CHAT)];
+    static COMMAND_LOG_GROUPS: &[VerbGroup] = &[group(None, COMMAND_LOG)];
+    static DIFF_GROUPS: &[VerbGroup] = &[group(None, DIFF)];
+    static DASHBOARD_GROUPS: &[VerbGroup] = &[group(None, DASHBOARD)];
+    static SETTINGS_GROUPS: &[VerbGroup] = &[group(None, SETTINGS)];
+    static HELP_GROUPS: &[VerbGroup] = &[group(None, HELP)];
     match scene {
-        SceneKind::Thread => &[THREAD, CHAT],
-        SceneKind::Subagent => &[SUBAGENT, CHAT],
-        SceneKind::CommandLog => &[COMMAND_LOG],
-        SceneKind::Diff => &[DIFF],
-        SceneKind::Dashboard => &[DASHBOARD],
-        SceneKind::Settings => &[SETTINGS],
-        SceneKind::Help => &[HELP],
+        SceneKind::Thread => THREAD_GROUPS,
+        SceneKind::Subagent => SUBAGENT_GROUPS,
+        SceneKind::CommandLog => COMMAND_LOG_GROUPS,
+        SceneKind::Diff => DIFF_GROUPS,
+        SceneKind::Dashboard => DASHBOARD_GROUPS,
+        SceneKind::Settings => SETTINGS_GROUPS,
+        SceneKind::Help => HELP_GROUPS,
         // The empty desk has no *scene-local* verbs ( `[INV-HOME-05]`):
         // every key that does anything there is a global command — New Thread,
         // Dashboard, Settings, Help, Palette, Quit — and the global registry

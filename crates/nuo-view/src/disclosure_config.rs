@@ -33,8 +33,11 @@ impl<T: DisclosureSource + ?Sized> DisclosureSource for std::sync::Arc<T> {
 /// component (MCP / unknown) stays collapsed.
 pub fn tool_expanded(source: &impl DisclosureSource, name: &str) -> bool {
     source.disclosure_default(name).unwrap_or_else(|| {
-        crate::tools::component_for(name)
-            .map(|component| component.default_expanded())
+        crate::tools::declared_tool_display(name)
+            .map(|spec| spec.has_inline_body && spec.default_expanded)
+            .or_else(|| {
+                crate::tools::component_for(name).map(|component| component.default_expanded())
+            })
             .unwrap_or(false)
     })
 }

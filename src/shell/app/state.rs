@@ -11,8 +11,6 @@ pub struct SessionState {
     pub subscribed_threads: std::collections::HashSet<String>,
     /// The **live primary session id** (M1).
     pub live_session_id: String,
-    /// Raw current working directory captured at startup.
-    pub cwd: std::path::PathBuf,
     /// The id of the session the TUI is currently viewing.
     pub current_session_id: String,
     /// Durability-health banner state (D4).
@@ -507,10 +505,15 @@ pub struct SurfacesState {
     /// any *visible* TabBar pill. Driven strictly by the renderer so off-screen
     /// or hover-paused running tabs never burn 30Hz wakeups.
     pub tab_shimmer_active: bool,
-    /// Latest authoritative `[web]` selection/readiness snapshot from the harness.
-    /// Refreshed when the Settings view opens (`QueryWebSearchConfig`) and
-    /// on every `WebSearchConfigUpdated` ack.
-    pub websearch_config: Option<nuo_protocol::WebConfigView>,
+    /// A `nuo settings <name>` startup request held until the page list
+    /// exists: page order depends on which plugins the server reports, so the
+    /// name cannot be resolved against an empty list.
+    pub pending_settings_category: Option<String>,
+    /// Latest authoritative configuration of every plugin the server reports
+    /// (`QueryPluginConfig` when the Settings view opens, and every
+    /// `PluginConfigUpdated` ack). The Settings left nav's plugin pages are
+    /// derived from this snapshot, never hardcoded.
+    pub plugin_configs: Vec<nuo_protocol::PluginConfigView>,
     /// Floating dropdown state and anchor for settings popup selectors (e.g.
     /// Web Search provider and Web Fetch reader selectors).
     pub config_dropdown: Option<(
@@ -602,7 +605,7 @@ pub struct SurfacesState {
     /// Terminal capability profile.
     pub profile: graticule::TerminalProfile,
     /// User-supplied ASCII logo lines loaded at startup from
-    /// `$XDG_CONFIG_HOME/nuo/logo.txt` (clamped to the empty-state bounding
+    /// `$XDG_CONFIG_HOME/nuo-cli/logo.txt` (clamped to the empty-state bounding
     /// box). `None` when no user logo is present → built-in wordmark is used.
     /// Passed into the empty-state hero via `TranscriptProps::logo`.
     pub logo: Option<Vec<String>>,
@@ -675,18 +678,13 @@ pub struct SurfacesState {
     /// [`ProviderDeleteChoice::Cancel`] (the safe choice) each time the overlay
     /// opens; ←/→/Tab move between the two buttons.
     pub provider_delete_focus: ProviderDeleteChoice,
+    pub(crate) thoughts: crate::shell::thoughts::Thoughts,
     /// The parked drafts, one per thread.
     ///
     /// Owned here rather than on each tab: a tab is a view, and the text belongs
     /// to the thread. This is the only place an unsent draft can outlive the
     /// view that held it — and the only place it outlives the process.
     pub drafts: crate::shell::draft_store::DraftLedger,
-    /// This window's live relationship to its desk.
-    ///
-    /// Detached by default so every test and every non-launch construction site
-    /// gets inert behaviour without naming the field; the runner attaches a
-    /// real session once the launch context and lease are resolved.
-    pub bench: crate::shell::bench_session::BenchSession,
     /// Authoritative foreground surface: the root Scene plus the LIFO overlay
     /// stack floating over it. The router is the single navigation
     /// truth — there is no parallel `active_modal` / `active_panel` /

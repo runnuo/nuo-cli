@@ -93,18 +93,14 @@ pub(crate) fn enter_panel(
                 app.composer.suggestion_index = None;
             }
             DialogKind::HistorySearch => {
-                app.surfaces
+                let d = app
                     .surfaces
-                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                    .index = 0;
-                app.surfaces
                     .surfaces
-                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                    .scroll = 0;
-                app.surfaces
-                    .surfaces
-                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                    .follow = true;
+                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+                d.index = 0;
+                d.scroll = 0;
+                d.follow = true;
+                d.reset_preview();
             }
             _ => {}
         }
@@ -211,9 +207,10 @@ pub(crate) fn enter_scene(
             app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Categories;
             app.surfaces.config_category = 0;
             app.surfaces.config_hover_index = None;
-            let active_category =
-                crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category);
-            if active_category == crate::shell::overlays::ConfigCategory::Appearance {
+            if app
+                .active_settings_page()
+                .is_some_and(|page| page.is_appearance())
+            {
                 app.surfaces.config_detail_index =
                     crate::shell::config::color_scheme_index(&app.surfaces.color_scheme);
             } else {
@@ -222,7 +219,7 @@ pub(crate) fn enter_scene(
             app.surfaces.config_scroll = 0;
             app.surfaces.config_detail_scroll = 0;
             app.surfaces.config_dropdown = None;
-            Some(AgentRequest::QueryWebSearchConfig)
+            Some(AgentRequest::QueryPluginConfig)
         }
         SceneKind::Dashboard => {
             app.surfaces.host_modal_follow = true;

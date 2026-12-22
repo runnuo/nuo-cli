@@ -104,8 +104,7 @@ fn the_desk_asks_for_no_thread_and_never_takes_a_request_slot() {
     empty_the_desk(&mut app);
 
     assert_eq!(app.ask_thread(), None, "the desk is not a thread subject");
-    let runtime = UiRuntime::minimal_for_test();
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(
         app.active_sheet(),
         None,
@@ -121,7 +120,7 @@ fn the_desk_asks_for_no_thread_and_never_takes_a_request_slot() {
     app.open_tab(ClientTab::thread("t-a", Some("A")));
     app.session.current_session_id = "t-a".to_string();
     app.activate_thread_workspace("t-a");
-    sync_request_surfaces(&mut app, &runtime);
+    sync_request_surfaces(&mut app);
     assert_eq!(
         app.active_sheet(),
         Some(crate::shell::sheet::SheetKind::Permission)
@@ -184,7 +183,7 @@ fn monitored(id: &str, status: nuo_protocol::ThreadActivity) -> nuo_protocol::Mo
         round: 1,
         turn: None,
         output_tokens: 0,
-        elapsed_ms: 0,
+        round_started_at_ms: None,
         current_tool: None,
         activity: None,
         context_tokens: None,

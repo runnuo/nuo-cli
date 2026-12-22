@@ -40,6 +40,7 @@ nuo-view = { version = "0.0.1", path = "crates/nuo-view" }
 nuo-ui-primitives = { version = "0.0.1", path = "crates/nuo-ui-primitives" }
 nuo-host = { version = "0.0.1", path = "../nuo-lib/crates/nuo-host" }
 nuo-protocol = { version = "0.0.1", path = "../nuo-lib/crates/nuo-protocol" }
+nuo-ui-view = { version = "0.0.1", path = "../nuo-lib/crates/nuo-ui-view" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -74,10 +75,29 @@ split-debuginfo = "unpacked"
 opt-level = 1
 debug = false
 
+# Fast-iteration profile used by `scripts/dev/build-and-install.sh`: incremental
+# and parallel codegen with no LTO, but still optimized so the interactive shell
+# behaves like the shipped binary. `profile.release` stays the shipping profile.
+[profile.dev_fast]
+inherits = "release"
+opt-level = 2
+debug = 1
+split-debuginfo = "unpacked"
+incremental = true
+codegen-units = 16
+lto = false
+strip = "none"
+
+[profile.dev_fast.package."*"]
+opt-level = 1
+debug = false
+
 [profile.release]
 strip = "symbols"
 lto = "thin"
-codegen-units = 1
+# `codegen-units` stays at the default 16: thin LTO already optimises across
+# codegen units and crates, while `codegen-units = 1` only serialises codegen
+# and roughly doubles release rebuild time.
 
 [package]
 name = "nuo-cli"

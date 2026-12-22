@@ -14,7 +14,13 @@ fn row(id: &str, status: ThreadActivity) -> MonitoredThread {
         round: 3,
         turn: Some(1),
         output_tokens: 1_240,
-        elapsed_ms: 83_000,
+        round_started_at_ms: Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0)
+                .saturating_sub(83_000),
+        ),
         current_tool: Some("execute_command".into()),
         activity: Some("waiting for model".into()),
         context_tokens: Some(48_200),
@@ -122,17 +128,17 @@ fn elapsed_formats_progressively() {
 fn base_diag() -> ServerDiagnostics {
     ServerDiagnostics {
         sandbox: "production".to_string(),
-        instance_dir: std::path::PathBuf::from("/run/user/1000/nuo"),
+        instance_dir: std::path::PathBuf::from("/run/user/1000/nuo-server"),
         default_port: 9800,
-        discovery_path: std::path::PathBuf::from("/run/user/1000/nuo/server.json"),
+        discovery_path: std::path::PathBuf::from("/run/user/1000/nuo-server/server.json"),
         discovery_record: None,
         discovery_valid: true,
-        lock_path: std::path::PathBuf::from("/run/user/1000/nuo/server.lock"),
+        lock_path: std::path::PathBuf::from("/run/user/1000/nuo-server/server.lock"),
         lock_held: false,
         lock_holder_pid: None,
         lock_holder_alive: false,
         local_endpoint: Some(nuo_host::ipc::LocalEndpoint::UnixSocket(
-            std::path::PathBuf::from("/run/user/1000/nuo/server.sock"),
+            std::path::PathBuf::from("/run/user/1000/nuo-server/server.sock"),
         )),
         local_endpoint_exists: false,
         local_endpoint_connectable: false,
@@ -157,7 +163,7 @@ fn diagnostics_formatter_renders_healthy_state() {
             token: None,
             started_at: 1000,
             local_endpoint: Some(nuo_protocol::LocalEndpoint::UnixSocket(
-                std::path::PathBuf::from("/run/user/1000/nuo/server.sock"),
+                std::path::PathBuf::from("/run/user/1000/nuo-server/server.sock"),
             )),
             version: "0.25.1".to_string(),
             grace_secs: Some(10),
@@ -191,7 +197,7 @@ fn diagnostics_formatter_renders_client_bound_zero_tcp_healthy_state() {
             port: 0,
             started_at: 1000,
             local_endpoint: Some(nuo_protocol::LocalEndpoint::UnixSocket(
-                std::path::PathBuf::from("/run/user/1000/nuo/server.sock"),
+                std::path::PathBuf::from("/run/user/1000/nuo-server/server.sock"),
             )),
             version: "0.25.1".to_string(),
             ..Default::default()
@@ -226,7 +232,7 @@ fn diagnostics_formatter_surfaces_initializing_failed_and_degraded_honestly() {
             port: 0,
             started_at: 1000,
             local_endpoint: Some(nuo_protocol::LocalEndpoint::UnixSocket(
-                std::path::PathBuf::from("/run/user/1000/nuo/server.sock"),
+                std::path::PathBuf::from("/run/user/1000/nuo-server/server.sock"),
             )),
             version: "0.25.1".to_string(),
             ..Default::default()
@@ -351,7 +357,7 @@ fn diagnostics_formatter_names_the_sandbox_instance() {
     // becomes a one-command diagnosis.
     let mut diag = base_diag();
     diag.sandbox = "dev (workspace target)".to_string();
-    diag.instance_dir = std::path::PathBuf::from("/tmp/nuo-sandbox/nuo/instance");
+    diag.instance_dir = std::path::PathBuf::from("/tmp/nuo-sandbox/nuo-server/instance");
     diag.default_port = 9801;
     let text = format_diagnostics_with(&diag, &TimeZone::UTC);
     assert!(
@@ -359,7 +365,7 @@ fn diagnostics_formatter_names_the_sandbox_instance() {
         "{text}"
     );
     assert!(
-        text.contains("/tmp/nuo-sandbox/nuo/instance (default port 9801)"),
+        text.contains("/tmp/nuo-sandbox/nuo-server/instance (default port 9801)"),
         "{text}"
     );
 }

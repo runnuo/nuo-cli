@@ -514,7 +514,7 @@ impl TranscriptMessage {
             // anything else here makes every selection in a command body land on
             // the wrong bytes. 's "one derivation, three audiences" —
             // painter, clipboard, and now the document model.
-            if crate::tools::shell_output::is_command_body(name, structured.as_deref()) {
+            if crate::tools::shell_output::is_command_body(structured.as_deref()) {
                 let command = crate::tools::shell_output::command_invocation(
                     structured.as_deref(),
                     arguments,

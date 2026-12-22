@@ -8,10 +8,8 @@ use super::new_app_for_relay_tests;
 use crate::shell::event_loop::AppMutation as M;
 
 fn apply_phase(app: &mut crate::shell::app::App, phase: nuo_protocol::ThreadPhase) {
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     let _ = crate::shell::event_loop::apply::apply(
         app,
-        &runtime,
         M::SessionPhase {
             thread_id: None,
             phase,
@@ -443,13 +441,11 @@ fn server_phase_ready_flushes_deferred_initial_subscribe() {
         nuo_protocol::ThreadTarget::New { options: None },
         Some(std::path::PathBuf::from("/tmp/proj")),
     ));
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     // Progressing through migration details inside `Initializing` MUST NOT
     // reset `server_phase_since` ( `[INV-SRVPHASE-07]`).
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::initializing_with(
             nuo_protocol::ServerInitStage::Storage,
             Some(nuo_protocol::StorageInitDetail::Migrating {
@@ -467,7 +463,6 @@ fn server_phase_ready_flushes_deferred_initial_subscribe() {
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::initializing(
             nuo_protocol::ServerInitStage::Runtime,
         )),
@@ -483,7 +478,6 @@ fn server_phase_ready_flushes_deferred_initial_subscribe() {
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::Ready),
     );
     assert_eq!(app.session.server_phase, nuo_protocol::ServerPhase::Ready);
@@ -507,7 +501,6 @@ fn server_phase_ready_flushes_deferred_initial_subscribe() {
     // Re-receiving ServerPhase(Ready) while in flight must not double-send.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::Ready),
     );
     assert!(rx.try_recv().is_err());
@@ -515,7 +508,6 @@ fn server_phase_ready_flushes_deferred_initial_subscribe() {
     // Once the server confirms ThreadSubscribed, pending_initial_subscribe clears.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ThreadSubscribed {
             thread_id: "thr-new".to_string(),
             phase: nuo_protocol::ThreadPhase::Ready,
@@ -546,10 +538,8 @@ fn link_established_reconciles_open_tabs_across_server_restart_without_destroyin
     app.link.relink_requested = true;
 
     let (new_tx, mut new_rx) = tokio::sync::mpsc::channel(256);
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::LinkEstablished {
             server_id: "srv-restarted".to_string(),
             server_phase: nuo_protocol::ServerPhase::Ready,
@@ -589,11 +579,9 @@ fn subscribe_refused_gone_and_pick_required_recover_in_place() {
             "stale-thread",
             None::<String>,
         ));
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::SubscribeRefused(crate::shell::client::AttachError::server_refusal(
             Some(nuo_protocol::ERR_SESSION_GONE.to_string()),
             "session 'stale-thread' no longer exists",
@@ -615,7 +603,7 @@ fn subscribe_refused_gone_and_pick_required_recover_in_place() {
         })
     ));
 
-    let _ = crate::shell::event_loop::apply::apply(&mut app, &runtime, M::PickRequired(Vec::new()));
+    let _ = crate::shell::event_loop::apply::apply(&mut app, M::PickRequired(Vec::new()));
     assert!(matches!(
         rx.try_recv(),
         Ok(crate::shell::client::ClientOutbound::Subscribe {
@@ -645,7 +633,6 @@ fn zero_thread_dashboard_skips_unaddressed_thread_intents_cleanly() {
 #[tokio::test]
 async fn submitting_chat_while_thread_phase_failed_preserves_draft_and_discloses_failure() {
     let mut app = new_app_for_relay_tests();
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
     app.threads.session_phase = nuo_protocol::ThreadPhase::Failed {
         code: Some(nuo_protocol::ERR_SESSION_UNRESUMABLE.to_string()),
         message: "corrupt store".to_string(),
@@ -653,7 +640,6 @@ async fn submitting_chat_while_thread_phase_failed_preserves_draft_and_discloses
 
     crate::shell::event_loop::actions::commands::handle_send_chat(
         &mut app,
-        &runtime,
         "s1",
         "keep my draft".to_string(),
     )
@@ -699,12 +685,10 @@ fn server_phase_before_link_established_does_not_drop_initial_subscribe() {
         nuo_protocol::ThreadTarget::New { options: None },
         Some(std::path::PathBuf::from("/tmp/proj")),
     ));
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     // Early ServerPhase(Ready) before LinkEstablished must be a no-op for reconciliation.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::Ready),
     );
     assert!(
@@ -725,7 +709,6 @@ fn server_phase_before_link_established_does_not_drop_initial_subscribe() {
     let (live_tx, mut live_rx) = tokio::sync::mpsc::channel(256);
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::LinkEstablished {
             server_id: "srv-warm".to_string(),
             server_phase: nuo_protocol::ServerPhase::Ready,
@@ -759,12 +742,10 @@ fn initial_subscribe_survives_server_not_ready_and_pre_subscribed_reconnect() {
         nuo_protocol::ThreadTarget::New { options: None },
         Some(std::path::PathBuf::from("/tmp/proj")),
     ));
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     // 1. Initial dispatch marks in-flight.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::Ready),
     );
     assert!(app.session.initial_subscribe_in_flight);
@@ -776,7 +757,6 @@ fn initial_subscribe_survives_server_not_ready_and_pre_subscribed_reconnect() {
     // 2. Retryable ERR_SERVER_NOT_READY clears in-flight without losing intent.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::SubscribeRefused(crate::shell::client::AttachError::server_refusal(
             Some(nuo_protocol::ERR_SERVER_NOT_READY.to_string()),
             "server initializing",
@@ -788,7 +768,6 @@ fn initial_subscribe_survives_server_not_ready_and_pre_subscribed_reconnect() {
     // Next ServerPhase(Ready) re-sends automatically.
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::Ready),
     );
     assert!(app.session.initial_subscribe_in_flight);
@@ -802,7 +781,6 @@ fn initial_subscribe_survives_server_not_ready_and_pre_subscribed_reconnect() {
     let (tx2, mut rx2) = tokio::sync::mpsc::channel(256);
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::LinkEstablished {
             server_id: "srv-2".to_string(),
             server_phase: nuo_protocol::ServerPhase::Ready,
@@ -832,11 +810,9 @@ fn reconcile_subscriptions_preserves_pending_initial_subscribe_when_channel_clos
         nuo_protocol::ThreadTarget::New { options: None },
         Some(std::path::PathBuf::from("/tmp/proj")),
     ));
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::ServerPhase(nuo_protocol::ServerPhase::Ready),
     );
     assert!(
@@ -848,7 +824,6 @@ fn reconcile_subscriptions_preserves_pending_initial_subscribe_when_channel_clos
     let (fresh_tx, mut fresh_rx) = tokio::sync::mpsc::channel(256);
     let _ = crate::shell::event_loop::apply::apply(
         &mut app,
-        &runtime,
         M::LinkEstablished {
             server_id: "srv-2".to_string(),
             server_phase: nuo_protocol::ServerPhase::Ready,

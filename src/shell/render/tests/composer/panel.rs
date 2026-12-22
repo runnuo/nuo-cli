@@ -38,6 +38,7 @@ fn user_message_and_composer_keep_symmetric_panel_padding() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,
@@ -330,6 +331,7 @@ fn in_round_interjection_renders_one_body_row() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,
@@ -372,9 +374,9 @@ fn in_round_interjection_renders_one_body_row() {
         rendered.contains("›") && rendered.contains("steer"),
         "interjection identity must render the steer lead:\n{rendered}"
     );
-    // Row 0..1 is the stream-top gap; the interjection body is row 2.
-    let first = grid[2].clone();
-    let rest = grid[3..].to_vec();
+    // Row 0 is the stream-top gap; the interjection body is row 1.
+    let first = grid[1].clone();
+    let rest = grid[2..].to_vec();
     assert!(
         first.contains("steer") && first.contains("use rg, not find"),
         "interjection identity row must carry the steer lead and text: {first:?}  grid:\n{rendered}"
@@ -415,16 +417,17 @@ fn history_panel_uses_composer_padding_not_brand_column() {
     let mut terminal = graticule::TestTerminal::new(30, 42);
     let mut panel: Option<graticule::Rect> = None;
     terminal.draw(|f| {
+        let mut dialog = crate::shell::surfaces::HistorySearchDialog::default();
         panel = draw_history_panel(
             f,
             crate::shell::overlays::history::HistoryPanelProps {
                 history: &history,
                 ranked: &ranked,
-                modal_index: 0,
-                scroll: &mut 0,
-                follow_selection: true,
+                dialog: &mut dialog,
+                show_caret: false,
                 input_rect,
                 activity_height: 0,
+                ceiling: 0,
             },
             &theme,
         )
@@ -499,6 +502,7 @@ fn h1_underline_clamps_with_emoji_grapheme() {
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
                 stage: StageProps {
+                    history_preview: false,
                     backoff: None,
                     activity: "",
                     awaiting_permission: false,

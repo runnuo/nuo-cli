@@ -290,6 +290,7 @@ pub(crate) fn draw_thread_dossier(
     focused: bool,
     scroll: &mut usize,
     theme: &Theme,
+    now_secs: u64,
 ) -> Rect {
     let title = if let Some(r) = row {
         let name = truncate_display(thread_display_title(r), 24);
@@ -299,7 +300,7 @@ pub(crate) fn draw_thread_dossier(
     };
     let (_, body) = inset_panel(frame, area, &title, focused, theme);
     let lines = if let Some(r) = row {
-        session_detail_lines(r, body.width as usize, theme)
+        session_detail_lines(r, body.width as usize, theme, now_secs)
     } else {
         vec![Line::from(Span::styled(
             "Select a thread from the fleet list to inspect its dossier.",

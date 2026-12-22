@@ -2,7 +2,6 @@
 source: src/shell/snapshot_tests/command_log.rs
 expression: grid
 ---
-
    build   +
   log  $ cargo build — exit 1
    1  line 1
@@ -18,5 +17,7 @@ expression: grid
   11  line 11
   12  line 12
   13  line 13
+  14  line 14
+  15  line 15
 
-  20 rows   1 / 8   exit 1           h hidden only  y copy  ↑/↓ scroll  Esc back
+  20 rows   1 / 6   exit 1           h hidden only  y copy  ↑/↓ scroll  Esc back

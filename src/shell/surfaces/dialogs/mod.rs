@@ -106,6 +106,10 @@ pub struct DialogRenderCtx<'a> {
     pub startup_picker: bool,
     pub input_rect: Option<Rect>,
     pub activity_height: u16,
+    /// First screen row a composer-anchored surface may paint into: the
+    /// bottom edge of the head band. A dropdown grows upward from the
+    /// composer but must never cover the tab strip or the scene bar.
+    pub overlay_ceiling: u16,
     pub overlay_owns_caret: bool,
 }
 
@@ -247,6 +251,7 @@ pub fn dismiss_cleanup(view: &mut dyn DialogView) {
             d.index = 0;
             d.scroll = 0;
             d.follow = true;
+            d.reset_preview();
         }
         _ => {}
     }

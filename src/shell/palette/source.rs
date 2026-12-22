@@ -66,11 +66,20 @@ fn scene(ctx: &PaletteContext, out: &mut Vec<Entry>) {
         return;
     }
     let kind = ctx.scene();
-    for group in scene_verbs(kind) {
+    for (index, group) in scene_verbs(kind).iter().enumerate() {
+        // The scene's own group is the scene; a narrower group names itself.
+        let section = match group.label {
+            None => Section::Scene(kind),
+            Some(label) => Section::Subgroup {
+                label,
+                order: index as u8,
+            },
+        };
         out.extend(
             group
+                .verbs
                 .iter()
-                .map(|verb| verb_entry(verb, Section::Scene(kind), ctx)),
+                .map(|verb| verb_entry(verb, section, ctx)),
         );
     }
 }

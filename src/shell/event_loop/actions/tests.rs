@@ -674,22 +674,14 @@ mod transcript_scroll_tests {
         let runtime = UiRuntime::minimal_for_test();
 
         app.switch_scene(crate::shell::surfaces::SceneKind::Settings);
-        app.surfaces.websearch_config = Some(nuo_protocol::WebConfigView {
-            revision: 42,
-            provider: nuo_protocol::WebSearchProvider::Exa,
-            reader: nuo_protocol::WebReaderProvider::Disabled,
-            timeout_secs: 20,
-            searxng_url: None,
-            search_credential: nuo_protocol::WebCredentialStatus::Stored,
-            reader_credential: nuo_protocol::WebCredentialStatus::NotRequired,
-            capabilities: nuo_protocol::web_provider_capabilities(),
-        });
+        app.surfaces.plugin_configs = vec![crate::shell::tests::plugin_config_fixture(42)];
+        let view = app.surfaces.plugin_configs[0].clone();
+        let field = view.field("search.provider").expect("provider field");
+        let context = "plugin_config:demo:search.provider";
 
         // 1. Open dropdown
-        let dropdown = nuo_view::views::settings::build_websearch_provider_dropdown(
-            "exa",
-            app.surfaces.websearch_config.as_ref(),
-        );
+        let dropdown =
+            nuo_view::views::settings::plugin::build_option_dropdown(field, "keyless", context);
         let anchor = nuo_ui_primitives::components::dropdown::DropdownAnchor::center_screen();
         app.surfaces.config_dropdown = Some((dropdown, anchor.clone()));
         assert!(app.surfaces.config_dropdown.is_some());
@@ -709,11 +701,9 @@ mod transcript_scroll_tests {
             "clicking outside dismisses dropdown"
         );
 
-        // 2. Open dropdown again and click item 1 (Tavily) at (25, 8)
-        let dropdown = nuo_view::views::settings::build_websearch_provider_dropdown(
-            "exa",
-            app.surfaces.websearch_config.as_ref(),
-        );
+        // 2. Open dropdown again and click item 1 (Hosted) at (25, 9)
+        let dropdown =
+            nuo_view::views::settings::plugin::build_option_dropdown(field, "keyless", context);
         app.surfaces.config_dropdown = Some((dropdown, anchor));
         app.viewport.ui.begin(graticule::Rect::new(0, 0, 80, 24));
         app.viewport.ui.mount(
@@ -722,8 +712,9 @@ mod transcript_scroll_tests {
         );
         app.viewport.ui.commit();
 
-        // Items start at y = 5 + 2 = 7. Row 0 (Exa) at y=7, Row 1 (Tavily) at y=8.
-        mouse::handle_selection_start(&mut app, &runtime, "s1", 25, 8).await;
+        // Items start at y = 5 + 2 = 7. Options carry descriptions, so each
+        // item spans two rows: item 1 (Hosted) is at y = 9.
+        mouse::handle_selection_start(&mut app, &runtime, "s1", 25, 9).await;
         assert!(
             app.surfaces.config_dropdown.is_none(),
             "selecting item closes dropdown"

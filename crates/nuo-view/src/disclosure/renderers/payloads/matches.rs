@@ -35,6 +35,14 @@ pub(crate) fn is_matches_header(first: &str) -> bool {
 /// plain literal is safe to bold inside a `path:line:content` line, since those
 /// lines carry no per-match column ranges and a regex would make substring
 /// matching misleading.
+fn is_regex_meta(ch: char) -> bool {
+    matches!(
+        ch,
+        '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn literal_query(arguments: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(arguments).ok()?;
     if value
@@ -230,7 +238,7 @@ pub(crate) fn draw_matches_content(
     mi: usize,
     block_idx: usize,
     content: &str,
-    arguments: &str,
+    pattern: Option<&str>,
     selection: &SelectionState,
     indent: usize,
     inner_w: usize,
@@ -245,8 +253,10 @@ pub(crate) fn draw_matches_content(
     let dim = Style::default().bg(code_bg).fg(ctx.theme.dim());
     let match_style = Style::default().bg(code_bg).fg(ctx.theme.code_text());
     let sel_range = block_selection_range(selection, mi, block_idx);
-    // Only a plain literal query is safe to bold in `path:line:content` lines.
-    let query = literal_query(arguments);
+    // Only a plain literal pattern is safe to bold in `path:line:content` lines.
+    let query = pattern
+        .filter(|p| !p.is_empty() && !p.chars().any(is_regex_meta))
+        .map(str::to_string);
 
     // Walk logical lines with their byte offsets in `content`.
     let mut logical: Vec<(usize, &str)> = Vec::new();

@@ -19,11 +19,11 @@
 //! palette already lists. A second, static copy would be the same fact printed
 //! twice — and would be the copy that goes stale first.
 
-use graticule::{Constraint, Direction, Frame, Layout, Rect, Style};
+use graticule::{Frame, Rect};
 
-use crate::shell::render::{Theme, draw_scene_bar, draw_tab_bar};
-use nuo_ui_primitives::primitives::viewport_rect;
+use crate::shell::render::Theme;
 use nuo_view::landing::{HeroProps, HeroSubject, LandingGuidance, draw_landing_hero};
+use nuo_view::scene_frame::{SceneHead, draw_scene_frame};
 use nuo_view::view_header::{SceneKind, TabBarNavRects, TabBarProps, ViewHints};
 
 /// Rects the scene reports so pointer targets can be mounted.
@@ -71,37 +71,6 @@ pub(crate) fn draw_home_scene(
         tab_bar,
     } = props;
 
-    frame.render_widget(&mut graticule::Clear::default(), frame.area());
-    frame.render_widget(
-        &mut graticule::Block::default().style(Style::default().bg(theme.app_bg)),
-        frame.area(),
-    );
-
-    let full = frame.area();
-    let area = viewport_rect(frame);
-    // The head band matches every other full-screen scene exactly, so
-    // entering or leaving the desk never reflows the strip the user is aiming
-    // at. The body takes the rest: there is no footer, because the desk has no
-    // surface-local verbs to advertise.
-    let rows_area = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),                                   // head band
-            Constraint::Min(1),                                      // body
-            Constraint::Length(if area.height > 8 { 1 } else { 0 }), // margin
-        ])
-        .split(area);
-    let head = Rect {
-        x: full.x,
-        width: full.width,
-        ..rows_area[0]
-    };
-    let body = rows_area[1];
-
-    let tab_rects = match tab_bar.as_ref() {
-        Some(bar) => draw_tab_bar(frame, Rect { height: 1, ..head }, bar, theme),
-        None => TabBarNavRects::default(),
-    };
     // A degraded client or server outranks the project name: the desk's body
     // already states readiness, and the scene bar repeats it in the head band so
     // a desk whose server is draining or reloading never reads as a healthy,
@@ -110,14 +79,13 @@ pub(crate) fn draw_home_scene(
         Some(status) if !status.is_empty() => (Some(status), true),
         _ => (context, false),
     };
-    draw_scene_bar(
-        frame,
-        Rect {
-            y: head.y.saturating_add(1),
-            height: 1,
-            ..head
-        },
-        &ViewHints {
+    // The empty desk is a full-screen scene like any other: it shares the
+    // terminal's skeleton (head band from the top edge, no footer) with a
+    // live thread, so entering or leaving the desk never reflows the strip or
+    // shifts the body by a row.
+    let head = SceneHead {
+        tab_bar,
+        hints: Some(ViewHints {
             kind: SceneKind::Home,
             role: None,
             // The desk's context is the project it belongs to, not a thread.
@@ -126,16 +94,16 @@ pub(crate) fn draw_home_scene(
             breadcrumbs: None,
             can_back: false,
             can_forward: false,
-        },
-        None,
-        theme,
-    );
+        }),
+        thread_context: None,
+    };
+    let skeleton = draw_scene_frame(frame, head, 0, theme);
 
-    // The hero centers itself inside the band; the desk gives it the whole body
-    // because there is no footer row to reserve.
+    // The hero centers itself inside the body; the desk gives it the whole body
+    // because there is no footer band to reserve.
     draw_landing_hero(
         frame,
-        body,
+        skeleton.body,
         HeroProps {
             logo,
             subject: HeroSubject::Desk(activity),
@@ -147,9 +115,9 @@ pub(crate) fn draw_home_scene(
     );
 
     HomeSceneRects {
-        area,
-        tab_bar_rect: Some(Rect { height: 1, ..head }),
-        tab_bar: tab_rects,
+        area: skeleton.area,
+        tab_bar_rect: skeleton.tab_bar,
+        tab_bar: skeleton.tab_bar_nav,
     }
 }
 
@@ -229,15 +197,23 @@ mod tests {
     #[test]
     fn the_desk_strip_is_empty_but_offers_creation() {
         let text = paint(100, 30);
-        // The viewport is inset from the terminal edge, so the strip is the
-        // first *painted* row rather than row 0 of the surface.
-        let strip = text
-            .lines()
-            .find(|row| row.contains('+'))
-            .unwrap_or_else(|| panic!("no creation affordance on the desk: {text}"));
+        let lines: Vec<&str> = text.lines().collect();
+        // Every scene shares the same skeleton: the strip owns row 0 at the
+        // terminal's top edge, and the scene row sits directly beneath it.
+        let strip = lines.first().copied().unwrap_or("");
+        assert!(
+            strip.contains('+'),
+            "the creation affordance owns the first row: {text}"
+        );
         assert!(
             !strip.contains("nuo"),
             "the strip must not repeat the wordmark: {strip:?}"
+        );
+        assert!(
+            lines
+                .get(1)
+                .is_some_and(|row| row.contains("home") && row.contains("~/projects/nuo")),
+            "the scene row sits directly below the strip: {text}"
         );
         assert!(
             text.lines()

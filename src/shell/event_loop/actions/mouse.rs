@@ -257,43 +257,23 @@ pub(super) async fn handle_selection_start(
                             if !dropdown.items[raw_idx].disabled {
                                 let payload = dropdown.items[raw_idx].payload.clone();
                                 let ctx = dropdown.context.as_deref().unwrap_or("");
-                                let revision = app
-                                    .surfaces
-                                    .websearch_config
-                                    .as_ref()
-                                    .map(|config| config.revision);
-                                match ctx {
-                                    "websearch_provider" => {
-                                        if let (Some(revision), Ok(provider)) =
-                                            (revision, payload.parse())
-                                        {
-                                            app.send_intent(
-                                                nuo_protocol::AgentRequest::UpdateWebSearchConfig(
-                                                    Box::new(nuo_protocol::WebConfigUpdate {
-                                                        expected_revision: revision,
-                                                        provider: Some(provider),
-                                                        ..Default::default()
-                                                    }),
-                                                ),
-                                            );
-                                        }
-                                    }
-                                    "websearch_reader" => {
-                                        if let (Some(revision), Ok(reader)) =
-                                            (revision, payload.parse())
-                                        {
-                                            app.send_intent(
-                                                nuo_protocol::AgentRequest::UpdateWebSearchConfig(
-                                                    Box::new(nuo_protocol::WebConfigUpdate {
-                                                        expected_revision: revision,
-                                                        reader: Some(reader),
-                                                        ..Default::default()
-                                                    }),
-                                                ),
-                                            );
-                                        }
-                                    }
-                                    _ => {}
+                                if let Some((plugin, field_id)) = ctx
+                                    .strip_prefix("plugin_config:")
+                                    .and_then(|rest| rest.split_once(':'))
+                                    && let Some(revision) = app
+                                        .surfaces
+                                        .plugin_configs
+                                        .iter()
+                                        .find(|view| view.plugin_id == plugin)
+                                        .map(|view| view.revision)
+                                {
+                                    super::config::send_plugin_value(
+                                        app,
+                                        plugin,
+                                        revision,
+                                        field_id,
+                                        serde_json::Value::String(payload),
+                                    );
                                 }
                                 app.surfaces.config_dropdown = None;
                                 return;
@@ -315,13 +295,13 @@ pub(super) async fn handle_selection_start(
                 && app.surfaces.config_detail_index == index;
             app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Detail;
             app.surfaces.config_detail_index = index;
-            let active_category =
-                crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category);
+            let active_page = app.active_settings_page();
             // Click-to-toggle for Components, click-to-apply for Appearance,
             // or re-clicking an already-selected row activates:
             if was_selected
-                || active_category == crate::shell::overlays::ConfigCategory::Components
-                || active_category == crate::shell::overlays::ConfigCategory::Appearance
+                || active_page
+                    .as_ref()
+                    .is_some_and(|page| page.is_components() || page.is_appearance())
             {
                 super::handle_config_activate(app);
             }
@@ -337,14 +317,25 @@ pub(super) async fn handle_selection_start(
                     .begin_range(&mut app.threads.selection, cursor);
                 return;
             }
+            // The history search owns two rects: the list panel and the
+            // composer slot it turns into its preview. A click on the preview
+            // is inside the surface, not a backdrop click that dismisses it —
+            // and the preview is read-only, so the press is simply consumed.
+            let history_preview_click = app.active_dialog()
+                == Some(crate::shell::surfaces::DialogKind::HistorySearch)
+                && app.viewport.ui.contains(UiKey::Composer, x, y);
             if let Some(active_overlay) = app.surfaces.surfaces.active_overlay()
                 && app.surfaces.click_outside_dismiss
+                && !history_preview_click
                 && !app
                     .viewport
                     .ui
                     .contains(UiKey::Overlay(active_overlay), x, y)
             {
                 super::modals::handle_close_modal(app, viewed_session_id);
+                return;
+            }
+            if history_preview_click {
                 return;
             }
             if let Some(active_overlay) = app.surfaces.surfaces.active_overlay()
@@ -769,6 +760,43 @@ pub(super) async fn handle_hover(app: &mut App, _runtime: &UiRuntime, x: u16, y:
         | Some(crate::shell::ui::UiKey::SettingsRow(index)) => Some(index),
         _ => None,
     };
+
+    // Pointer hover over the Ctrl+R list moves the selection cursor, so the
+    // entry under the mouse previews live in the composer slot. Only a row
+    // change re-anchors the preview, so resting the pointer on a row never
+    // fights the reader's own PgUp/PgDn scrolling of that preview.
+    if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch)
+        && app.viewport.ui.contains(
+            crate::shell::ui::UiKey::Overlay(crate::shell::surfaces::OverlaySurface::Dialog(
+                crate::shell::surfaces::DialogKind::HistorySearch,
+            )),
+            x,
+            y,
+        )
+    {
+        let (body_top, body_height, scroll) = {
+            let d = app
+                .surfaces
+                .surfaces
+                .dlg::<crate::shell::surfaces::HistorySearchDialog>();
+            (d.body_top, d.body_height, d.scroll)
+        };
+        if body_height > 0 && y >= body_top && y < body_top.saturating_add(body_height) {
+            let visual_row = (y - body_top) as usize;
+            let target = scroll + visual_row;
+            if target < app.history_rows().len() {
+                let d = app
+                    .surfaces
+                    .surfaces
+                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+                if d.index != target {
+                    d.index = target;
+                    d.follow = true;
+                    d.preview.reanchor();
+                }
+            }
+        }
+    }
 
     // Every step summary (tool step, subagent task, reasoning
     // trace) carries the same hover affordance. When the pointer
