@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+if ! git diff --cached --quiet -- .cargo/config .cargo/config.toml; then
+    echo "Keep machine-specific Cargo config out of Git." >&2
+    exit 1
+fi
+if [ "$(git branch --show-current)" = local ]; then
+    if ! git diff --cached --quiet -- Cargo.lock; then
+        echo "Keep the local Cargo.lock unstaged." >&2
+        exit 1
+    fi
+    if git diff --cached -U0 -- Cargo.toml | grep -Eq '^[+-](version|netune)[[:space:]]*='; then
+        echo "Promote version and Netune changes in the release checkout." >&2
+        exit 1
+    fi
+fi
+if ! git diff --cached --quiet -- Cargo.toml Cargo.lock ':(glob)**/Cargo.toml' .cargo/nuo-local.toml; then
+    python3 scripts/dev.py verify-graph
+fi

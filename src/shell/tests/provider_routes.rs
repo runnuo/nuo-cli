@@ -1019,12 +1019,12 @@ async fn connection_detail_quota_update_preserves_scroll_position() {
     app.surfaces
         .surfaces
         .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>()
-        .open_detail("google-antigravity");
+        .open_detail("antigravity");
 
     // Initial phase 1 detail arrives with Fetching usage
     let detail_phase1 = nuo_protocol::ConnectionDetail {
-        name: "google-antigravity".to_string(),
-        provider: "google-antigravity".to_string(),
+        name: "antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://daily-cloudcode-pa.googleapis.com".to_string(),
@@ -1061,7 +1061,7 @@ async fn connection_detail_quota_update_preserves_scroll_position() {
             .detail
             .as_ref()
             .map(|d| &d.name),
-        Some(&"google-antigravity".to_string())
+        Some(&"antigravity".to_string())
     );
 
     // User scrolls down while reading the connection details
@@ -1094,7 +1094,7 @@ async fn connection_detail_quota_update_preserves_scroll_position() {
             .detail
             .as_ref()
             .map(|d| d.name.as_str()),
-        Some("google-antigravity")
+        Some("antigravity")
     );
 
     // Scroll must be preserved and not jump to 0!
@@ -1595,7 +1595,7 @@ async fn open_models_panel_triggers_silent_quota_query_and_updates_model_availab
             builtin: true,
             protocol: String::new(),
             base_url: String::new(),
-            provider: "google-antigravity".to_string(),
+            provider: "antigravity".to_string(),
             headers: Default::default(),
             last_used_ms: None,
             auth: Default::default(),
@@ -1649,7 +1649,7 @@ async fn open_models_panel_triggers_silent_quota_query_and_updates_model_availab
         provider_filter: None,
         entries: vec![nuo_protocol::ConnectionQuotaEntry {
             name: "antigravity".to_string(),
-            provider: "google-antigravity".to_string(),
+            provider: "antigravity".to_string(),
             provider_label: "Google Antigravity".to_string(),
             account_id: None,
             is_default: true,

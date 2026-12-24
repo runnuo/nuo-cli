@@ -189,9 +189,7 @@ impl App {
         self.set_cursor(0);
     }
 
-    /// After OAuth succeeds: name-only editor (default name derived from the
-    /// in-flight auth — "xAI" for SuperGrok, "ChatGPT Subscription" for the
-    /// ChatGPT plan).
+    /// Seed the connection name from the provider template after OAuth succeeds.
     pub fn open_oauth_instance_name_editor(&mut self) {
         self.provider_editor.awaiting_oauth_add = false;
         self.provider_editor.oauth_pending_url.clear();
@@ -223,15 +221,11 @@ impl App {
         self.provider_editor.custom_fields = vec![CustomField::Name];
         self.provider_editor.custom_field = 0;
         self.provider_editor.custom_edit_id = None;
-        let default_name = match &self.provider_editor.custom_auth {
-            nuo_protocol::ConnectionAuth::Negotiated { provider } => match provider.as_ref() {
-                "openai-codex" | "chatgpt" => "OpenAI Codex",
-                "github-copilot" | "copilot" => "Copilot",
-                "google-antigravity" => "Google Antigravity",
-                _ => "xAI",
-            },
-            nuo_protocol::ConnectionAuth::Static => "Custom",
-        };
+        let default_name = ConnectionTemplate::oauth_label(
+            &self.surfaces.connection_templates,
+            &self.provider_editor.custom_auth,
+        )
+        .unwrap_or("Custom");
         self.provider_editor.custom_name = default_name.to_string();
         self.composer.input = default_name.to_string();
         self.set_cursor_end();

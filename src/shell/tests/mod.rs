@@ -239,14 +239,14 @@ pub(crate) fn connection_templates() -> Vec<nuo_view::providers::ConnectionTempl
             default_login_method: None,
         },
         ConnectionTemplateSpec {
-            id: "google-antigravity".to_string(),
+            id: "antigravity".to_string(),
             label: "Google Antigravity".to_string(),
             description: "Google One AI Premium subscription with Antigravity models; authorizes in the browser.".to_string(),
             protocol: WireProtocol::GoogleGenerateContent,
             models: vec!["gemini-4-neon".to_string()],
             default_url: Some("https://daily-cloudcode-pa.googleapis.com".to_string()),
             user_agent: Some("antigravity/cli/1.5.21".to_string()),
-            auth: ConnectionAuth::negotiated("google-antigravity"),
+            auth: ConnectionAuth::negotiated("antigravity"),
             default_login_method: Some(LoginMethod::Browser),
         },
         ConnectionTemplateSpec {
@@ -589,7 +589,7 @@ fn antigravity_template() -> &'static nuo_view::providers::ConnectionTemplate {
         std::sync::LazyLock::new(|| {
             connection_templates()
                 .into_iter()
-                .find(|t| t.id == "google-antigravity")
+                .find(|t| t.id == "antigravity")
                 .expect("antigravity template")
         });
     &TEMPLATE

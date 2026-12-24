@@ -972,7 +972,7 @@ fn turn_header_with_model_effort_and_timestamp() {
         false,
     )
     .with_turn(13)
-    .with_attribution("glm-coding-cn", "glm-5.3")
+    .with_attribution("glm-coding-plan-cn", "glm-5.3")
     .with_effort(Some("xhigh"));
     // Set a known timestamp
     step.sent_at_ms = Some(1_700_000_000_000);

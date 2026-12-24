@@ -417,9 +417,9 @@ fn browse_connection_models_transitions_to_models_dialog() {
         .surfaces
         .surfaces
         .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>();
-    dlg.open_detail("google-antigravity");
+    dlg.open_detail("antigravity");
     dlg.detail = Some(nuo_protocol::ConnectionDetail {
-        name: "google-antigravity".to_string(),
+        name: "antigravity".to_string(),
         provider: "google".to_string(),
         provider_label: "Google Antigravity".to_string(),
         models: vec!["gemini-1.5-pro".to_string()],

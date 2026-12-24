@@ -6,6 +6,7 @@
 .env
 /.nuo
 /.cargo/*
+!/.cargo/nuo-local.toml
 !/.cargo/config.toml.example
 
 # Databases & runtime session artifacts

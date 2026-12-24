@@ -362,7 +362,7 @@ mod tests {
         let theme = make_theme();
         let entry = ConnectionQuotaEntry {
             name: "antigravity-1".into(),
-            provider: "google-antigravity".into(),
+            provider: "antigravity".into(),
             provider_label: "Google Antigravity".into(),
             account_id: Some("dev@example.com".into()),
             is_default: true,
@@ -379,7 +379,7 @@ mod tests {
         let line = compact_summary(&entry, false, 80, &theme);
         let s = line_to_string(&line);
         assert!(s.contains("antigravity-1"));
-        assert!(s.contains("google-antigravity"));
+        assert!(s.contains("antigravity"));
         assert!(!s.contains('▶'));
 
         // Selected line must also not contain '▶'
@@ -393,7 +393,7 @@ mod tests {
         let theme = make_theme();
         let entry = ConnectionQuotaEntry {
             name: "antigravity-2".into(),
-            provider: "google-antigravity".into(),
+            provider: "antigravity".into(),
             provider_label: "Google Antigravity".into(),
             account_id: None,
             is_default: false,
@@ -416,7 +416,7 @@ mod tests {
         let theme = make_theme();
         let entry = ConnectionQuotaEntry {
             name: "antigravity-1".into(),
-            provider: "google-antigravity".into(),
+            provider: "antigravity".into(),
             provider_label: "Google Antigravity".into(),
             account_id: None,
             is_default: false,

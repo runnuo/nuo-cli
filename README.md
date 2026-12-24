@@ -49,8 +49,6 @@ The default build runs both `--headless` prompts and the TUI. A build with `--no
 - `crates/nuo-view` — pure, zero-IO domain presentation views
 - `crates/nuo-ui-primitives` — domain-agnostic terminal UI primitives and themes
 
-Cargo pins `nuo-protocol`, `nuo-host` and `nuo-ui-view` to a release of `nuo-lib`. To test an unreleased sibling checkout, run `cargo test --config scripts/dev/nuo-siblings.toml --workspace` in a disposable copy of this repository next to `nuo-lib`. Cargo updates the copy's lockfile for the path dependencies.
-
 ## Documentation
 
 - [Getting Started](docs/tutorials/getting-started.md)
@@ -70,3 +68,17 @@ cargo build --locked --bin nuo
 (cd ../nuo-server && cargo build --locked --bin nuo-server)
 python3 ../nuo-server/scripts/check_wire.py --peer python3 scripts/check_wire.py
 ```
+
+## Linked development checkout
+
+For development across repositories, check out `nuo-lib` alongside this repository and follow the [worktree guide](https://github.com/runnuo/nuo-lib/blob/main/docs/dev/worktrees.md). Run these commands once from a clean main checkout with the shared tooling available.
+
+```sh
+python3 scripts/dev.py setup
+git worktree add -b local ../nuo-cli-local main
+cd ../nuo-cli-local
+python3 scripts/dev.py setup
+python3 scripts/dev.py doctor
+```
+
+Keep the generated lockfile and any local Netune pin adjustment unstaged. Use `python3 scripts/dev.py verify-graph` to verify the locked dependency graph before promotion.

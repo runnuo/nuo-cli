@@ -756,7 +756,7 @@ fn model_bar_renders_unavailable_model_indicator() {
             ModelBarProps {
                 current_model: "old-delisted-model",
                 model_available: false,
-                provider_name: Some("glm-coding-cn"),
+                provider_name: Some("glm-coding-plan-cn"),
                 ..Default::default()
             },
             &theme,

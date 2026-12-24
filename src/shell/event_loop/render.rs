@@ -1559,18 +1559,11 @@ fn draw_overlay_body(
                 &mut app.provider_editor.preset_scroll,
             )),
             SheetKind::OAuthPending => {
-                let title: &'static str = match &app.provider_editor.custom_auth {
-                    nuo_protocol::ConnectionAuth::Negotiated { provider } => {
-                        match provider.as_ref() {
-                            "openai-codex" | "chatgpt" => "OpenAI Codex",
-                            "github-copilot" | "copilot" => "Copilot",
-                            "xai" => "xAI",
-                            "google-antigravity" => "Google Antigravity",
-                            _ => "Subscription",
-                        }
-                    }
-                    nuo_protocol::ConnectionAuth::Static => "OAuth",
-                };
+                let title = nuo_view::providers::ConnectionTemplate::oauth_label(
+                    &app.surfaces.connection_templates,
+                    &app.provider_editor.custom_auth,
+                )
+                .unwrap_or("OAuth");
                 Some(render::draw_oauth_pending(
                     title,
                     &app.provider_editor.oauth_pending_message,

@@ -1,0 +1,5 @@
+# Local worktrees only. Netune always comes from GitHub.
+[patch."https://github.com/runnuo/nuo-lib.git"]
+nuo-host = { path = "../nuo-lib/crates/nuo-host" }
+nuo-protocol = { path = "../nuo-lib/crates/nuo-protocol" }
+nuo-ui-view = { path = "../nuo-lib/crates/nuo-ui-view" }

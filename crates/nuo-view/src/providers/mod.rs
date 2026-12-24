@@ -53,7 +53,7 @@ pub enum CustomField {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionTemplate {
     /// The **model provider id** this template creates a connection for
-    /// (`"openai"`, `"openai-subscription"`, `"custom"`, …). MUST match the
+    /// (`"openai"`, `"chatgpt-plan"`, `"custom"`, …). MUST match the
     /// matching provider spec id 1:1 and never change once shipped: it is
     /// persisted as the connection's `provider` and is the join key the catalog
     /// resolves models with.
@@ -92,6 +92,19 @@ pub struct ConnectionTemplate {
 }
 
 impl ConnectionTemplate {
+    /// Use the server's display name for both OAuth prompts and new connections.
+    pub fn oauth_label<'a>(templates: &'a [Self], auth: &'a ConnectionAuth) -> Option<&'a str> {
+        let provider = auth.negotiated_provider()?;
+        Some(
+            templates
+                .iter()
+                .find(|template| template.id == provider)
+                .map(|template| template.label.as_str())
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or(provider),
+        )
+    }
+
     /// Project a server-supplied template into the view layer.
     #[must_use]
     pub fn from_spec(spec: &ConnectionTemplateSpec) -> Self {

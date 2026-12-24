@@ -34,14 +34,14 @@ fn sample_template_specs() -> Vec<ConnectionTemplateSpec> {
             default_login_method: None,
         },
         ConnectionTemplateSpec {
-            id: "openai-subscription".to_string(),
+            id: "chatgpt-plan".to_string(),
             label: "ChatGPT Plan".to_string(),
             description: "ChatGPT subscription".to_string(),
             protocol: WireProtocol::OpenAiResponses,
             models: Vec::new(),
             default_url: Some("https://chatgpt.com/backend-api/codex/responses".to_string()),
             user_agent: None,
-            auth: ConnectionAuth::negotiated("openai-codex"),
+            auth: ConnectionAuth::negotiated("chatgpt-plan"),
             default_login_method: Some(LoginMethod::Browser),
         },
     ]
@@ -52,6 +52,29 @@ fn sample_templates() -> Vec<ConnectionTemplate> {
         .iter()
         .map(ConnectionTemplate::from_spec)
         .collect()
+}
+
+#[test]
+fn oauth_label_follows_the_manifest_and_falls_back_to_the_provider_id() {
+    let mut templates = sample_templates();
+    let auth = ConnectionAuth::negotiated("chatgpt-plan");
+    assert_eq!(
+        ConnectionTemplate::oauth_label(&templates, &auth),
+        Some("ChatGPT Plan")
+    );
+    templates[2].label = "Updated label".into();
+    assert_eq!(
+        ConnectionTemplate::oauth_label(&templates, &auth),
+        Some("Updated label")
+    );
+    assert_eq!(
+        ConnectionTemplate::oauth_label(&[], &auth),
+        Some("chatgpt-plan")
+    );
+    assert_eq!(
+        ConnectionTemplate::oauth_label(&templates, &ConnectionAuth::Static),
+        None
+    );
 }
 
 fn row(id: &str, name: &str, models: &[&str], builtin: bool) -> ProviderPickerRow {
@@ -452,7 +475,7 @@ fn server_template_projects_curated_fields_and_auth() {
     assert_eq!(tmpl.fields(), vec![CustomField::Name, CustomField::Token]);
     let oauth = templates
         .iter()
-        .find(|t| t.id == "openai-subscription")
+        .find(|t| t.id == "chatgpt-plan")
         .expect("oauth template projected");
     assert!(oauth.oauth_first());
     assert_eq!(oauth.default_login_method, Some(LoginMethod::Browser));
@@ -993,7 +1016,7 @@ fn quota_snapshot_dynamically_disables_exhausted_family_models() {
             protocol: String::new(),
             base_url: String::new(),
             key_ready: true,
-            provider: "google-antigravity".to_string(),
+            provider: "antigravity".to_string(),
             headers: Default::default(),
             last_used_ms: None,
             auth: Default::default(),
@@ -1005,7 +1028,7 @@ fn quota_snapshot_dynamically_disables_exhausted_family_models() {
         provider_filter: None,
         entries: vec![nuo_protocol::ConnectionQuotaEntry {
             name: "antigravity".to_string(),
-            provider: "google-antigravity".to_string(),
+            provider: "antigravity".to_string(),
             provider_label: "Google Antigravity".to_string(),
             account_id: None,
             is_default: true,
@@ -1084,7 +1107,7 @@ fn apply_quotas_re_enables_candidate_when_reset_time_passed() {
             builtin: true,
             protocol: String::new(),
             base_url: String::new(),
-            provider: "google-antigravity".to_string(),
+            provider: "antigravity".to_string(),
             headers: Default::default(),
             last_used_ms: None,
             auth: Default::default(),
@@ -1107,7 +1130,7 @@ fn apply_quotas_re_enables_candidate_when_reset_time_passed() {
     let quotas = nuo_protocol::ProviderQuotaSnapshot {
         entries: vec![nuo_protocol::ConnectionQuotaEntry {
             name: "antigravity".to_string(),
-            provider: "google-antigravity".to_string(),
+            provider: "antigravity".to_string(),
             provider_label: "Google Antigravity".to_string(),
             account_id: None,
             is_default: true,

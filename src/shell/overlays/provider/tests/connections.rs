@@ -3,7 +3,7 @@ use super::*;
 fn install_pricing_fixture() {
     let manifest: nuo_protocol::ProviderPluginManifest = toml::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../providers/deepseek/provider.toml"
+        "/../providers/deepseek-api/provider.toml"
     )))
     .unwrap();
     nuo_protocol::pricing::set_declared_pricing([(manifest.id, manifest.pricing)].into());
@@ -92,8 +92,8 @@ fn connections_modal_detail_view_renders_info_and_usage() {
     let mut terminal = graticule::TestTerminal::new(80, 30);
     let detail = nuo_protocol::ConnectionDetail {
         name: "DeepSeek Production".to_string(),
-        provider: "deepseek".to_string(),
-        provider_label: "DeepSeek".to_string(),
+        provider: "deepseek-api".to_string(),
+        provider_label: "DeepSeek API".to_string(),
         protocol: "openai".to_string(),
         base_url: "https://api.deepseek.com".to_string(),
         auth_type: "API Key".to_string(),
@@ -218,7 +218,7 @@ fn connections_modal_detail_view_renders_periodic_quota_with_progress_bar() {
     let mut terminal = graticule::TestTerminal::new(80, 30);
     let detail = nuo_protocol::ConnectionDetail {
         name: "Google Antigravity".to_string(),
-        provider: "google-antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://cloudcode-pa.googleapis.com".to_string(),
@@ -416,8 +416,8 @@ fn connections_modal_detail_view_renders_fetching_state() {
     let mut terminal = graticule::TestTerminal::new(80, 30);
     let detail = nuo_protocol::ConnectionDetail {
         name: "DeepSeek Production".to_string(),
-        provider: "deepseek".to_string(),
-        provider_label: "DeepSeek".to_string(),
+        provider: "deepseek-api".to_string(),
+        provider_label: "DeepSeek API".to_string(),
         protocol: "openai".to_string(),
         base_url: "https://api.deepseek.com".to_string(),
         auth_type: "API Key".to_string(),
@@ -526,7 +526,7 @@ fn connections_modal_detail_view_renders_grouped_periodic_quota_and_effort() {
     let mut terminal = graticule::TestTerminal::new(80, 35);
     let detail = nuo_protocol::ConnectionDetail {
         name: "Google Antigravity".to_string(),
-        provider: "google-antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://cloudcode-pa.googleapis.com".to_string(),
@@ -955,8 +955,8 @@ fn connections_modal_detail_wraps_second_column_with_indent() {
     let mut terminal = graticule::TestTerminal::new(76, 30);
     let detail = nuo_protocol::ConnectionDetail {
         name: "ggl-fox".to_string(),
-        provider: "google-antigravity".to_string(),
-        provider_label: "google-antigravity".to_string(),
+        provider: "antigravity".to_string(),
+        provider_label: "antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://daily-cloudcode-pa.googleapis.com".to_string(),
         auth_type: "OAuth (AntigravityOAuth)".to_string(),
@@ -1020,8 +1020,8 @@ fn connections_modal_detail_served_models_collapsed_by_default_and_expands() {
     let mut terminal = graticule::TestTerminal::new(80, 50);
     let models: Vec<String> = (1..=17).map(|i| format!("model-{i:02}")).collect();
     let detail = nuo_protocol::ConnectionDetail {
-        name: "google-antigravity".to_string(),
-        provider: "google-antigravity".to_string(),
+        name: "antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://daily-cloudcode-pa.googleapis.com".to_string(),
@@ -1073,8 +1073,8 @@ fn connections_modal_quota_bucket_used_percentage_and_separate_reset_line() {
     let theme = Theme::default();
     let mut terminal = graticule::TestTerminal::new(80, 40);
     let detail = nuo_protocol::ConnectionDetail {
-        name: "google-antigravity".to_string(),
-        provider: "google-antigravity".to_string(),
+        name: "antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://daily-cloudcode-pa.googleapis.com".to_string(),
@@ -1146,25 +1146,25 @@ fn redundant_plan_labels_are_identified_and_suppressed_in_header() {
     assert!(is_redundant_plan_label(
         "Antigravity Quota",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
     assert!(is_redundant_plan_label(
         "antigravity quota active",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
     assert!(is_redundant_plan_label(
         "Google Antigravity",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
     assert!(is_redundant_plan_label(
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
     assert!(is_redundant_plan_label(
@@ -1182,27 +1182,27 @@ fn redundant_plan_labels_are_identified_and_suppressed_in_header() {
     assert!(is_redundant_plan_label(
         "Quota",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
     assert!(is_redundant_plan_label(
         "  ",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
 
     assert!(!is_redundant_plan_label(
         "Google One AI Premium",
         "Google Antigravity",
-        "google-antigravity",
+        "antigravity",
         "Google Antigravity"
     ));
     assert!(!is_redundant_plan_label(
         "Pay-as-you-go",
-        "DeepSeek",
-        "deepseek",
-        "DeepSeek"
+        "DeepSeek API",
+        "deepseek-api",
+        "DeepSeek API"
     ));
     assert!(!is_redundant_plan_label(
         "Pro",
@@ -1219,10 +1219,10 @@ fn model_detail_renders_pricing_and_off_peak_schedule_for_deepseek() {
     let rm = nuo_view::providers::RankedModel {
         images_paused: false,
         section: nuo_view::providers::ModelSection::All,
-        provider_id: "deepseek".to_string(),
+        provider_id: "deepseek-api".to_string(),
         model: "deepseek-v4.1-flash".to_string(),
         name: Some("DeepSeek V4.1 Flash".to_string()),
-        provider_label: "DeepSeek".to_string(),
+        provider_label: "DeepSeek API".to_string(),
         effort: Some("high".to_string()),
         thinking: Some(true),
         effort_levels: vec!["low".to_string(), "high".to_string(), "max".to_string()],
@@ -1300,8 +1300,8 @@ fn connection_detail_renders_active_model_pricing_and_rates() {
     let theme = Theme::default();
     let detail = nuo_protocol::ConnectionDetail {
         name: "deepseek-prod".to_string(),
-        provider: "deepseek".to_string(),
-        provider_label: "DeepSeek".to_string(),
+        provider: "deepseek-api".to_string(),
+        provider_label: "DeepSeek API".to_string(),
         protocol: "Responses".to_string(),
         base_url: "https://api.deepseek.com/v1".to_string(),
         auth_type: "api_key".to_string(),
@@ -1382,7 +1382,7 @@ fn connection_detail_omits_pricing_for_subscription_plans() {
     let theme = Theme::default();
     let detail = nuo_protocol::ConnectionDetail {
         name: "antigravity-main".to_string(),
-        provider: "google-antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://daily-cloudcode-pa.googleapis.com".to_string(),
@@ -1538,7 +1538,7 @@ fn periodic_quota_buckets_redesign_layout_order_and_styling() {
     let theme = Theme::default();
     let detail = nuo_protocol::ConnectionDetail {
         name: "Google Antigravity".to_string(),
-        provider: "google-antigravity".to_string(),
+        provider: "antigravity".to_string(),
         provider_label: "Google Antigravity".to_string(),
         protocol: "google".to_string(),
         base_url: "https://cloudcode-pa.googleapis.com".to_string(),
