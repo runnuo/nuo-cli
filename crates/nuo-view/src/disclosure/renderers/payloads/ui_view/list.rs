@@ -95,7 +95,7 @@ pub(super) fn render_list(
     }
     let detail_w = inner_w.saturating_sub(2).max(1);
     let mut current_group = None;
-    for item in items {
+    for (idx, item) in items.iter().enumerate() {
         let mut detail = item.detail.as_deref();
         let style = Style::default().fg(tone_color(item.tone, ctx.theme));
         if let Some((group, label)) = file_row(item) {
@@ -121,7 +121,12 @@ pub(super) fn render_list(
             emit_styled_text(ctx, state, label, style, indent + 2, detail_w);
         } else {
             current_group = None;
+            let rank;
             let prefix = match item.checked {
+                None if state.numbered => {
+                    rank = format!("{}.", idx + 1);
+                    &rank
+                }
                 Some(true) => "[x]",
                 Some(false) => "[ ]",
                 None => ctx.theme.glyphs.bullet,
@@ -133,7 +138,7 @@ pub(super) fn render_list(
                 .unwrap_or_default();
             let url_only = matches!(&item.intent,
                 Some(UiIntent::OpenUrl { url }) if item.label == *url && clickable(url));
-            if !url_only || item.checked.is_some() || !badge.is_empty() {
+            if state.numbered || !url_only || item.checked.is_some() || !badge.is_empty() {
                 let label = if url_only { "" } else { item.label.as_str() };
                 let line = format!("{prefix} {badge}{label}");
                 emit_styled_text(ctx, state, &line, style, indent, inner_w);

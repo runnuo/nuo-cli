@@ -73,6 +73,13 @@ pub(crate) fn apply(app: &mut App, mutation: AppMutation) -> bool {
         AppMutation::ChromeEdit { thread_id, edit } => {
             apply_chrome_mutation(app, thread_id.as_deref(), edit)
         }
+        AppMutation::ToolRecommendations { thread_id, entries } => {
+            let (Some(inst), is_fg) = app.threads.resolve_mut(Some(&thread_id)) else {
+                return false;
+            };
+            inst.recommendations = entries;
+            is_fg
+        }
         AppMutation::SetRoundCount { thread_id, round } => {
             let (Some(inst), is_fg) = app.threads.resolve_mut(thread_id.as_deref()) else {
                 return false;

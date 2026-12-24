@@ -327,6 +327,10 @@ pub(crate) enum AppMutation {
         previous_id: String,
         next_id: String,
     },
+    ToolRecommendations {
+        thread_id: String,
+        entries: Vec<nuo_protocol::ToolUi>,
+    },
     /// Update a thread's persisted round counter (hydration / clear / turn).
     SetRoundCount {
         thread_id: Option<String>,

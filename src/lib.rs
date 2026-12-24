@@ -13,6 +13,13 @@
     allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, unsafe_code)
 )]
 
+/// Local extension API supported by this client.
+pub const EXTENSION_HOST: nuo_host::extensions::Host = nuo_host::extensions::Host {
+    name: "cli",
+    api: 1,
+    renderer: "numbered_links",
+};
+
 pub mod build_info;
 pub mod continuity;
 pub mod dev_env;

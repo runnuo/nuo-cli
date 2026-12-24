@@ -691,6 +691,10 @@ pub(crate) fn build_app(mut boot: AppBoot<'_>) -> App {
             tab_hover_since: None,
             tab_reveal_active: false,
             tab_shimmer_active: false,
+            extensions: nuo_host::extensions::Registry::load(
+                &plugin_dir.with_file_name("extensions"),
+                crate::EXTENSION_HOST,
+            ),
             cli_plugins: plugins.ids,
             plugin_configs: Vec::new(),
             config_dropdown: None,

@@ -551,6 +551,7 @@ struct TranscriptStreamDraw<'a, 'f> {
     cell_selection: Option<&'a CellDragInfo>,
     hovered_step: Option<usize>,
     focused_entry: Option<InteractiveTarget>,
+    numbered_links: &'a std::collections::BTreeSet<String>,
     workspace_root: Option<&'a std::path::Path>,
     theme: &'a Theme,
     time_format: &'a nuo_ui_primitives::time::TimeFormat,
@@ -734,6 +735,7 @@ fn draw_transcript_stream(draw: TranscriptStreamDraw<'_, '_>) -> TranscriptStrea
         cell_selection,
         hovered_step,
         focused_entry,
+        numbered_links,
         workspace_root,
         theme,
         time_format,
@@ -756,6 +758,7 @@ fn draw_transcript_stream(draw: TranscriptStreamDraw<'_, '_>) -> TranscriptStrea
         cell_selection,
         hovered_step,
         focused_entry,
+        numbered_links,
         workspace_root,
         time_format,
         message_start: window.message_start,
@@ -1145,6 +1148,15 @@ pub fn draw_transcript(
     layout_map: &mut LayoutMap,
     props: TranscriptProps<'_>,
 ) -> StageRender {
+    draw_transcript_with_extensions(&Default::default(), frame, layout_map, props)
+}
+
+pub fn draw_transcript_with_extensions(
+    numbered_links: &std::collections::BTreeSet<String>,
+    frame: &mut Frame,
+    layout_map: &mut LayoutMap,
+    props: TranscriptProps<'_>,
+) -> StageRender {
     let TranscriptProps {
         stage: stage_props,
         messages,
@@ -1211,6 +1223,7 @@ pub fn draw_transcript(
         cell_selection,
         hovered_step,
         focused_entry,
+        numbered_links,
         workspace_root,
         theme,
         time_format: stage_props.time_format,

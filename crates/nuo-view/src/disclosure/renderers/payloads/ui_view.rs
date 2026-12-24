@@ -68,6 +68,7 @@ struct ViewDrawState<'a> {
     revealed: bool,
     text: SelectableText,
     root_terminal: bool,
+    numbered: bool,
     fallback_shown: bool,
 }
 
@@ -91,6 +92,7 @@ impl<'a> ViewDrawState<'a> {
             revealed,
             text: SelectableText::default(),
             root_terminal: false,
+            numbered: false,
             fallback_shown: false,
         }
     }
@@ -147,6 +149,10 @@ pub(crate) fn draw_tool_result(
     } else {
         // Only root terminals have the invocation and log blocks in the
         // document. Nested terminals share the enclosing view's offsets.
+        state.numbered = ctx.numbered_links.is_some_and(|contracts| {
+            view.link_list_contract()
+                .is_some_and(|c| contracts.contains(c))
+        });
         state.root_terminal = matches!(view.root, UiNode::Terminal { .. });
         render_node(
             ctx,
@@ -751,6 +757,39 @@ pub(super) mod tests {
         height: u16,
         theme: &Theme,
     ) -> (Vec<String>, crate::model::layout::LayoutMap) {
+        render_links(result, width, height, theme, &Default::default())
+    }
+
+    #[test]
+    fn numbered_links_require_the_exact_contract() {
+        let view: nuo_ui_view::UiView =
+            serde_json::from_str(nuo_ui_view::LINK_LIST_FIXTURE).unwrap();
+        let result = ToolOutput::view("Example", view);
+        for (contract, numbered) in [("web.search@1", true), ("web.search@2", false)] {
+            let (lines, _) = render_links(
+                &result,
+                50,
+                12,
+                &Theme::default(),
+                &[contract.into()].into(),
+            );
+            let text = lines.join("\n");
+            assert_eq!(
+                text.contains("1. [example.com] Example"),
+                numbered,
+                "{text}"
+            );
+            assert_eq!(text.matches("https://example.com").count(), 1);
+        }
+    }
+
+    fn render_links(
+        result: &ToolOutput,
+        width: u16,
+        height: u16,
+        theme: &Theme,
+        contracts: &std::collections::BTreeSet<String>,
+    ) -> (Vec<String>, crate::model::layout::LayoutMap) {
         let area = Rect::new(0, 0, width, height);
         let mut grid = CellGrid::new(width, height);
         let mut damage = Damage::new(height);
@@ -774,6 +813,7 @@ pub(super) mod tests {
             &mut wrap,
             &time_format,
         );
+        ctx.numbered_links = Some(contracts);
         let mut diff_cache = DiffCache::default();
         crate::disclosure::renderers::payloads::draw_tool_result(
             &mut ctx,

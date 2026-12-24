@@ -23,6 +23,7 @@ pub struct RenderCtx<'a, 'f: 'a> {
     pub wrap: &'a mut crate::text_layout::BlockWrapCache,
     /// The ambient session workspace root.
     pub workspace_root: Option<&'a std::path::Path>,
+    pub numbered_links: Option<&'a std::collections::BTreeSet<String>>,
     /// The wall-clock rule for any timestamp this renderer prints.
     ///
     /// An input, not an ambient read: see [`nuo_ui_primitives::time`].
@@ -54,6 +55,7 @@ impl<'a, 'f: 'a> RenderCtx<'a, 'f> {
             content_lines,
             wrap,
             workspace_root: None,
+            numbered_links: None,
             time_format,
         }
     }

@@ -480,6 +480,7 @@ pub struct SurfacesState {
     pub config_detail_scroll: usize,
     /// Active client packages, independent of server plugin configuration.
     pub cli_plugins: Vec<String>,
+    pub extensions: nuo_host::extensions::Registry,
     /// Cached user theme files loaded on startup and refreshed
     /// when opening `/settings`. Keeps Settings rendering and Up/Down
     /// navigation 100% free of filesystem I/O (`[INV-ARCH-VIEW-ZERO-IO]`).

@@ -125,6 +125,14 @@ impl TranslatorState {
             }
             AgentResponse::ThreadSnapshot(snapshot) => {
                 nuo_protocol::pricing::set_declared_pricing(snapshot.pricing.clone());
+                self.emit(M::ToolRecommendations {
+                    thread_id: snapshot.thread_id.clone(),
+                    entries: snapshot
+                        .tool_display
+                        .values()
+                        .filter_map(|spec| spec.ui.clone())
+                        .collect(),
+                });
                 let catalog = nuo_view::tools::ToolDisplayCatalog::from(snapshot.tool_display);
                 let sid = snapshot.thread_id.clone();
                 // a hydration frame names the session the

@@ -33,12 +33,15 @@ pub enum Mode {
     Status(StatusAction),
     /// `nuo update …` — the self-updating client.
     Update(UpdateAction),
+    Extension(Vec<String>),
     /// `nuo init [dir]` — scaffold project instructions and `.nuo/skills/`.
     ///
     /// A workspace mutation, so it lives here rather than in the composer's slash
     /// vocabulary: the composer serves the thread, its session and its project's runtime
     /// posture, and creating on-disk config is none of those.
-    Init { dir: Option<String> },
+    Init {
+        dir: Option<String>,
+    },
     /// `nuo completions <shell>`.
     Completions(Shell),
     /// `--version` / `-V`.
@@ -267,6 +270,11 @@ const COMMANDS: &[Spec] = &[
         name: "status",
         names: &["status"],
         about: "show server health, hosted threads, and diagnostics",
+    },
+    Spec {
+        name: "extension",
+        names: &["extension"],
+        about: "manage local CLI display extensions",
     },
     Spec {
         name: "update",
@@ -706,6 +714,7 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                 _ => unreachable!("thread subcommands are closed"),
             }
         }
+        "extension" => Mode::Extension(extra),
         "update" => {
             let mut check = false;
             let mut version = None;
@@ -937,6 +946,10 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
                 out.push_str("\nUse --remote <ADDR> with NUO_TOKEN or --token <TOKEN> to inspect a remote server.\n");
                 out.push_str("Local discovery is passive. Probes never create a thread. Use --json for automation.\n");
                 out.push_str("Status accepts --watch, --all, and local-only --diagnostic.\n");
+            }
+            if spec.name == "extension" {
+                out.push_str(nuo_host::extensions::USAGE);
+                out.push('\n');
             }
             if spec.name == "update" {
                 out.push_str(

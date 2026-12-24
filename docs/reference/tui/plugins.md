@@ -48,3 +48,18 @@ Old per-tool keys have no effect. Replace `execute_command` with `terminal`, com
 ## Server packages
 
 Use `nuo-server plugin` on the server for providers, roles and executable tools. The server plugin pages in Settings apply to that server. The CLI never downloads renderers or executes plugin code from a tool result.
+
+## Tool-specific recommendations
+
+Settings → System & Info lists optional companions recommended by the current thread and their local status. A Web search companion selects the terminal's numbered link renderer. Install the JSON file from a local copy of the Web distribution.
+
+```sh
+nuo extension install /path/to/web-cli.json
+nuo extension list
+nuo extension disable web-cli
+nuo extension enable web-cli
+nuo extension upgrade /path/to/newer/web-cli.json
+nuo extension uninstall web-cli
+```
+
+Restart the TUI after changes. Upgrade preserves a disabled binding and requires a higher integer version. Commands manage only the CLI configuration directory's `extensions/` files. Standalone `plugins/` settings, Desktop and server packages have independent lifecycles.

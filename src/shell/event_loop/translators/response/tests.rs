@@ -281,12 +281,19 @@ fn background_hydration_cannot_replace_a_different_threads_display_catalog() {
             "messages": [],
             "provider": "demo",
             "model": "demo",
-            "tool_display": {"custom": {"verb": verb, "category":"diff"}}
+            "tool_display": {"custom": {"verb": verb, "category":"diff",
+                "ui":{"contract":"demo.links@1","extensions":{"cli":id}}}}
         }))
         .unwrap();
         state.handle(AgentResponse::ThreadSnapshot(snapshot), &facts);
     }
-    state.take_outbox();
+    let out = state.take_outbox();
+    for id in ["foreground", "background"] {
+        assert!(out.iter().any(|m| matches!(m,
+            AppMutation::ToolRecommendations{thread_id,entries}
+            if thread_id==id && entries.len()==1 && entries[0].extensions["cli"]==id
+        )));
+    }
 
     for (id, expected) in [("foreground", "Inspect"), ("background", "Preview")] {
         state.handle(

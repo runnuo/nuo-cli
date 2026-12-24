@@ -514,6 +514,7 @@ pub struct Stream<'a, 'f> {
     pub focused_entry: Option<InteractiveTarget>,
     /// Ambient session workspace root.
     pub workspace_root: Option<&'a std::path::Path>,
+    pub numbered_links: &'a std::collections::BTreeSet<String>,
     /// The wall-clock rule handed down to every drawer that prints a timestamp.
     /// Owned by the frame's caller (`App::time_format`), never re-derived here.
     pub time_format: &'a TimeFormat,
@@ -643,6 +644,7 @@ impl<'a, 'f> Stream<'a, 'f> {
                 self.time_format,
             )
             .with_workspace_root(self.workspace_root);
+            ctx.numbered_links = Some(self.numbered_links);
 
             let focused_tool = self.focused_entry == Some(InteractiveTarget::tool_step(mi));
             let focused_reasoning = self.focused_entry == Some(InteractiveTarget::reasoning(mi));

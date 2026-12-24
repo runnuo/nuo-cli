@@ -546,7 +546,8 @@ fn draw_stage_surface(
                 carousel_keys: &carousel_keys,
             },
         ),
-        None => render::draw_transcript(
+        None => render::draw_transcript_with_extensions(
+            app.surfaces.extensions.active(),
             f,
             layout_map,
             render::TranscriptProps {
@@ -1722,6 +1723,11 @@ fn draw_scene(
             } else {
                 "Main › Settings"
             };
+            let mut plugins = app.surfaces.cli_plugins.clone();
+            plugins.extend(app.surfaces.extensions.describe(
+                crate::EXTENSION_HOST,
+                app.threads.fg().recommendations.iter(),
+            ));
             let rects = render::draw_settings_view(
                 f,
                 render::SettingsProps {
@@ -1731,7 +1737,7 @@ fn draw_scene(
                     focus: app.surfaces.config_focus,
                     color_scheme: &app.surfaces.color_scheme,
                     custom_color_scheme: &app.surfaces.custom_color_scheme,
-                    cli_plugins: &app.surfaces.cli_plugins,
+                    cli_plugins: &plugins,
                     plugin_configs: &app.surfaces.plugin_configs,
                     workspace: &app.threads.current_workspace,
                     theme_files: &app.surfaces.theme_files,
