@@ -4,7 +4,7 @@ Standalone pure-protocol terminal client (CLI + interactive TUI) for [`runnuo/nu
 
 `nuo-cli` has **zero backend runtime dependencies**: it links Wire contracts and host primitives from `nuo-lib`, and speaks the documented Wire Protocol over local IPC or WebSocket/HTTP. It never spawns or owns the server process.
 
-[Local verification](docs/dev/local-verification.md)
+[Local verification](docs/dev/guides/local-verification.md)
 
 ## Project setup
 
@@ -82,3 +82,5 @@ python3 scripts/dev.py doctor
 ```
 
 Keep the generated lockfile and any local Netune pin adjustment unstaged. Use `python3 scripts/dev.py verify-graph` to verify the locked dependency graph before promotion.
+
+[Project governance](docs/governance.md)

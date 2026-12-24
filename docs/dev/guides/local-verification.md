@@ -110,7 +110,7 @@ INSTA_UPDATE=always cargo test -p nuo-cli --lib shell::snapshot_tests
 The transport tests also exercise a hand-framed Wire peer over
 `tokio::io::duplex` and a local WebSocket test server, so protocol handling can
 be verified without daemon binaries. The
-[e2e Wire fixture](../../tests/e2e/wire_fixture.rs) goes one step further: it
+[e2e Wire fixture](../../../tests/e2e/wire_fixture.rs) goes one step further: it
 serves a private `server.json` and Unix socket inside a disposable `NUO_HOME`
 and runs the real `nuo` binary against it for `status --check --json`,
 `status --json`, `thread ls --json` and a `--headless --json` turn. That is the
@@ -126,14 +126,14 @@ per package for public API interactions. Put real process scenarios under
 `tests/e2e/main.rs` in packages that ship binaries. Keep helpers local until
 multiple suites actually share them.
 
-The [integration suite](../../tests/integration/main.rs) verifies durable
+The [integration suite](../../../tests/integration/main.rs) verifies durable
 viewport state through the public client library. The
-[E2E suite](../../tests/e2e/main.rs) invokes the client and uninstall script in
-isolated homes. Run the separate [Wire test](../../README.md#wire-integration-test)
+[E2E suite](../../../tests/e2e/main.rs) invokes the client and uninstall script in
+isolated homes. Run the separate [Wire test](../../../README.md#wire-integration-test)
 for live local and remote attachment.
 
 Install `cargo-nextest` and run from this repository. The
-[profiles](../../.config/nextest.toml) isolate each test in a separate process,
+[profiles](../../../.config/nextest.toml) isolate each test in a separate process,
 bound its runtime and disable retries. A test must pass alone, without relying
 on another test's initialization. Use disposable storage and private endpoints.
 Keep user credentials and live services out of automated runs.
