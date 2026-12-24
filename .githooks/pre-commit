@@ -1,10 +1,20 @@
 #!/bin/sh
 set -eu
+branch=$(git branch --show-current)
+if [ "$branch" = main ]; then
+    trees=$(git worktree list --porcelain)
+    if printf '%s\n' "$trees" | grep -qx 'branch refs/heads/local' &&
+       [ "$(git config --bool --get nuo.promote || true)" != true ]; then
+        echo "Development belongs in the local worktree. See git worktree list." >&2
+        echo "For a reviewed promotion use git -c nuo.promote=true commit." >&2
+        exit 1
+    fi
+fi
 if ! git diff --cached --quiet -- .cargo/config .cargo/config.toml; then
     echo "Keep machine-specific Cargo config out of Git." >&2
     exit 1
 fi
-if [ "$(git branch --show-current)" = local ]; then
+if [ "$branch" = local ]; then
     if ! git diff --cached --quiet -- Cargo.lock; then
         echo "Keep the local Cargo.lock unstaged." >&2
         exit 1
