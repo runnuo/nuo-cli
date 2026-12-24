@@ -1,8 +1,8 @@
 use super::*;
 use crate::Theme;
 use crate::tools::shell_output::OutputCoverage;
-use graticule_canvas::Rect;
-use nuo_protocol::ShellTermination;
+use nuo_protocol::{ShellTermination, ToolOutput};
+use nuo_ui_view::{UiNode, UiView};
 use unicode_width::UnicodeWidthStr;
 
 #[test]
@@ -95,19 +95,19 @@ fn fold_signature_truncates_at_word_boundaries_or_not_at_all() {
 
     // Wide enough: verbatim, unchanged.
     assert_eq!(
-        fold_signature_for_budget(signature, 200).as_deref(),
+        fold_signature_for_budget(signature, 200, "…").as_deref(),
         Some(signature)
     );
     // Exactly its own width: still verbatim (no gratuitous ellipsis).
     assert_eq!(
-        fold_signature_for_budget(signature, signature.width()).as_deref(),
+        fold_signature_for_budget(signature, signature.width(), "…").as_deref(),
         Some(signature)
     );
 
     // Every intermediate budget: the leading token always survives whole, and
     // the fragment always ends on a word plus the marker.
     for budget in 14..signature.len() {
-        let Some(shown) = fold_signature_for_budget(signature, budget) else {
+        let Some(shown) = fold_signature_for_budget(signature, budget, "…") else {
             continue;
         };
         assert!(
@@ -136,280 +136,226 @@ fn fold_signature_truncates_at_word_boundaries_or_not_at_all() {
     }
 
     // Below the floor: nothing, rather than a token that does not exist.
-    assert_eq!(fold_signature_for_budget(signature, 4), None);
+    assert_eq!(fold_signature_for_budget(signature, 4, "…"), None);
     // A single unbreakable token cannot be truncated honestly either.
-    assert_eq!(fold_signature_for_budget("error[E0425]", 8), None);
+    assert_eq!(fold_signature_for_budget("error[E0425]", 8, "…"), None);
     // A path is one token, so it is dropped whole rather than cut: naming
     // `src/` would assert a location that does not exist.
     assert_eq!(
-        fold_signature_for_budget("panicked at src/main.rs:9", 20).as_deref(),
+        fold_signature_for_budget("panicked at src/main.rs:9", 20, "…").as_deref(),
         Some("panicked at…")
     );
     assert_eq!(
-        fold_signature_for_budget("panicked at src/main.rs:9", 30).as_deref(),
+        fold_signature_for_budget("panicked at src/main.rs:9", 30, "…").as_deref(),
         Some("panicked at src/main.rs:9")
     );
 }
 
-#[test]
-fn is_matches_header_detects_tool_count_line() {
-    assert!(is_matches_header("Found 3 match(es):"));
-    assert!(is_matches_header("Found 1 match(es):"));
-    assert!(!is_matches_header("src/a.rs:10:let foo = 1;"));
-    assert!(!is_matches_header("No matching lines found."));
+fn render(result: &ToolOutput) -> String {
+    ui_view::tests::render_result(result, 100, 40, &Theme::default())
+        .0
+        .join("\n")
 }
 
 #[test]
-fn literal_query_rejects_regex_and_empty() {
-    assert_eq!(
-        literal_query(r#"{"query":"foo","path":"src"}"#).as_deref(),
-        Some("foo")
-    );
-    assert!(literal_query(r#"{"query":"f.o","regex":true}"#).is_none());
-    assert!(literal_query(r#"{"query":""}"#).is_none());
-    assert!(literal_query(r#"{"path":"src"}"#).is_none());
+fn ascii_footer_and_fold_marker_respect_the_terminal_budget() {
+    let theme = Theme {
+        glyphs: graticule_canvas::ASCII_GLYPHS,
+        ..Default::default()
+    };
+    let (message, _) =
+        termination_footer(ShellTermination::Timeout, &theme, theme.code_surface()).unwrap();
+    assert_eq!(message, "terminated - timed out");
+    let signature = "error[E0425]: cannot find value";
+    let cut = fold_signature_for_budget(signature, 23, theme.glyphs.ellipsis).unwrap();
+    assert_eq!(cut, "error[E0425]: cannot...");
+    assert!(cut.width() <= 23);
 }
 
 #[test]
-fn parse_listing_header_reads_listing_shapes() {
-    assert_eq!(
-        parse_listing_header("[27 entries]").as_deref(),
-        Some("27 entries")
-    );
-    assert_eq!(
-        parse_listing_header("[1 entry]").as_deref(),
-        Some("1 entry")
-    );
-    assert_eq!(
-        parse_listing_header("[Showing 20 of 45 entries]").as_deref(),
-        Some("20 of 45 entries")
-    );
-}
-
-#[test]
-fn parse_listing_header_is_none_without_the_tool_header() {
-    // A restored session may start at the first entry — no band is invented.
-    assert!(parse_listing_header("src/main.rs").is_none());
-    assert!(parse_listing_header("src/a.rs\nsrc/b.rs").is_none());
-    assert!(parse_listing_header("").is_none());
-}
-
-#[test]
-fn split_dir_leaf_keeps_the_trailing_slash_on_the_directory() {
-    assert_eq!(
-        split_dir_leaf("docs/adr/0001-x.md"),
-        (Some("docs/adr/"), "0001-x.md")
-    );
-    assert_eq!(split_dir_leaf("src/"), (None, "src/"));
-    assert_eq!(split_dir_leaf("Cargo.toml"), (None, "Cargo.toml"));
-}
-
-#[test]
-fn segment_matches_tiles_text_and_marks_every_occurrence() {
-    let segments = segment_matches("let foo = foo;", Some("foo"));
-    // Ranges must tile the whole string with no gaps and no overlap.
-    let mut cursor = 0usize;
-    for &(lo, hi, _) in &segments {
-        assert_eq!(lo, cursor, "ranges must be contiguous");
-        assert!(hi > lo, "no empty ranges");
-        cursor = hi;
-    }
-    assert_eq!(cursor, "let foo = foo;".len());
-    let matched: Vec<&str> = segments
-        .iter()
-        .filter(|(_, _, m)| *m)
-        .map(|&(lo, hi, _)| &"let foo = foo;"[lo..hi])
-        .collect();
-    assert_eq!(matched, vec!["foo", "foo"]);
-}
-
-#[test]
-fn segment_matches_none_or_empty_query_is_one_plain_range() {
-    assert_eq!(segment_matches("plain text", None), vec![(0, 10, false)]);
-    assert_eq!(
-        segment_matches("plain text", Some("")),
-        vec![(0, 10, false)]
-    );
-    assert!(segment_matches("", Some("foo")).is_empty());
-}
-
-#[test]
-fn normalize_code_content_strips_lines_framing_and_embedded_numbers() {
-    let raw = "\
-[Lines 1-120 of 205 from `docs/adr/0024-two-row-head-band-session-identity-and-scene-row.md`]
-   1 | ---
-   2 | id:\x20
-   3 | title: \"Two-Row Head Band\"
-   4 | status: accepted
-   5 | date: 2026-10-06
-   6 | scope: tui/nuo-tui
-   7 | superseded_by: null
-   8 | negative_knowledge: true
-   9 | ---
-  10 | ";
-    let norm = normalize_code_content(raw, 0, "{}");
-    assert_eq!(norm.start_line, 1);
-    assert_eq!(
-        norm.detected_path.as_deref(),
-        Some("docs/adr/0024-two-row-head-band-session-identity-and-scene-row.md")
-    );
-    assert!(!norm.content.contains("[Lines"));
-    assert!(!norm.content.contains("1 |"));
-    let lines: Vec<&str> = norm.content.lines().collect();
-    assert_eq!(lines[0], "---");
-    assert_eq!(lines[1], "id: ");
-    assert_eq!(lines[8], "---");
-    assert_eq!(lines.len(), 10);
-    assert_eq!(lines[9], "");
-}
-
-#[test]
-fn normalize_code_content_handles_offset_read_with_continuation_hint() {
-    let raw = "\
-[Lines 100-102 of 500 from `src/lib.rs`]
- 100 | fn a() {}
- 101 | fn b() {}
- 102 | fn c() {}
-[398 more lines — read with offset=103]";
-    let norm = normalize_code_content(raw, 0, "{}");
-    assert_eq!(norm.start_line, 100);
-    assert_eq!(norm.content, "fn a() {}\nfn b() {}\nfn c() {}");
-    assert_eq!(norm.detected_path.as_deref(), Some("src/lib.rs"));
-}
-
-#[test]
-fn normalize_code_content_handles_colon_delimited_output() {
-    let raw = "10: fn hello() {}\n11: fn world() {}";
-    let norm = normalize_code_content(raw, 0, "{}");
-    assert_eq!(norm.start_line, 10);
-    assert_eq!(norm.content, "fn hello() {}\nfn world() {}");
-}
-
-#[test]
-fn normalize_code_content_preserves_plain_unformatted_code() {
-    let raw = "fn main() {\n    let x = 1;\n}\n";
-    let norm = normalize_code_content(raw, 1, r#"{"path":"src/main.rs"}"#);
-    assert_eq!(norm.start_line, 1);
-    assert_eq!(norm.content, raw);
-}
-
-#[test]
-fn normalize_code_content_uses_arg_offset_when_slice_relative_numbered() {
-    let raw = "1 | fn a() {}\n2 | fn b() {}";
-    let norm = normalize_code_content(raw, 0, r#"{"path":"src/lib.rs","offset":50}"#);
-    assert_eq!(norm.start_line, 50);
-    assert_eq!(norm.content, "fn a() {}\nfn b() {}");
-}
-
-#[test]
-fn find_start_line_in_file_locates_exact_line_number() {
-    let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join("test.rs");
-    let content = "line 1\nline 2\nline 3\nfn target() {\n    return 42;\n}\nline 7\n";
-    std::fs::write(&file_path, content).unwrap();
-
-    // Finding old string returns 1-based start line (line 4)
-    let found = find_start_line_in_file(
-        "test.rs",
-        Some(dir.path()),
-        "fn target() {\n    return 42;\n}",
-        "fn target() {\n    return 100;\n}",
-    );
-    assert_eq!(found, Some(4));
-
-    // Finding inside a sub-line snippet
-    let found_inner =
-        find_start_line_in_file("test.rs", Some(dir.path()), "return 42;", "return 100;");
-    assert_eq!(found_inner, Some(5));
-
-    // Finding when old is already replaced (matches new_string)
-    let found_new =
-        find_start_line_in_file("test.rs", Some(dir.path()), "nonexistent", "return 42;");
-    assert_eq!(found_new, Some(5));
-
-    // When neither matches
-    let found_none = find_start_line_in_file(
-        "test.rs",
-        Some(dir.path()),
-        "completely missing",
-        "also missing",
-    );
-    assert_eq!(found_none, None);
-}
-
-#[test]
-fn edit_diff_renders_with_actual_file_line_number() {
+fn diff_line_numbers_are_from_the_payload_and_never_from_local_files() {
     let dir = tempfile::tempdir().unwrap();
     let file_path = dir.path().join("a.rs");
-    let mut content = String::new();
-    for i in 1..=50 {
-        content.push_str(&format!("line {i}\n"));
-    }
-    std::fs::write(&file_path, &content).unwrap();
-
-    let mut terminal = graticule_canvas::TestTerminal::new(80, 20);
-    let mut layout_map = crate::model::layout::LayoutMap::default();
-    let theme = Theme::default();
-    let mut skip_rows = 0;
-    let mut y = 0;
-    let mut content_lines = 0;
-    let mut wrap = crate::text_layout::BlockWrapCache::default();
-    let mut diff_cache = DiffCache::default();
-
-    terminal.draw(|f| {
-        let mut ctx = RenderCtx {
-            time_format: &nuo_ui_primitives::time::TimeFormat::utc(),
-            frame: f,
-            area: Rect::new(0, 0, 80, 20),
-            full_width: 80,
-            theme: &theme,
-            layout_map: &mut layout_map,
-            skip_rows: &mut skip_rows,
-            y: &mut y,
-            content_lines: &mut content_lines,
-            wrap: &mut wrap,
-            workspace_root: Some(dir.path()),
+    std::fs::write(&file_path, "other\n".repeat(41) + "old\n").unwrap();
+    for (start_line, expected) in [(0, 1), (17, 17), (usize::MAX, 1)] {
+        let result = ToolOutput::Patch {
+            path: file_path.to_string_lossy().into_owned(),
+            op: nuo_protocol::PatchOp::Edit,
+            old: "old\n".into(),
+            new: "new\n".into(),
+            start_line,
+            warnings: vec![],
         };
-
-        draw_tool_result(
-            &mut ctx,
-            0,
-            1,
-            r#"{"path":"a.rs"}"#,
-            "",
-            Some(&nuo_protocol::ToolOutput::Patch {
-                path: "a.rs".into(),
-                op: nuo_protocol::PatchOp::Edit,
-                old: "line 42\n".into(),
-                new: "line 42 modified\n".into(),
-                start_line: 0,
-                warnings: Vec::new(),
-            }),
-            &mut diff_cache,
-            &SelectionState::None,
-            0,
-            80,
-            false,
+        let lines = render(&result);
+        assert!(
+            lines.contains(&format!("@@ -{expected} +{expected} @@")),
+            "{lines}"
         );
-    });
+    }
+}
 
-    let rendered = terminal
-        .buffer()
-        .cells()
-        .iter()
-        .map(|cell| cell.symbol.as_str())
-        .collect::<String>();
+#[test]
+fn typed_and_restored_results_use_identical_renderers() {
+    for result in [
+        ToolOutput::Listing {
+            entries: vec!["src/main.rs".into(), "src/lib.rs".into()],
+            total: Some(2),
+            truncated: false,
+            hint: None,
+        },
+        ToolOutput::Matches {
+            pattern: "hello".into(),
+            lines: vec![
+                "src/main.rs:21:hello".into(),
+                "src/main.rs:22:hello again".into(),
+            ],
+        },
+        ToolOutput::Code {
+            lang: Some("rs".into()),
+            text: "42: preserved\n43: preserved too".into(),
+            start_line: 76,
+            prefix: None,
+            suffix: None,
+            version: None,
+        },
+        ToolOutput::Error {
+            message: "failure".into(),
+            detail: Some("reason".into()),
+        },
+        ToolOutput::Image {
+            mime: "image/png".into(),
+            data: "YWJj".into(),
+        },
+    ] {
+        let restored = ToolOutput::View {
+            view: result.to_ui_view().unwrap(),
+            text: "not the display".into(),
+            failed: result.is_error(),
+        };
+        let actual = render(&result);
+        assert_eq!(actual, render(&restored));
+        assert!(!actual.contains("not the display"));
+        match result {
+            ToolOutput::Listing { .. } => {
+                assert_eq!(actual.matches("src/").count(), 1);
+                assert!(actual.contains("main.rs") && actual.contains("lib.rs"));
+            }
+            ToolOutput::Matches { .. } => {
+                assert_eq!(actual.matches("src/main.rs").count(), 1);
+                assert!(actual.contains("21:hello") && actual.contains("22:hello again"));
+            }
+            ToolOutput::Code { .. } => {
+                assert!(actual.contains("42: preserved"));
+                assert!(actual.contains("76") && actual.contains("77"));
+            }
+            ToolOutput::Error { .. } => {
+                assert!(actual.contains("failure") && actual.contains("reason"))
+            }
+            ToolOutput::Image { .. } => assert!(actual.contains("image/png")),
+            _ => unreachable!(),
+        }
+    }
+}
 
-    assert!(
-        rendered.contains("@@ -42"),
-        "Hunk header must indicate line 42:\n{rendered}"
+#[test]
+fn text_fallback_never_reparses_or_strips_apparent_tool_framing() {
+    let text =
+        "[Lines 100-102 of 500 from `src/lib.rs`]\n100 | fn first() {}\n101 | fn second() {}";
+    let actual = render(&ToolOutput::Text(text.into()));
+    for line in text.lines() {
+        assert!(actual.contains(line), "{actual}");
+    }
+}
+
+#[test]
+fn fallback_displays_once_for_unknown_nodes_or_future_versions() {
+    let mut view = UiView::new(
+        UiNode::column("root", vec![UiNode::Unknown, UiNode::Unknown]),
+        "fallback",
     );
-    assert!(
-        rendered.contains("42"),
-        "Gutter must contain line 42:\n{rendered}"
+    for future in [false, true] {
+        if future {
+            view.version += 1;
+            view.root = UiNode::text("future", "unrecognized semantics");
+        }
+        let result = ToolOutput::View {
+            text: "model-only".into(),
+            view: view.clone(),
+            failed: false,
+        };
+        let actual = render(&result);
+        assert_eq!(actual.matches("fallback").count(), 1);
+        assert!(!actual.contains("unrecognized semantics") && !actual.contains("model-only"));
+    }
+}
+
+#[test]
+fn selecting_a_composite_view_copies_the_visible_text_not_the_model_observation() {
+    use crate::model::document::TranscriptMessage;
+    use crate::model::layout::SemanticCursor;
+    use crate::model::selection::{SelectionState, get_selected_text};
+    use nuo_ui_view::{ShellStream, UiListItem, UiTerminalLine};
+
+    let result = ToolOutput::view(
+        "model-only text",
+        UiView::new(
+            UiNode::column(
+                "root",
+                vec![
+                    UiNode::text("intro", "café"),
+                    UiNode::code("source", Some("rust".to_string()), "let x = 42;", Some(100)),
+                    UiNode::Terminal {
+                        id: "nested".into(),
+                        command: "echo foo".into(),
+                        lines: vec![UiTerminalLine {
+                            stream: ShellStream::Out,
+                            text: "foo".into(),
+                        }],
+                        exit: Some(1),
+                        termination: Default::default(),
+                        truncated: false,
+                        note: None,
+                    },
+                    UiNode::list("items", vec![UiListItem::new("βeta")]),
+                ],
+            ),
+            "text fallback",
+        ),
     );
-    assert!(
-        !rendered.contains("@@ -1 ") && !rendered.contains("@@ -1,"),
-        "Hunk header must not start from line 1:\n{rendered}"
-    );
+    let mut message = TranscriptMessage::tool_step("a", "custom", "{}");
+    message.finish_tool_step("a", result.to_text(), result.clone(), 10);
+    message.pin_tool_step_expanded(true);
+    let (_, layout) = ui_view::tests::render_result(&result, 80, 20, &Theme::default());
+    let rendered = layout.rendered_block(0, 1).unwrap();
+    let mut checked = 0;
+    for region in layout.regions().iter().filter(|r| r.is_text_region()) {
+        assert_eq!(region.block_idx, 1);
+        assert_eq!(&rendered[region.start_byte..region.end_byte], region.text);
+        let copied = get_selected_text(
+            &SelectionState::Range {
+                anchor: SemanticCursor::new(0, 1, region.start_byte),
+                head: SemanticCursor::new(0, 1, region.end_byte - 1),
+            },
+            std::slice::from_ref(&message),
+            &|mi, bi| layout.rendered_block(mi, bi),
+            None,
+        );
+        assert_eq!(copied.as_deref(), Some(region.text.as_str()));
+        checked += 1;
+    }
+    assert!(checked >= 6, "only {checked} selectable rows");
+}
+
+#[test]
+fn image_restore_shows_metadata_without_base64() {
+    let result = ToolOutput::Image {
+        mime: "image/png".into(),
+        data: "aGlkZGVu".into(),
+    };
+    let mut view = result.to_ui_view().unwrap();
+    assert!(!render(&result).contains("aGlkZGVu"));
+    view.strip_image_data();
+    let restored = ToolOutput::view("image", view);
+    assert_eq!(render(&result), render(&restored));
+    assert!(render(&restored).contains("6 B"));
 }

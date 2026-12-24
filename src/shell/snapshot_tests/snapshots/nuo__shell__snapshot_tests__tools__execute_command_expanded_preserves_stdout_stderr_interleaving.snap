@@ -2,7 +2,7 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 40)"
 ---
-- Run cargo build (0ms)
+- cargo build — exit 0 · 3 lines (0ms)
   $ cargo build
   Compiling a
   warning: b

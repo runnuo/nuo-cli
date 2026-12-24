@@ -478,7 +478,9 @@ pub struct SurfacesState {
     pub config_hover_index: Option<usize>,
     /// Scroll offset for the `/config` detail pane body.
     pub config_detail_scroll: usize,
-    /// Cached workspace + user theme files loaded on startup and refreshed
+    /// Active client packages, independent of server plugin configuration.
+    pub cli_plugins: Vec<String>,
+    /// Cached user theme files loaded on startup and refreshed
     /// when opening `/settings`. Keeps Settings rendering and Up/Down
     /// navigation 100% free of filesystem I/O (`[INV-ARCH-VIEW-ZERO-IO]`).
     pub theme_files: Vec<nuo_ui_primitives::ThemeFile>,

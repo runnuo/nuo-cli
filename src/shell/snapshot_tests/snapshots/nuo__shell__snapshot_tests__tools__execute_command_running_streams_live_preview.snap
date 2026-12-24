@@ -2,7 +2,7 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 24)"
 ---
-+ Run cargo build (running)
++ execute_command cargo build (running)
   Compiling graticule v0.1.0
   Compiling nuo v0.1.0
 

@@ -475,24 +475,11 @@ impl TranscriptMessage {
 
     pub(crate) fn refresh_tool_step(&mut self) {
         let MessageKind::ToolStep {
-            id: _,
-            name,
-            profile,
             arguments,
             output,
             structured,
-            status,
             expanded,
-            user_pinned: _,
-            output_revealed: _,
-            duration_ms,
-            started_at: _,
-            execution_started_at: _,
-            awaiting: _,
-            activity: _,
-            retry: _,
-            input_bytes,
-            children: _,
+            ..
         } = &self.kind
         else {
             return;
@@ -567,52 +554,7 @@ impl TranscriptMessage {
             self.resume_byte = self.raw.len();
             self.live_blocks = 0;
         } else {
-            let effective_args_buf;
-            let effective_args = if arguments.trim().is_empty() {
-                if let Some(box_structured) = structured {
-                    match &**box_structured {
-                        nuo_protocol::ToolOutput::Patch { path, old, new, .. } => {
-                            effective_args_buf = serde_json::json!({
-                                "path": path,
-                                "old_string": old,
-                                "new_string": new,
-                            })
-                            .to_string();
-                            &effective_args_buf
-                        }
-                        _ => arguments.as_str(),
-                    }
-                } else {
-                    arguments.as_str()
-                }
-            } else {
-                arguments.as_str()
-            };
-            let summary = crate::tools::summary_for(name, effective_args, profile.as_deref());
-            let suffix = match status {
-                ToolStepStatus::Ingesting => match input_bytes {
-                    Some(bytes) => format!(" (receiving input {} KB)", bytes / 1024),
-                    None => " (receiving input)".to_string(),
-                },
-                ToolStepStatus::Executing => {
-                    let verb = match name.as_str() {
-                        "edit_text" | "edit" | "edit_file" | "write_file" | "write" => "applying",
-                        "execute_command" => "running",
-                        _ => "executing",
-                    };
-                    format!(" ({verb})")
-                }
-                ToolStepStatus::Ok => format!(" ({})", duration_text(*duration_ms)),
-                ToolStepStatus::Failed => format!(" (failed {})", duration_text(*duration_ms)),
-                ToolStepStatus::Denied => format!(" (denied {})", duration_text(*duration_ms)),
-                ToolStepStatus::Cancelled => {
-                    format!(" (cancelled {})", duration_text(*duration_ms))
-                }
-                ToolStepStatus::Interrupted => {
-                    format!(" (interrupted {})", duration_text(*duration_ms))
-                }
-            };
-            self.raw = format!("{}{}", summary, suffix);
+            self.raw = self.tool_step_summary().unwrap_or_default();
             self.blocks = parse_blocks(&self.raw);
             // Tool summaries never stream; freeze the body (safe default for
             // any stray suffix parse).

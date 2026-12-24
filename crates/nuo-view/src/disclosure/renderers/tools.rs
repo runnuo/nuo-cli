@@ -24,7 +24,7 @@ use crate::message_body::draw_message_body;
 use crate::model::document::TranscriptMessage;
 use crate::model::selection::{CellDragInfo, SelectionState};
 use crate::text_layout::{padded_tail, wrap_text};
-use crate::tools::shell_output::ShellOutput;
+use crate::tools::shell_output::{ShellOutput, is_command_body};
 use crate::tools::{DiffCache, ToolStatus};
 use nuo_ui_primitives::design::{
     STEP_MIN_WIDTH, TOOL_STEP_BODY_INDENT_COLS, TOOL_STEP_BODY_TOP_GAP_ROWS,
@@ -160,6 +160,7 @@ pub fn draw_tool_step(
             output, structured, ..
         } = &msg.kind
         && let Some(structured) = structured.as_deref()
+        && is_command_body(Some(structured))
     {
         let live = ShellOutput::derive(output.as_deref().unwrap_or(""), Some(structured));
         if !live.rows.is_empty() {
@@ -184,12 +185,8 @@ pub fn draw_tool_step(
         }
     }
 
-    // Body region (only when expanded). Tool steps are flat — no band, no
-    // Tool/Arguments/Result labels — so an expanded step reads like a log entry:
-    // the tool-specific content directly under the summary (bash → `$ cmd` +
-    // output; list/search → entries; edit/write → diff; read → code), indented to
-    // align with prose. Only content blocks carry a `code_bg`; everything else
-    // sits on the app background.
+    // Expanded tool steps share a single declarative renderer. Argument
+    // rows belong to the plain fallback and pending calls.
     if expanded {
         let surface = ctx.theme.surface();
         let pad = Style::default().bg(surface);
@@ -200,6 +197,7 @@ pub fn draw_tool_step(
             draw_blank_rows(ctx, pad, TOOL_STEP_BODY_TOP_GAP_ROWS);
 
             if let crate::model::document::MessageKind::ToolStep {
+                catalog,
                 name,
                 arguments,
                 output,
@@ -215,12 +213,14 @@ pub fn draw_tool_step(
                     structured.as_deref(),
                     Some(nuo_protocol::ToolOutput::View { .. })
                 );
-                let show_arguments = crate::tools::component_for(name)
-                    .map(|component| component.show_arguments)
-                    .or_else(|| {
-                        crate::tools::declared_tool_display(name).map(|spec| spec.show_arguments)
-                    })
-                    .unwrap_or(true);
+                let show_arguments =
+                    catalog
+                        .get(name)
+                        .map(|spec| spec.show_arguments)
+                        .unwrap_or(!matches!(
+                            structured.as_deref(),
+                            Some(nuo_protocol::ToolOutput::Shell { .. })
+                        ));
                 if !has_explicit_view && show_arguments {
                     let kv = crate::model::document::parse_arguments_kv(arguments);
                     if !kv.is_empty() {
@@ -241,9 +241,7 @@ pub fn draw_tool_step(
                     }
                 }
 
-                // Tool-specific content (label-free). bash renders `$ cmd` +
-                // output; others their block. A streaming or freshly-spawned command
-                // step renders its `$ cmd` and live streaming output.
+                // Render a structured preview even before any text has arrived.
                 let has_output = output.as_deref().is_some_and(|s| !s.is_empty());
                 let has_structured = structured.is_some();
                 if has_output || has_structured {
@@ -251,7 +249,6 @@ pub fn draw_tool_step(
                         ctx,
                         mi,
                         msg.id,
-                        arguments,
                         output.as_deref().unwrap_or(""),
                         structured.as_deref(),
                         diff_cache,

@@ -13,21 +13,19 @@
 //! `●`/`○` glyph: an enabled row highlights its label text, and the hover/cursor
 //! band paints the whole row.
 //!
-//! The tool-backed rows are derived from the tool registry
-//! (`crate::tools::TOOL_COMPONENTS`), which also owns name → presenter
-//! resolution and the per-tool built-in defaults. Declaring a new tool
-//! component therefore makes its settings row appear automatically: this
-//! module must never re-list tool names, labels, or defaults by hand
+//! Component rows use semantic group IDs. Every producer of the same result
+//! kind shares one setting, including tools absent from the current catalog.
 
 use graticule_canvas::{Color, Frame, Line, Modifier, Rect, Span, Style};
 use unicode_width::UnicodeWidthStr;
 
 use super::{ScrollableRects, SettingsProps, render_scrollable_indexed};
-use crate::tools::{TOOL_COMPONENTS, ToolComponent};
+use crate::disclosure_config::{COMPONENTS, Component, DisclosureSource};
 
 /// The disclosure badge a row renders in its third column.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BadgeStyle {
+    Auto,
     /// Open / closed by default (`[ Expanded ]` / `[ Collapsed ]`).
     Expanded,
     /// On / off switch (`[ Enabled ]` / `[ Disabled ]`).
@@ -39,9 +37,8 @@ pub enum BadgeStyle {
 pub enum ComponentRowId {
     /// `[tui.default_expanded] thinking` — model reasoning traces.
     Reasoning,
-    /// A declared tool component; every alias shares this one row. Compared by
-    /// `ToolComponent::id` so the row identity survives an address change.
-    Tool(&'static ToolComponent),
+    /// Group of results with the same disclosure preference.
+    Tool(&'static Component),
     /// Auto-scroll on expand (`[tui] expand_auto_scroll`).
     AutoScroll,
 }
@@ -51,23 +48,10 @@ pub enum ComponentRowId {
 /// carries.
 const BEHAVIOR_ROWS: [ComponentRowId; 1] = [ComponentRowId::AutoScroll];
 
-/// The tool components that actually own a disclosure policy.
-///
-/// A component with no inline body (a subagent delegation) has nothing to
-/// disclose, so it must not appear in this panel: a switch that cannot change
-/// what the transcript paints is a lie about the product, not a setting. The
-/// filter lives here — the single ordering definition — so the renderer, the
-/// dispatcher, and the tests cannot disagree about which rows exist.
-fn disclosable_components() -> impl Iterator<Item = &'static ToolComponent> {
-    TOOL_COMPONENTS
-        .iter()
-        .filter(|component| component.has_inline_body)
-}
-
 /// Count of selectable rows in the Components panel. Derived from the tool
 /// registry — never a literal.
 pub fn item_count() -> usize {
-    1 + disclosable_components().count() + BEHAVIOR_ROWS.len()
+    1 + COMPONENTS.len() + BEHAVIOR_ROWS.len()
 }
 
 /// Resolve a detail index to its row identity. This is the single ordering
@@ -77,12 +61,10 @@ pub fn row_for_index(index: usize) -> Option<ComponentRowId> {
         return Some(ComponentRowId::Reasoning);
     }
     let tool_index = index - 1;
-    if let Some(component) = disclosable_components().nth(tool_index) {
+    if let Some(component) = COMPONENTS.get(tool_index) {
         return Some(ComponentRowId::Tool(component));
     }
-    BEHAVIOR_ROWS
-        .get(tool_index - disclosable_components().count())
-        .copied()
+    BEHAVIOR_ROWS.get(tool_index - COMPONENTS.len()).copied()
 }
 
 /// The row's panel copy, badge kind, and current state, resolved from live
@@ -101,8 +83,12 @@ fn row_view(
         ComponentRowId::Tool(component) => (
             component.label,
             component.description,
-            BadgeStyle::Expanded,
-            crate::tui_config::tool_default_expanded(tui_config, component.primary_name()),
+            if tui_config.disclosure_default(component.id).is_some() {
+                BadgeStyle::Expanded
+            } else {
+                BadgeStyle::Auto
+            },
+            tui_config.disclosure_default(component.id).unwrap_or(false),
         ),
         ComponentRowId::AutoScroll => (
             "Auto-Scroll on Expand",
@@ -161,6 +147,7 @@ pub(super) fn draw_components_detail(
         let label_fg = props.theme.band_text(band, base_label);
 
         let badge = match badge_style {
+            BadgeStyle::Auto => "[ Auto ]",
             BadgeStyle::Expanded => {
                 if is_active {
                     "[ Expanded ]"
@@ -239,116 +226,32 @@ pub(super) fn draw_components_detail(
 mod tests {
     use super::*;
 
-    /// Every declared tool component gets exactly one row, in registry order,
-    /// and every index in range resolves — the panel and the registry cannot
-    /// drift.
     #[test]
-    fn panel_rows_are_derived_from_the_tool_registry() {
-        // Only components that own an inline body appear: a disclosure switch
-        // for a bodyless component (a subagent delegation) would change nothing.
-        let disclosable: Vec<_> = TOOL_COMPONENTS
-            .iter()
-            .filter(|c| c.has_inline_body)
-            .collect();
-        assert_eq!(item_count(), disclosable.len() + 2);
+    fn every_semantic_component_has_one_stable_setting() {
+        let mut keys = std::collections::HashSet::new();
+        assert_eq!(item_count(), COMPONENTS.len() + 2);
         assert_eq!(row_for_index(0), Some(ComponentRowId::Reasoning));
-        for (offset, component) in disclosable.iter().enumerate() {
-            assert_eq!(
-                row_for_index(1 + offset),
-                Some(ComponentRowId::Tool(component)),
-                "row {} must map to component {}",
-                1 + offset,
-                component.id
-            );
+        for (offset, component) in COMPONENTS.iter().enumerate() {
+            assert!(keys.insert(component.id));
+            let id = ComponentRowId::Tool(component);
+            assert_eq!(row_for_index(1 + offset), Some(id));
+            let mut config = crate::tui_config::TuiConfig::default();
+            for (badge, enabled) in [
+                (BadgeStyle::Auto, false),
+                (BadgeStyle::Expanded, true),
+                (BadgeStyle::Expanded, false),
+            ] {
+                let (_, _, actual, is_active) = row_view(id, &config);
+                assert_eq!((actual, is_active), (badge, enabled));
+                crate::tui_config::cycle_component_disclosure(&mut config, component);
+            }
+            assert!(config.default_expanded.is_empty());
         }
         assert_eq!(
-            row_for_index(1 + disclosable.len()),
+            row_for_index(item_count() - 1),
             Some(ComponentRowId::AutoScroll)
         );
-        // Out of range resolves to nothing rather than wrapping.
         assert_eq!(row_for_index(item_count()), None);
-
-        // The bodyless components are exactly the ones excluded, and they are
-        // the subagent delegations.
-        let excluded: Vec<_> = TOOL_COMPONENTS
-            .iter()
-            .filter(|c| !c.has_inline_body)
-            .map(|c| c.id)
-            .collect();
-        assert_eq!(excluded, vec!["subagent"]);
-    }
-
-    /// Activating a component row must move that component's state whichever
-    /// name a step was recorded under, and must not touch any other row.
-    #[test]
-    fn toggling_a_component_row_updates_every_alias_only() {
-        for component in TOOL_COMPONENTS {
-            let mut config = crate::tui_config::TuiConfig::default();
-            let before =
-                crate::tui_config::tool_default_expanded(&config, component.primary_name());
-            crate::tui_config::set_component_default_expanded(&mut config, component, !before);
-            for name in component.names() {
-                assert_eq!(
-                    crate::tui_config::tool_default_expanded(&config, name),
-                    !before,
-                    "{name} must follow the {} row",
-                    component.id
-                );
-            }
-            for other in TOOL_COMPONENTS.iter().filter(|o| o.id != component.id) {
-                assert_eq!(
-                    crate::tui_config::tool_default_expanded(&config, other.primary_name()),
-                    other.default_expanded(),
-                    "toggling {} must not disturb {}",
-                    component.id,
-                    other.id
-                );
-            }
-        }
-    }
-
-    /// A row with no config entry reports the presenter's built-in default, so
-    /// the panel badge always matches what the transcript will actually do.
-    #[test]
-    fn row_state_falls_back_to_the_declared_default() {
-        let config = crate::tui_config::TuiConfig::default();
-        for component in TOOL_COMPONENTS {
-            let id = ComponentRowId::Tool(component);
-            let (_, _, _, is_active) = row_view(id, &config);
-            assert_eq!(is_active, component.default_expanded());
-        }
-    }
-
-    /// The declared policy the panel advertises: `edit_text` / `write_file`
-    /// (Diffs) and `todo` open; every other declared component — including
-    /// the shell family (Command) and every undeclared tool — stays closed.
-    #[test]
-    fn declared_defaults_open_only_the_action_components() {
-        let config = crate::tui_config::TuiConfig::default();
-        for name in ["edit_text", "write_file", "todo"] {
-            assert!(
-                crate::tui_config::tool_default_expanded(&config, name),
-                "{name} must open by default"
-            );
-        }
-        assert!(!crate::tui_config::tool_default_expanded(
-            &config,
-            "execute_command"
-        ));
-        for component in TOOL_COMPONENTS {
-            for name in component.names() {
-                let expected = matches!(component.id, "diff" | "todo");
-                assert_eq!(
-                    crate::tui_config::tool_default_expanded(&config, name),
-                    expected,
-                    "{name} ({}) disagrees with the declared policy",
-                    component.id
-                );
-            }
-        }
-        for name in ["mcp__any__thing", "brand_new_tool"] {
-            assert!(!crate::tui_config::tool_default_expanded(&config, name));
-        }
     }
 
     /// Every row the panel renders must carry enough copy to be understood

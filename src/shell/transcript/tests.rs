@@ -236,7 +236,7 @@ fn commands_and_errors_interleave_chronologically_between_assistant_turns() {
             ("Provider stream failed", Some(1_500_000)),
             ("/retry", Some(1_636_000)),
             ("thinking after retry", Some(1_636_500)),
-            ("Search \"...\" in . (executing)", Some(1_636_500)),
+            ("search_text (executing)", Some(1_636_500)),
             ("turn 2 reply", Some(1_636_500)),
             ("turn 3 reply", Some(1_659_000)),
         ]
@@ -278,7 +278,7 @@ fn timeline_merge_never_splits_components_of_the_same_turn() {
         labels,
         vec![
             "thought",
-            "Read file (executing)",
+            "read (executing)",
             "done",
             "/unattended on",
             "next turn"

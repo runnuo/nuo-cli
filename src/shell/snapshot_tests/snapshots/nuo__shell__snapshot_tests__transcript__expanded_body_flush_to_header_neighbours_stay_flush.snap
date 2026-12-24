@@ -1,13 +1,14 @@
 ---
-source: apps/terminal/crates/mutx/src/snapshot_tests.rs
+source: src/shell/snapshot_tests/transcript.rs
 expression: "render_transcript_grid(&steps, 60, 16)"
 ---
 
-  + Read a.rs (0ms)
-  - Search "foo" in src (0ms)
+  + read a.rs — 1 lines (0ms)
+  - search_text src — 2 matches (0ms)
+    Pattern: foo
     src/a.rs
-    10  1:foo
+      10:1:foo
     src/b.rs
-     5  1:foo
+      5:1:foo
 
-  + Read c.rs (0ms)
+  + read c.rs — 1 lines (0ms)

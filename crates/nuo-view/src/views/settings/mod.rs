@@ -260,6 +260,8 @@ pub struct SettingsProps<'a> {
     pub focus: ConfigFocus,
     pub color_scheme: &'a str,
     pub custom_color_scheme: &'a ColorSchemeConfig,
+    /// Active local extensions, independent of the server snapshot.
+    pub cli_plugins: &'a [String],
     /// Effective configuration of every plugin the server reports, which is
     /// also what the dynamic left-nav pages are derived from.
     pub plugin_configs: &'a [PluginConfigView],
@@ -716,11 +718,7 @@ mod tests {
         );
         assert_eq!(
             components::item_count(),
-            crate::tools::TOOL_COMPONENTS
-                .iter()
-                .filter(|c| c.has_inline_body)
-                .count()
-                + 2,
+            crate::disclosure_config::COMPONENTS.len() + 2,
             "one row per *disclosable* component, plus reasoning and auto-scroll"
         );
         assert_eq!(

@@ -225,7 +225,7 @@ fn a_running_step_does_not_share_its_turn_headers_hue() {
     };
 
     let header_y = row_of("› turn 1");
-    let step_y = row_of("Run cargo");
+    let step_y = row_of("cargo test");
     let header_fgs = row_fgs(header_y);
     let step_fgs = row_fgs(step_y);
     assert!(!header_fgs.is_empty() && !step_fgs.is_empty());

@@ -1,7 +1,7 @@
 //! Domain presentation and agent views for Nuo.
 //!
 //! This crate holds the pure, zero-IO presentation layer for AI agent interactions:
-//! conversational transcript models (`model`), tool presenters (`tools`), conversational
+//! conversational transcript models (`model`), semantic tool display hints (`tools`), conversational
 //! layout strategies (`layout`), message body rendering, trust gates, and phase displays.
 //!
 //! It builds strictly upon the domain-agnostic `nuo-ui-primitives` substrate ([INV-ARCH-VIEW-ZERO-IO]).

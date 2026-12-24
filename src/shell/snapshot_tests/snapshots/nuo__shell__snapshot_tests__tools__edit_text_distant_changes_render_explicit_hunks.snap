@@ -2,7 +2,7 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 40)"
 ---
-- Edit a.rs +2 -2 (0ms)
+- edit_text — a.rs (edited) (0ms)
          @@ -1,6 +1,6 @@
    1  1  line  1
    2  2  line  2

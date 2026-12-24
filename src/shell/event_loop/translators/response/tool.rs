@@ -2,7 +2,7 @@
 
 use nuo_protocol::RoundEvent;
 use nuo_view::model::document::TranscriptMessage;
-use nuo_view::phase::Phase;
+use nuo_view::phase::{Phase, ToolVerb};
 
 use crate::shell::{event_loop, transcript_turn};
 
@@ -27,11 +27,13 @@ impl TranslatorState {
                 // The step carries the call id the later
                 // `ToolCall` will carry, so the applier merges
                 // instead of inserting a second row.
+                let catalog = self.thread_mut(&session_id).tool_display.clone();
+                let verb = ToolVerb::from_category(
+                    catalog.get(&name).and_then(|spec| spec.category.as_deref()),
+                );
                 self.chrome(
                     &session_id,
-                    event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Tool(
-                        event_loop::tool_verb_for(&name),
-                    ))),
+                    event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Tool(verb))),
                 );
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
@@ -41,6 +43,7 @@ impl TranslatorState {
                 let position = Some((context.round, transcript_turn(context.turn)));
                 let sent_at_ms = context.sent_at_ms;
                 let mut message = TranscriptMessage::tool_step_announced(id, name)
+                    .with_tool_catalog(&catalog)
                     .with_attribution(provider, model)
                     .with_effort(effort)
                     // A tool-only turn has no text or thinking to own
@@ -80,11 +83,13 @@ impl TranslatorState {
                 name,
                 arguments,
             } => {
+                let catalog = self.thread_mut(&session_id).tool_display.clone();
+                let verb = ToolVerb::from_category(
+                    catalog.get(&name).and_then(|spec| spec.category.as_deref()),
+                );
                 self.chrome(
                     &session_id,
-                    event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Tool(
-                        event_loop::tool_verb_for(&name),
-                    ))),
+                    event_loop::mutations::ChromeEdit::PhaseOnly(Some(Phase::Tool(verb))),
                 );
 
                 let (provider, model) = self.attribution_for(&session_id);
@@ -104,6 +109,7 @@ impl TranslatorState {
                 // that row (or inserts it when the provider never
                 // announced, or the attempt was retracted).
                 let mut message = TranscriptMessage::tool_step(id, name, arguments)
+                    .with_tool_catalog(&catalog)
                     .with_attribution(provider, model)
                     .with_effort(effort)
                     .with_sent_at_ms(sent_at_ms);
@@ -136,26 +142,23 @@ impl TranslatorState {
                     return;
                 };
                 let position = Some((context.round, transcript_turn(context.turn)));
-                // The fallback (no matching in-flight call, e.g. a
-                // turn restored from history) is fully finished by
-                // the translator; the applier applies the
-                // lifecycle-aware default disclosure.
-                let mut fallback = TranscriptMessage::tool_step(id.clone(), name.clone(), "{}")
+                // Populate only the missing row metadata. The applier moves
+                // the result into the actual row once, including on restore.
+                let mut fallback = TranscriptMessage::tool_step(id.clone(), name, "{}")
+                    .with_tool_catalog(&self.thread_mut(&session_id).tool_display)
                     .with_attribution(provider, model);
                 if let Some((round, turn)) = position {
                     fallback.round = Some(round);
                     fallback.turn = Some(turn);
                 }
-                fallback.finish_tool_step(&id, output.clone(), structured.clone(), duration_ms);
                 self.transcript(
                     &session_id,
                     E::ToolResult {
                         id,
-                        name,
                         output,
                         structured,
                         duration_ms,
-                        fallback: Some(fallback),
+                        fallback,
                     },
                 );
             }

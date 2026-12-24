@@ -167,7 +167,13 @@ pub(super) fn draw_plugin_detail(
         );
     };
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines = vec![
+        Line::from(Span::styled(
+            format!("   Server plugin  {plugin}"),
+            Style::default().fg(props.theme.muted()),
+        )),
+        Line::from(""),
+    ];
     let mut selectable: Vec<(usize, usize)> = Vec::new();
     let mut selected_line = None;
 

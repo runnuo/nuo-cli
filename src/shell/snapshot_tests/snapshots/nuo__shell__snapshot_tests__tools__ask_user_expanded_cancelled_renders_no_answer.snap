@@ -2,7 +2,7 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 8)"
 ---
-- Ask 1 question (0ms)
+- ask_user — Ask 1 question (0ms)
   Proceed with the risky path?
     cancelled — no answer
 

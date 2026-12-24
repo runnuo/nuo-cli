@@ -10,9 +10,9 @@ use std::collections::VecDeque;
 
 use nuo_protocol::{Message, Role};
 
-use crate::shell::step_interaction;
 use nuo_view::disclosure_config::DisclosureSource;
 use nuo_view::model::document::{TranscriptMessage, UserMessageOrigin};
+use nuo_view::tools::ToolDisplayCatalog;
 
 pub(super) fn transcript_message_from_core(message: Message) -> Option<TranscriptMessage> {
     // A compaction checkpoint is classified by its provenance and read through
@@ -98,7 +98,15 @@ pub(super) fn transcript_messages_from_core(
     messages: Vec<Message>,
     config: &impl DisclosureSource,
 ) -> Vec<TranscriptMessage> {
-    transcript_from_core_inner(messages, config, true)
+    transcript_with_catalog(messages, config, &ToolDisplayCatalog::default())
+}
+
+pub(super) fn transcript_with_catalog(
+    messages: Vec<Message>,
+    config: &impl DisclosureSource,
+    catalog: &ToolDisplayCatalog,
+) -> Vec<TranscriptMessage> {
+    transcript_from_core_inner(messages, config, catalog, true)
 }
 
 /// Rebuild the round-interrupt marker rows of the durable record list (C11)
@@ -250,18 +258,6 @@ pub(super) fn merge_command_rows(
     merge_sidecar_rows(dialogue, commands)
 }
 
-/// Rebuild the nested transcript of a subagent run (the `children` carried by a
-/// Tool-role message) into the TUI document model. Mirrors the live
-/// event-driven build — assistant text, reasoning traces, and nested tool
-/// steps with their own results — and recurses for arbitrarily deep subagent
-/// trees, so the drill-in subagent view works after a resume.
-fn transcript_children_from_core(
-    messages: Vec<Message>,
-    config: &impl DisclosureSource,
-) -> Vec<TranscriptMessage> {
-    transcript_from_core_inner(messages, config, false)
-}
-
 /// Shared restore engine. With `track_rounds` the caller gets the canonical
 /// Round → Turn reconstruction used for the top-level transcript; with it off
 /// (subagent children) round/turn attribution is skipped, since nested transcripts
@@ -270,6 +266,7 @@ fn transcript_children_from_core(
 fn transcript_from_core_inner(
     messages: Vec<Message>,
     config: &impl DisclosureSource,
+    catalog: &ToolDisplayCatalog,
     track_rounds: bool,
 ) -> Vec<TranscriptMessage> {
     let mut restored = Vec::new();
@@ -405,7 +402,9 @@ fn transcript_from_core_inner(
                         }
                     };
                     let mut step =
-                        TranscriptMessage::tool_step(step_id, call.name.clone(), call.arguments);
+                        TranscriptMessage::tool_step(step_id, call.name.clone(), call.arguments)
+                            .with_tool_catalog(catalog);
+                    step.apply_tool_disclosure(config);
                     step.provider = provider.clone();
                     step.model = model.clone();
                     step.effort = effort.clone();
@@ -458,7 +457,6 @@ fn transcript_from_core_inner(
                 let meta = message.subagent_meta.take();
                 let children = message.children.take();
                 let ui_view = message.ui_view.take();
-                let view_default_expanded = ui_view.as_ref().is_some_and(|v| v.default_expanded);
                 // Rebuild a structured output that preserves the subagent's true
                 // classification (failed / interrupted / ok) and real duration;
                 // or restores a persisted declarative `UiView` ([ADR-0021]).
@@ -493,21 +491,15 @@ fn transcript_from_core_inner(
                     // Restore the subagent's nested transcript so its partial /
                     // completed work is drillable after resume.
                     if let Some(child_messages) = children {
-                        let grand = transcript_children_from_core(child_messages, config);
+                        let grand =
+                            transcript_from_core_inner(child_messages, config, catalog, false);
                         if !grand.is_empty()
                             && let Some(slot) = item.subagent_children_mut()
                         {
                             *slot = grand;
                         }
                     }
-                    // Apply the lifecycle-aware default disclosure so
-                    // restored steps match live (Failed/Denied expand,
-                    // UiView.default_expanded or per-tool config).
-                    if let Some(status) = item.tool_step_status() {
-                        let default = view_default_expanded
-                            || step_interaction::default_tool_expanded(status, name, config);
-                        item.set_tool_step_expanded(default);
-                    }
+                    item.apply_tool_disclosure(config);
                     continue;
                 }
             }

@@ -4,7 +4,7 @@
 //! applier runs, so a structural change in how translation is owned cannot
 //! silently alter wire semantics.
 
-use std::sync::Arc;
+use std::sync::LazyLock;
 
 use nuo_protocol::{
     AgentResponse, ConnectStatus, RoundEvent, RoundScope, ThreadPhase, ThreadPhaseUpdate,
@@ -17,7 +17,7 @@ use nuo_view::phase::Phase;
 use super::{TranslateFacts, TranslatorInit, TranslatorState};
 
 fn state_with(init: TranslatorInit) -> TranslatorState {
-    TranslatorState::new(Arc::new(nuo_view::tui_config::TuiConfig::default()), init)
+    TranslatorState::new(init)
 }
 
 fn state() -> TranslatorState {
@@ -25,7 +25,9 @@ fn state() -> TranslatorState {
 }
 
 fn facts_for(viewed_session_id: &'static str) -> TranslateFacts<'static> {
+    static DEFAULT: LazyLock<nuo_view::tui_config::TuiConfig> = LazyLock::new(Default::default);
     TranslateFacts {
+        tui_config: &DEFAULT,
         viewed_session_id,
         awaiting_oauth_add: false,
     }
@@ -171,8 +173,8 @@ fn the_oauth_add_flow_suppresses_the_duplicate_transcript_disclosure() {
     in_add_flow.handle(
         pending(),
         &TranslateFacts {
-            viewed_session_id: "t1",
             awaiting_oauth_add: true,
+            ..facts_for("t1")
         },
     );
     let out = in_add_flow.take_outbox();
@@ -266,4 +268,102 @@ fn a_thread_phase_update_is_projected_as_a_session_phase() {
             phase: ThreadPhase::Ready,
         } if thread == "t1"
     ));
+}
+
+#[test]
+fn background_hydration_cannot_replace_a_different_threads_display_catalog() {
+    let mut state = state();
+    let facts = facts_for("foreground");
+    for (id, verb) in [("foreground", "Inspect"), ("background", "Preview")] {
+        let snapshot = serde_json::from_value(serde_json::json!({
+            "thread_id": id,
+            "round_counter": 0,
+            "messages": [],
+            "provider": "demo",
+            "model": "demo",
+            "tool_display": {"custom": {"verb": verb, "category":"diff"}}
+        }))
+        .unwrap();
+        state.handle(AgentResponse::ThreadSnapshot(snapshot), &facts);
+    }
+    state.take_outbox();
+
+    for (id, expected) in [("foreground", "Inspect"), ("background", "Preview")] {
+        state.handle(
+            AgentResponse::Round {
+                thread_id: id.into(),
+                scope: RoundScope::Turn {
+                    context: nuo_protocol::TurnContext::new(1, 0, 100),
+                    event: RoundEvent::ToolCallStarted {
+                        id: "call".into(),
+                        name: "custom".into(),
+                    },
+                },
+            },
+            &facts,
+        );
+        let out = state.take_outbox();
+        assert!(out.iter().any(|m| matches!(
+            m,
+            AppMutation::Transcript {
+                edit: TranscriptEdit::ToolStepUpsert { message },
+                ..
+            } if message.tool_step_summary().as_deref() == Some(&format!("{expected} (receiving input)"))
+        )));
+    }
+}
+
+#[test]
+fn history_rebuild_uses_current_preferences_and_persisted_semantics() {
+    use nuo_protocol::{Message, Role, ToolCall, ToolOutput};
+    let mut state = state();
+    let call = ToolCall {
+        id: "call".into(),
+        name: "unknown".into(),
+        arguments: "{}".into(),
+    };
+    let output = ToolOutput::Patch {
+        path: "example.rs".into(),
+        op: nuo_protocol::PatchOp::Edit,
+        old: "a".into(),
+        new: "b".into(),
+        start_line: 1,
+        warnings: vec![],
+    };
+    let mut assistant = Message::new(Role::Assistant, "");
+    assistant.tool_calls = Some(vec![call.clone()]);
+    let mut result = Message::tool_result(&call, "[unknown result]:\nupdated");
+    result.ui_view = output.to_ui_view();
+    let mut config = nuo_view::tui_config::TuiConfig::default();
+    for expanded in [true, false] {
+        config.default_expanded.insert("diff".into(), expanded);
+        state.handle(
+            AgentResponse::ConversationReplaced {
+                previous_id: "thread".into(),
+                thread_id: "thread".into(),
+                messages: vec![assistant.clone(), result.clone()],
+                commands: vec![],
+                round_interrupts: vec![],
+            },
+            &TranslateFacts {
+                tui_config: &config,
+                ..facts_for("thread")
+            },
+        );
+        let out = state.take_outbox();
+        let step = out
+            .iter()
+            .find_map(|m| match m {
+                AppMutation::Transcript {
+                    edit: TranscriptEdit::ReplaceAll { messages },
+                    ..
+                } => messages.first(),
+                _ => None,
+            })
+            .expect("restored step");
+        assert_eq!(step.tool_step_expanded(), Some(expanded));
+        let mut diffs = Vec::new();
+        step.visit_diffs(|path, _, old, new| diffs.push(format!("{path} {old} {new}")));
+        assert_eq!(diffs, ["example.rs a b"]);
+    }
 }

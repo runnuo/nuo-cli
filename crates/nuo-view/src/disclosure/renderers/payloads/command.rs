@@ -5,8 +5,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::disclosure::renderers::base::{RenderCtx, nonempty_wrapped};
 use crate::disclosure::renderers::payloads::summary::draw_blank_rows;
 use crate::model::layout::{
-    BlockRegion, COMMAND_INVOCATION_BLOCK_IDX, COMMAND_OUTPUT_BLOCK_IDX, TOOL_FOLD_BLOCK_IDX,
-    TOOL_FOLD_COPY_BLOCK_IDX,
+    BlockRegion, COMMAND_INVOCATION_BLOCK_IDX, TOOL_FOLD_BLOCK_IDX, TOOL_FOLD_COPY_BLOCK_IDX,
 };
 use crate::model::selection::SelectionState;
 use crate::text_layout::{
@@ -17,6 +16,14 @@ use nuo_ui_primitives::Theme;
 use nuo_ui_primitives::design::{
     BASH_FOLD_INSET_COLS, BASH_FOLD_SIGNATURE_MIN_COLS, COPY_LOG_KEY, JOIN_CAUSE, VIEW_LOG_KEY,
 };
+
+fn cause_separator(theme: &Theme) -> &'static str {
+    if theme.glyphs.border_v == "|" {
+        " - "
+    } else {
+        JOIN_CAUSE
+    }
+}
 
 /// Resolve a shell step's `ShellTermination` into a themed footer
 /// `(text, style)`, or `None` for a healthy `Exited` run (which carries no
@@ -43,7 +50,7 @@ pub(crate) fn termination_footer(
     let err_style = Style::default().bg(bg).fg(theme.err());
     // `state — cause` via the shared join token, so the separator/spacing can
     // never drift from `docs/reference/tui/visual-language.md`.
-    let cause = |state: &str, why: &str| format!("{state}{JOIN_CAUSE}{why}");
+    let cause = |state: &str, why: &str| format!("{state}{}{why}", cause_separator(theme));
     match term {
         T::Exited => None,
         T::IdleBlocked => Some((cause("terminated", "idle timeout"), warn_style)),
@@ -104,7 +111,7 @@ pub(crate) fn exit_code_explanation(code: i32) -> &'static str {
 /// still copies `cargo build` rather than `$ cargo build`, which a shell would
 /// refuse. Output rows are selectable by the same path.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_command_content(
+pub(super) fn draw_command_content(
     ctx: &mut RenderCtx<'_, '_>,
     mi: usize,
     block_idx: usize,
@@ -114,6 +121,7 @@ pub(crate) fn draw_command_content(
     indent: usize,
     inner_w: usize,
     revealed: bool,
+    mut embedded: Option<&mut super::SelectableText>,
 ) {
     let result_bg = ctx.theme.code_surface();
     let pad = Style::default().bg(result_bg);
@@ -145,7 +153,13 @@ pub(crate) fn draw_command_content(
     // derivation.
     let cmd_style = Style::default().bg(result_bg).fg(ctx.theme.fg());
     let prompt_wrap = inner_w.saturating_sub(PROMPT_COLS).max(1);
-    let mut byte_offset = 0usize;
+    let invocation_idx = if embedded.is_some() {
+        block_idx
+    } else {
+        COMMAND_INVOCATION_BLOCK_IDX
+    };
+    let invocation_selection = block_selection_range(selection, mi, invocation_idx);
+    let mut byte_offset = embedded.as_deref().map_or(0, |text| text.cursor);
     for (line_idx, row) in crate::tools::shell_output::invocation_lines(command)
         .iter()
         .enumerate()
@@ -155,13 +169,16 @@ pub(crate) fn draw_command_content(
         } else {
             PromptColumn::Held
         };
+        if let Some(text) = embedded.as_deref_mut() {
+            text.push(row);
+        }
         byte_offset = body.emit(
             ctx,
             mi,
-            COMMAND_INVOCATION_BLOCK_IDX,
+            invocation_idx,
             prompt_wrap,
             pad,
-            sel_range,
+            invocation_selection,
             row,
             cmd_style,
             prompt,
@@ -170,18 +187,24 @@ pub(crate) fn draw_command_content(
     }
 
     let wrap_w = inner_w.max(1);
-    let mut byte_offset = 0usize;
+    let mut byte_offset = embedded.as_deref().map_or(0, |text| text.cursor);
     if !view.rows.is_empty() {
         // Revealing is a *viewport* choice, never a data choice: the whole log
         // is in `view.rows` either way.
-        let fold = if revealed { None } else { view.fold() };
+        let fold = if let Some(text) = embedded.as_deref_mut() {
+            for row in &view.rows {
+                text.push(row);
+            }
+            None
+        } else if revealed {
+            None
+        } else {
+            view.fold()
+        };
         byte_offset = emit_command_output(
             ctx,
             mi,
-            // The output body is block 1: the model stores the invocation as
-            // block 0 and the rows as block 1, so a region registered here
-            // indexes the string a selection will slice.
-            COMMAND_OUTPUT_BLOCK_IDX,
+            block_idx,
             &body,
             wrap_w,
             pad,
@@ -201,7 +224,10 @@ pub(crate) fn draw_command_content(
         let expl = exit_code_explanation(code);
         let m = format!("exit {} ({})", code, expl);
         let footer_marker_style = Style::default().bg(result_bg).fg(ctx.theme.warn());
-        let _ = body.emit(
+        if let Some(text) = embedded.as_deref_mut() {
+            text.push(&m);
+        }
+        byte_offset = body.emit(
             ctx,
             mi,
             block_idx,
@@ -232,6 +258,10 @@ pub(crate) fn draw_command_content(
         });
 
     if let Some((text, style)) = governance_entry {
+        let text = nuo_protocol::normalize_carriage_returns(&text);
+        if let Some(copy) = embedded {
+            copy.push(&text);
+        }
         let _ = body.emit(
             ctx,
             mi,
@@ -598,13 +628,16 @@ fn emit_fold_block(
     // diagnosis becomes unreachable behind a bare count. The signature rides on
     // the fact row — never the verb row — so it never competes with the keys.
     if let Some(signature) = first_salient_signature(hidden_rows) {
+        let separator = cause_separator(ctx.theme);
         let budget = ctx
             .full_width
             .saturating_sub(used)
-            .saturating_sub(JOIN_CAUSE.width());
-        if let Some(shown) = fold_signature_for_budget(&signature, budget) {
-            used += JOIN_CAUSE.width() + shown.width();
-            stats_row.push(Span::styled(JOIN_CAUSE, gutter_style));
+            .saturating_sub(separator.width());
+        if let Some(shown) =
+            fold_signature_for_budget(&signature, budget, ctx.theme.glyphs.ellipsis)
+        {
+            used += separator.width() + shown.width();
+            stats_row.push(Span::styled(separator, gutter_style));
             stats_row.push(Span::styled(shown, fill.fg(ctx.theme.warn())));
         }
     }
@@ -809,28 +842,31 @@ const FOLD_VERB_CLAUSES: [VerbClause; 2] = [
 /// Working in tokens rather than columns is the whole point: `unicode-width` can
 /// tell us where a glyph ends but not where an identifier ends, and only the
 /// latter is safe to cut.
-pub(crate) fn fold_signature_for_budget(signature: &str, budget: usize) -> Option<String> {
+pub(crate) fn fold_signature_for_budget(
+    signature: &str,
+    budget: usize,
+    marker: &str,
+) -> Option<String> {
     if budget < BASH_FOLD_SIGNATURE_MIN_COLS {
         return None;
     }
     if signature.width() <= budget {
         return Some(signature.to_string());
     }
-    let marker = '…';
     let mut tokens = signature.split_whitespace();
-    // One column is reserved for the marker on every truncated rendering.
+    // Reserve the profile-specific marker width before fitting whole tokens.
     let mut shown = tokens.next()?.to_string();
-    if shown.width() + 1 > budget {
+    if shown.width() + marker.width() > budget {
         return None;
     }
     for token in tokens {
-        if shown.width() + 1 + token.width() + 1 > budget {
+        if shown.width() + 1 + token.width() + marker.width() > budget {
             break;
         }
         shown.push(' ');
         shown.push_str(token);
     }
-    shown.push(marker);
+    shown.push_str(marker);
     Some(shown)
 }
 
@@ -844,61 +880,4 @@ pub(crate) fn first_salient_signature(hidden_rows: &[String]) -> Option<String> 
         .into_iter()
         .next()
         .map(|(_, signature)| signature)
-}
-
-/// Emit a (possibly multi-line) bash body section at `indent`, wrapping to
-/// `wrap_w`, all rows in `style`, anchoring selection byte ranges at
-/// `*byte_offset` (advanced past the section).
-///
-/// Used by the renderers whose body is a plain text run rather than a derived
-/// output view (tool errors, patch warnings). Command bodies go through
-/// [`CommandBodyCtx`], which also owns the prompt row; both share the same
-/// flush, unmarked row shape.
-///
-/// `text` is painted verbatim — it is the string the block model stores, so
-/// resolving a `\r` or expanding a `\t` here would register offsets into a
-/// different string than a selection slices. Both callers pass a
-/// model-facing message or file content, which is what a reader wants to copy,
-/// not a terminal stream: the control-byte repair belongs to
-/// [`ShellOutput::derive`](crate::tools::shell_output::ShellOutput::derive),
-/// where an actual captured stream is turned into rows.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_command_lines(
-    ctx: &mut RenderCtx<'_, '_>,
-    mi: usize,
-    block_idx: usize,
-    indent: usize,
-    wrap_w: usize,
-    pad: Style,
-    sel_range: Option<(usize, Option<usize>)>,
-    text: &str,
-    style: Style,
-    mut byte_offset: usize,
-) -> usize {
-    let text = text.trim_end_matches(&['\r', '\n'][..]);
-    for logical_line in text.split('\n') {
-        let wrapped = nonempty_wrapped(wrap_text(logical_line, wrap_w));
-        for wl in &wrapped {
-            let block_wl = WrappedLine {
-                text: wl.text.clone(),
-                start_byte: byte_offset + wl.start_byte,
-                end_byte: byte_offset + wl.end_byte,
-            };
-            let mut line = line_spans(
-                "",
-                pad,
-                &wl.text,
-                line_selection(sel_range, &block_wl),
-                style,
-                ctx.theme.selected(),
-            );
-            line.spans.insert(0, Span::styled(" ".repeat(indent), pad));
-            let used = indent + wl.text.width();
-            line.spans
-                .push(Span::styled(padded_tail(ctx.full_width, used), pad));
-            ctx.paint_text_row(line, mi, block_idx, &block_wl, indent as u16, &[]);
-        }
-        byte_offset += logical_line.len() + 1;
-    }
-    byte_offset
 }

@@ -303,9 +303,9 @@ async fn config_view_components_toggle_and_persistence() {
             .expect("row must exist in the Components panel")
     };
     let reasoning_row = index_of(&|row| row == ComponentRowId::Reasoning);
-    let command_row = index_of(&|row| matches!(row, ComponentRowId::Tool(c) if c.id == "command"));
+    let command_row = index_of(&|row| matches!(row, ComponentRowId::Tool(c) if c.id == "terminal"));
     let diff_row = index_of(&|row| matches!(row, ComponentRowId::Tool(c) if c.id == "diff"));
-    let search_row = index_of(&|row| matches!(row, ComponentRowId::Tool(c) if c.id == "search"));
+    let search_row = index_of(&|row| matches!(row, ComponentRowId::Tool(c) if c.id == "list"));
     let auto_scroll_row = index_of(&|row| row == ComponentRowId::AutoScroll);
 
     app.surfaces.config_detail_index = reasoning_row;
@@ -326,69 +326,29 @@ async fn config_view_components_toggle_and_persistence() {
     ));
     assert!(app.viewport.reasoning_default_expanded);
 
-    // The command component is collapsed by default, so activating expands it — and
-    // the choice must land on every shell spelling, not just the canonical one.
-    app.surfaces.config_detail_index = command_row;
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "execute_command"
-    ));
-    crate::shell::event_loop::actions::dispatch_action_for_test(
-        &mut app,
-        &runtime,
-        crate::shell::input::InputAction::ConfigActivate,
-        "s1",
-    )
-    .await;
-    assert!(nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "execute_command"
-    ));
-
-    // The Diffs row covers edit_text and write_file together.
-    app.surfaces.config_detail_index = diff_row;
-    assert!(nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "edit_text"
-    ));
-    crate::shell::event_loop::actions::dispatch_action_for_test(
-        &mut app,
-        &runtime,
-        crate::shell::input::InputAction::ConfigActivate,
-        "s1",
-    )
-    .await;
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "edit_text"
-    ));
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "write_file"
-    ));
-
-    // An untouched row keeps its declared default — toggling one component
-    // must never move another.
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "search_text"
-    ));
-    app.surfaces.config_detail_index = search_row;
-    crate::shell::event_loop::actions::dispatch_action_for_test(
-        &mut app,
-        &runtime,
-        crate::shell::input::InputAction::ConfigActivate,
-        "s1",
-    )
-    .await;
-    assert!(nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "search_text"
-    ));
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &app.session.tui_config,
-        "edit_text"
-    ));
+    // Cycle each setting independently, including an explicit false for
+    // the normally expanded Diff result. The third activation restores Auto.
+    for (row, key, times) in [
+        (command_row, "terminal", 1),
+        (diff_row, "diff", 2),
+        (search_row, "list", 3),
+    ] {
+        assert!(!app.session.tui_config.default_expanded.contains_key(key));
+        app.surfaces.config_detail_index = row;
+        for step in 0..times {
+            crate::shell::event_loop::actions::dispatch_action_for_test(
+                &mut app,
+                &runtime,
+                crate::shell::input::InputAction::ConfigActivate,
+                "s1",
+            )
+            .await;
+            assert_eq!(
+                app.session.tui_config.default_expanded.get(key).copied(),
+                [Some(true), Some(false), None][step]
+            );
+        }
+    }
 
     app.surfaces.config_detail_index = auto_scroll_row;
     assert!(!app.viewport.expand_auto_scroll);
@@ -405,20 +365,51 @@ async fn config_view_components_toggle_and_persistence() {
     // Verify config file on disk has the persisted settings
     let loaded = crate::shell::config::load_tui_config();
     assert!(nuo_view::tui_config::reasoning_default_expanded(&loaded));
-    assert!(nuo_view::tui_config::tool_default_expanded(
-        &loaded,
-        "execute_command"
-    ));
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &loaded, "bash"
-    ));
-    assert!(!nuo_view::tui_config::tool_default_expanded(
-        &loaded,
-        "edit_text"
-    ));
-    assert!(nuo_view::tui_config::tool_default_expanded(
-        &loaded,
-        "search_text"
-    ));
+    assert_eq!(loaded.default_expanded.get("terminal"), Some(&true));
+    assert_eq!(loaded.default_expanded.get("diff"), Some(&false));
+    assert!(!loaded.default_expanded.contains_key("list"));
     assert!(loaded.expand_auto_scroll);
+}
+
+#[tokio::test]
+async fn applying_a_theme_is_local_even_when_connected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _sandbox = nuo_host::paths::TestDirsGuard::install(nuo_host::paths::Dirs {
+        config_dir: tmp.path().join("config"),
+        data_dir: tmp.path().join("data"),
+        state_dir: tmp.path().join("state"),
+        cache_dir: tmp.path().join("cache"),
+        runtime_dir: None,
+    });
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    app.switch_scene(crate::shell::surfaces::SceneKind::Settings);
+    app.surfaces.config_category = 0;
+    app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Detail;
+    // A theme can disappear from disk while the gallery is open.
+    // Applying the visible selection must not silently select another row.
+    app.surfaces.theme_files = vec![nuo_ui_primitives::ThemeFile {
+        id: "session-theme".into(),
+        name: "Session theme".into(),
+        ..Default::default()
+    }];
+    app.surfaces.config_detail_index =
+        Theme::color_scheme_index_from("session-theme", &app.surfaces.theme_files);
+    app.surfaces.profile.charset_standard = graticule::CharsetStandard::Ascii;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    app.link.tx = tx;
+    crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &crate::shell::event_loop::UiRuntime::minimal_for_test(),
+        crate::shell::input::InputAction::ConfigActivate,
+        "s1",
+    )
+    .await;
+    let local = crate::shell::config::load_tui_config();
+    assert_eq!(local.color_scheme, app.surfaces.color_scheme);
+    assert_eq!(local.color_scheme, "session-theme");
+    assert_eq!(app.surfaces.theme.glyphs.border_v, "|");
+    assert!(matches!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
 }

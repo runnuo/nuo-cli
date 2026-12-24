@@ -1731,6 +1731,7 @@ fn draw_scene(
                     focus: app.surfaces.config_focus,
                     color_scheme: &app.surfaces.color_scheme,
                     custom_color_scheme: &app.surfaces.custom_color_scheme,
+                    cli_plugins: &app.surfaces.cli_plugins,
                     plugin_configs: &app.surfaces.plugin_configs,
                     workspace: &app.threads.current_workspace,
                     theme_files: &app.surfaces.theme_files,

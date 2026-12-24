@@ -144,8 +144,7 @@ pub(crate) fn handle_config_activate(app: &mut App) {
         crate::shell::overlays::ConfigFocus::Categories => {
             app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Detail;
             if page.is_appearance() {
-                app.surfaces.config_detail_index =
-                    crate::shell::config::color_scheme_index(&app.surfaces.color_scheme);
+                app.surfaces.config_detail_index = app.color_scheme_index();
             } else {
                 app.surfaces.config_detail_index = 0;
             }
@@ -153,21 +152,12 @@ pub(crate) fn handle_config_activate(app: &mut App) {
         crate::shell::overlays::ConfigFocus::Detail => match &page.id {
             nuo_view::views::SettingsCategoryId::Appearance => {
                 if app.surfaces.profile.supports_color_themes() {
-                    let schemes = crate::shell::config::available_color_schemes();
-                    let sel_idx = app.surfaces.config_detail_index % schemes.len().max(1);
-                    if let Some(scheme) = schemes.get(sel_idx) {
-                        let name = &scheme.id;
-                        app.surfaces.color_scheme = name.to_string();
-                        app.surfaces.theme = crate::shell::config::resolve_theme_with_profile(
-                            name.as_ref(),
-                            &app.surfaces.custom_color_scheme,
-                            &app.surfaces.profile,
-                        );
-                        app.send_intent(AgentRequest::UpdateTuiColorScheme {
-                            name: app.surfaces.color_scheme.clone(),
-                            custom: serde_json::to_value(&app.surfaces.custom_color_scheme)
-                                .unwrap_or_default(),
-                        });
+                    let schemes = nuo_ui_primitives::Theme::available_color_schemes_from(
+                        &app.surfaces.theme_files,
+                    );
+                    if let Some(scheme) = schemes.get(app.surfaces.config_detail_index) {
+                        app.surfaces.color_scheme = scheme.id.to_string();
+                        app.apply_color_scheme();
                         app.save_tui_config();
                     }
                 }
@@ -194,14 +184,9 @@ pub(crate) fn handle_config_activate(app: &mut App) {
                         app.save_tui_config();
                     }
                     Some(ComponentRowId::Tool(component)) => {
-                        let next = !nuo_view::tui_config::tool_default_expanded(
-                            &app.session.tui_config,
-                            component.primary_name(),
-                        );
-                        nuo_view::tui_config::set_component_default_expanded(
+                        nuo_view::tui_config::cycle_component_disclosure(
                             &mut app.session.tui_config,
                             component,
-                            next,
                         );
                         app.save_tui_config();
                     }

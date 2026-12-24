@@ -1,6 +1,48 @@
 //! Tests for the transcript document model and markdown parser.
 use super::*;
 
+/// Fixture for metadata that normally arrives with a thread snapshot.
+fn catalog() -> crate::tools::ToolDisplayCatalog {
+    use nuo_ui_view::ToolDisplaySpec;
+    std::collections::BTreeMap::from([
+        (
+            "spawn_agent".into(),
+            ToolDisplaySpec {
+                category: Some("subagent".into()),
+                summary_template: Some("{description}".into()),
+                has_inline_body: false,
+                ..Default::default()
+            },
+        ),
+        (
+            "execute_command".into(),
+            ToolDisplaySpec {
+                category: Some("terminal".into()),
+                summary_template: Some("Run {command}".into()),
+                ..Default::default()
+            },
+        ),
+        (
+            "search_text".into(),
+            ToolDisplaySpec {
+                category: Some("list".into()),
+                summary_template: Some("Search {query}".into()),
+                ..Default::default()
+            },
+        ),
+        (
+            "edit_text".into(),
+            ToolDisplaySpec {
+                category: Some("diff".into()),
+                summary_template: Some("Edit {path}".into()),
+                verb: Some("Edit text".into()),
+                ..Default::default()
+            },
+        ),
+    ])
+    .into()
+}
+
 /// An empty disclosure policy: no `[tui.default_expanded]` overrides, so a tool
 /// step folds according to its declared component default alone. Every
 /// `push_subagent_event` call threads it, because the subagent folding path
@@ -363,9 +405,8 @@ fn table_normalizes_ragged_body_rows_to_header_width() {
 #[test]
 fn tool_step_collapses_and_restores_full_semantic_detail() {
     let mut message = TranscriptMessage::tool_step("call_1", "read", r#"{"path":"README.md"}"#);
-    // Collapsed running: human-readable summary only — no tool name.
-    assert!(message.raw.contains("Read README.md"));
-    assert!(!message.raw.contains("read"));
+    // A call without metadata shows the tool name and a useful argument.
+    assert!(message.raw.contains("read README.md"));
 
     assert!(message.finish_tool_step(
         "call_1",
@@ -374,7 +415,7 @@ fn tool_step_collapses_and_restores_full_semantic_detail() {
         1234
     ));
     // Collapsed completed: summary + duration suffix.
-    assert!(message.raw.contains("Read README.md"));
+    assert!(message.raw.contains("read README.md"));
     assert!(message.raw.contains("1.2s"));
     message.set_tool_step_expanded(true);
 
@@ -389,7 +430,8 @@ fn subagent_task_is_detected_and_addressable() {
         "call_42",
         "spawn_agent",
         r#"{"description":"explore src","prompt":"..."}"#,
-    );
+    )
+    .with_tool_catalog(&catalog());
     assert!(task.is_subagent_task());
     assert_eq!(task.tool_step_call_id(), Some("call_42"));
     assert_eq!(task.subagent_children().map(|c| c.len()), Some(0));
@@ -410,7 +452,8 @@ fn subagent_started_event_labels_step_by_role() {
         "call_7",
         "spawn_agent",
         r#"{"description":"write the plan","prompt":"..."}"#,
-    );
+    )
+    .with_tool_catalog(&catalog());
     assert_eq!(task.subagent_description(), "write the plan");
     assert_eq!(task.subagent_role(), None);
     assert!(task.push_subagent_event(
@@ -433,7 +476,8 @@ fn subagent_status_reflects_children_and_completion() {
         "call_9",
         "spawn_agent",
         r#"{"description":"d","prompt":"p"}"#,
-    );
+    )
+    .with_tool_catalog(&catalog());
 
     // No children yet, still running — the peek row opens with the
     // generic `running` state until the subagent reports more.
@@ -536,7 +580,8 @@ fn subagent_failed_status_reports_failure() {
 #[test]
 fn subagent_peek_reports_awaiting_approval_while_parked() {
     let mut task =
-        TranscriptMessage::tool_step("c", "spawn_agent", r#"{"description":"d","prompt":"p"}"#);
+        TranscriptMessage::tool_step("c", "spawn_agent", r#"{"description":"d","prompt":"p"}"#)
+            .with_tool_catalog(&catalog());
     task.push_subagent_event(
         &SubagentEvent::ToolCall {
             id: "i".into(),
@@ -1398,7 +1443,7 @@ fn announced_tool_step_advances_to_dispatch_and_tracks_input_bytes() {
     // Dispatch is the same id carrying the completed arguments; the reducer
     // advances the row instead of inserting a second one.
     let dispatch = TranscriptMessage::tool_step("call_9", "edit_text", "{}");
-    assert!(step.merge_tool_step(&dispatch));
+    assert!(step.merge_tool_step(&dispatch.with_tool_catalog(&catalog())));
     assert_eq!(step.tool_step_call_id(), Some("call_9"));
     assert!(!step.is_pending_tool_step());
     let summary = step.tool_step_summary().expect("summary");
@@ -1439,7 +1484,8 @@ fn duplicate_announcement_is_idempotent() {
 fn a_duplicate_announcement_after_dispatch_cannot_regress_the_step() {
     // [INV-TOOL-ID-03]: the lifecycle is monotone. A delayed duplicate of the
     // announcement must not pull a dispatched row back to Ingesting.
-    let mut step = TranscriptMessage::tool_step("call_1", "edit_text", r#"{"path":"a.rs"}"#);
+    let mut step = TranscriptMessage::tool_step("call_1", "edit_text", r#"{"path":"a.rs"}"#)
+        .with_tool_catalog(&catalog());
     assert_eq!(step.tool_step_status(), Some(ToolStepStatus::Executing));
     let late = TranscriptMessage::tool_step_announced("call_1", "edit_text");
     assert!(!step.merge_tool_step(&late));
@@ -1468,7 +1514,8 @@ fn progress_after_dispatch_cannot_rewrite_the_arguments() {
     // [INV-STREAM-TOOL-01] / a partial argument stream is never the
     // call's arguments, and a dispatched row's arguments are complete. A late
     // or replayed progress tick must be a no-op.
-    let mut step = TranscriptMessage::tool_step("c1", "edit_text", r#"{"path":"src/a.rs"}"#);
+    let mut step = TranscriptMessage::tool_step("c1", "edit_text", r#"{"path":"src/a.rs"}"#)
+        .with_tool_catalog(&catalog());
     assert!(!step.set_tool_streaming_arguments(r#"{"path":"src"#.to_string()));
     assert!(!step.set_tool_input_bytes(12));
     assert_eq!(step.tool_step_status(), Some(ToolStepStatus::Executing));
@@ -1481,7 +1528,8 @@ fn progress_after_dispatch_cannot_rewrite_the_arguments() {
 
 #[test]
 fn announced_tool_step_advances_with_arguments_and_updates_summary() {
-    let mut step = TranscriptMessage::tool_step_announced("call_1", "edit_text");
+    let mut step =
+        TranscriptMessage::tool_step_announced("call_1", "edit_text").with_tool_catalog(&catalog());
     assert_eq!(
         step.tool_step_summary().expect("summary"),
         "Edit text (receiving input)"
@@ -1492,11 +1540,11 @@ fn announced_tool_step_advances_with_arguments_and_updates_summary() {
         "edit_text",
         r#"{"path":"src/lib.rs","old_string":"foo","new_string":"bar"}"#,
     );
-    assert!(step.merge_tool_step(&dispatch));
+    assert!(step.merge_tool_step(&dispatch.with_tool_catalog(&catalog())));
     assert_eq!(step.tool_step_call_id(), Some("call_1"));
     assert_eq!(
         step.tool_step_summary().expect("summary"),
-        "Edit src/lib.rs +1 -1 (applying)"
+        "Edit src/lib.rs (applying)"
     );
 
     // When step finishes, duration suffix is added to the real summary
@@ -1515,18 +1563,20 @@ fn announced_tool_step_advances_with_arguments_and_updates_summary() {
     ));
     assert_eq!(
         step.tool_step_summary().expect("summary"),
-        "Edit src/lib.rs +1 -1 (5ms)"
+        "edit_text — src/lib.rs (edited) (5ms)"
     );
 }
 
 #[test]
 fn announced_command_and_find_steps_advance_with_arguments() {
-    let mut cmd_step = TranscriptMessage::tool_step_announced("c1", "execute_command");
-    assert!(cmd_step.merge_tool_step(&TranscriptMessage::tool_step(
-        "c1",
-        "execute_command",
-        r#"{"command":"git status"}"#
-    )));
+    let mut cmd_step = TranscriptMessage::tool_step_announced("c1", "execute_command")
+        .with_tool_catalog(&catalog());
+    assert!(
+        cmd_step.merge_tool_step(
+            &TranscriptMessage::tool_step("c1", "execute_command", r#"{"command":"git status"}"#)
+                .with_tool_catalog(&catalog())
+        )
+    );
     assert_eq!(
         cmd_step.tool_step_summary().expect("summary"),
         "Run git status (running)"
@@ -1540,7 +1590,7 @@ fn announced_command_and_find_steps_advance_with_arguments() {
     )));
     assert_eq!(
         find_step.tool_step_summary().expect("summary"),
-        "Find *.rs in . (executing)"
+        "find_files . (executing)"
     );
 
     let mut find_in_path = TranscriptMessage::tool_step_announced("c3", "find_files");
@@ -1551,7 +1601,7 @@ fn announced_command_and_find_steps_advance_with_arguments() {
     )));
     assert_eq!(
         find_in_path.tool_step_summary().expect("summary"),
-        "Find *.rs in src (executing)"
+        "find_files src (executing)"
     );
 }
 
@@ -1560,7 +1610,8 @@ fn adr0046_streaming_projection_and_bifurcated_lifecycle() {
     use crate::model::document::ToolExecutionPhase;
 
     // 1. Announce the step (Ingesting phase)
-    let mut step = TranscriptMessage::tool_step_announced("call_edit_1", "edit_text");
+    let mut step = TranscriptMessage::tool_step_announced("call_edit_1", "edit_text")
+        .with_tool_catalog(&catalog());
     assert_eq!(
         step.tool_execution_phase(),
         Some(ToolExecutionPhase::Ingesting { bytes: None })
@@ -1588,11 +1639,12 @@ fn adr0046_streaming_projection_and_bifurcated_lifecycle() {
     // 3. Arguments complete and tool is dispatched (Ingesting -> Executing)
     let complete_args =
         r#"{"path":"src/model/auth.rs","old_string":"let x = 1;","new_string":"let x = 2;"}"#;
-    assert!(step.merge_tool_step(&TranscriptMessage::tool_step(
-        "call_edit_1",
-        "edit_text",
-        complete_args
-    )));
+    assert!(
+        step.merge_tool_step(
+            &TranscriptMessage::tool_step("call_edit_1", "edit_text", complete_args)
+                .with_tool_catalog(&catalog())
+        )
+    );
     match step.tool_execution_phase() {
         Some(ToolExecutionPhase::Executing { .. }) => {}
         other => panic!("expected Executing phase, got: {other:?}"),
@@ -1601,7 +1653,7 @@ fn adr0046_streaming_projection_and_bifurcated_lifecycle() {
     let (line, suffix) = step
         .tool_step_semantic_summary(None)
         .expect("semantic summary");
-    assert_eq!(line.to_plain_text(), "Edit src/model/auth.rs +1 -1");
+    assert_eq!(line.to_plain_text(), "Edit src/model/auth.rs");
     assert_eq!(suffix.as_deref(), Some(" (applying)"));
 
     // 4. Tool finishes execution (Terminal phase)
@@ -1625,7 +1677,10 @@ fn adr0046_streaming_projection_and_bifurcated_lifecycle() {
     let (line, suffix) = step
         .tool_step_semantic_summary(None)
         .expect("semantic summary");
-    assert_eq!(line.to_plain_text(), "Edit src/model/auth.rs +1 -1");
+    assert_eq!(
+        line.to_plain_text(),
+        "edit_text — src/model/auth.rs (edited)"
+    );
     assert_eq!(suffix.as_deref(), Some(" (120ms)"));
 }
 
@@ -1749,7 +1804,8 @@ fn subagent_reasoning_honours_the_configured_default_expansion() {
 #[test]
 fn nested_subagent_tool_steps_follow_the_lifecycle_default() {
     let mut task =
-        TranscriptMessage::tool_step("c", "spawn_agent", r#"{"description":"d","prompt":"p"}"#);
+        TranscriptMessage::tool_step("c", "spawn_agent", r#"{"description":"d","prompt":"p"}"#)
+            .with_tool_catalog(&catalog());
     // `edit_text` declares expanded-by-default, so a healthy result opens.
     task.push_subagent_event(
         &SubagentEvent::ToolCall {
@@ -1813,4 +1869,65 @@ fn nested_subagent_tool_steps_follow_the_lifecycle_default() {
         Some(false),
         "a healthy declared-collapsed child stays folded"
     );
+}
+
+#[test]
+fn malformed_views_cannot_drive_disclosure_or_diff_navigation() {
+    use nuo_protocol::{PatchOp, ToolOutput};
+    use nuo_ui_view::{UiNode, UiView};
+    let root = UiNode::column(
+        "container",
+        vec![
+            UiNode::Diff {
+                id: "record".into(),
+                path: "stale".into(),
+                op: PatchOp::Edit,
+                old: "before".into(),
+                new: "after".into(),
+                start_line: 1,
+                warnings: vec![],
+            },
+            UiNode::Unknown,
+        ],
+    );
+    let view = UiView::new(root, "safe fallback")
+        .with_summary("untrusted summary")
+        .with_default_expanded(true);
+    let mut row = TranscriptMessage::tool_step("id", "custom", "{}");
+    row.finish_tool_step("id", "observed", ToolOutput::view("observed", view), 0);
+    row.apply_tool_disclosure(&no_overrides());
+    assert_eq!(row.tool_step_expanded(), Some(false));
+    assert!(!row.tool_step_summary().unwrap().contains("untrusted"));
+    row.visit_diffs(|_, _, _, _| panic!("invalid view exposed a partial diff"));
+    let MessageKind::ToolStep {
+        structured: Some(out),
+        output: Some(output),
+        ..
+    } = row.kind
+    else {
+        panic!("no result")
+    };
+    assert_eq!(output, "observed");
+    assert_eq!(out.to_ui_view().unwrap().fallback, "safe fallback");
+}
+
+#[test]
+fn pin_survives_a_change_of_semantic_category() {
+    let mut row = TranscriptMessage::tool_step("id", "custom", "{}");
+    row.pin_tool_step_expanded(false);
+    row.finish_tool_step(
+        "id",
+        "done",
+        nuo_protocol::ToolOutput::Patch {
+            path: "a.rs".into(),
+            op: nuo_protocol::PatchOp::Edit,
+            old: "a".into(),
+            new: "b".into(),
+            start_line: 1,
+            warnings: vec![],
+        },
+        1,
+    );
+    row.apply_tool_disclosure(&no_overrides());
+    assert_eq!(row.tool_step_expanded(), Some(false));
 }

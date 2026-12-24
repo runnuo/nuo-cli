@@ -765,6 +765,9 @@ pub fn parse_key(spec: &str) -> Option<Key> {
 /// (minus the remapped commands), so the two never double-fire.
 #[derive(Debug, Clone, Default)]
 pub struct GlobalOverrides {
+    // Additional local navigation shortcuts. They never replace the primary
+    // shortcut shown by the palette, help and footer.
+    plugin_aliases: HashMap<Key, CommandId>,
     assigned: HashMap<Key, CommandId>,
     remapped: HashSet<CommandId>,
     /// Configuration diagnostics collected while building the table. The app
@@ -774,6 +777,10 @@ pub struct GlobalOverrides {
 }
 
 impl GlobalOverrides {
+    pub(super) fn add_plugin_aliases(&mut self, aliases: Vec<(Key, CommandId)>) {
+        self.plugin_aliases.extend(aliases);
+    }
+
     /// Build from a `[keybindings]` table (`command-id → chord spec`).
     /// Unknown command ids and unparseable chords are skipped; `Esc`/Back and
     /// `Shift-Tab`/SwitchFocus are deliberately not remappable (the universal escape
@@ -828,7 +835,7 @@ impl GlobalOverrides {
 
     /// Whether any global chord is remapped.
     pub fn is_empty(&self) -> bool {
-        self.assigned.is_empty()
+        self.assigned.is_empty() && self.plugin_aliases.is_empty()
     }
 
     /// Configuration diagnostics collected by [`GlobalOverrides::from_config`].
@@ -875,7 +882,11 @@ pub fn resolve_global_command_with(
     key: Key,
     overrides: &GlobalOverrides,
 ) -> Option<ResolvedCommand> {
-    if let Some(cmd) = overrides.assigned.get(&key) {
+    if let Some(cmd) = overrides
+        .assigned
+        .get(&key)
+        .or_else(|| overrides.plugin_aliases.get(&key))
+    {
         return Some(ResolvedCommand { id: *cmd, key });
     }
     canonical_global_key(key)

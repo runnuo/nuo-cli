@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "host": "cli",
+  "id": "console",
+  "renderers": {
+    "glyphs": "ascii",
+    "wordmark": " _ __  _   _  ___\n| '_ \\| | | |/ _ \\\n| | | | |_| | (_) |\n|_| |_|\\__,_|\\___/"
+  },
+  "behavior": {
+    "shortcuts": [
+      { "key": "f6", "action": "settings" },
+      { "key": "f7", "action": "notices" }
+    ]
+  }
+}

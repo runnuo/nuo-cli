@@ -12,8 +12,6 @@
 //! keeping the interaction vocabulary free of layering cycles and unit-testable
 //! in isolation.
 
-use nuo_view::disclosure_config::{DisclosureSource, tool_step_expanded};
-use nuo_view::model::document::ToolStepStatus;
 use nuo_view::model::layout::{
     COMMAND_RESULT_BLOCK_IDX, COMPACTED_CARD_BLOCK_IDX, InteractiveTarget, NOTICE_BLOCK_IDX,
     REASONING_BLOCK_IDX, SemanticCursor, TOOL_STEP_BLOCK_IDX,
@@ -69,46 +67,6 @@ pub fn summary_at(cursor: &SemanticCursor) -> Option<(usize, StepKind)> {
     Some((cursor.message_idx, kind))
 }
 
-// Lifecycle-aware default disclosure
-//
-// A step's default disclosure is a pure function of (kind, lifecycle) — NOT
-// set once at creation. Tool steps stay collapsed while running (no result
-// yet) and expand on completion; failures force-expand so the error is
-// visible. Reasoning traces do not auto-expand (their default disclosure is
-// driven by `[tui.default_expanded] thinking`, collapsed by default); a manual
-// user toggle pins the step (see `document::TranscriptMessage::pin_*`) and
-// opts out of further automatic changes.
-//
-// The rule itself lives in `nuo_view::disclosure_config::tool_step_expanded`,
-// next to the pure `DisclosureSource` port: one resolver serves the live
-// applier, the restore pass, and the subagent folding path. This function is
-// the shell's spelling of it, kept so call sites read in domain terms.
-
-/// Default disclosure for a tool step at its current lifecycle. The caller
-/// applies this through the system setter, which no-ops once the user has
-/// pinned the step.
-///
-/// - **Running** → the declared component default: there's no result yet, so a
-///   step whose output *is* the point opens, while an incidental one stays
-///   folded. (Live-streaming tools like `bash` still accumulate output via
-///   `push_tool_stream`; the user can expand manually to watch it.)
-/// - **Failed / Denied** → expanded: the error/denial message is the whole
-///   point and must be visible without an extra click.
-/// - **Cancelled** → collapsed: an aborted call reads as inert.
-/// - **Interrupted** → collapsed: a subagent preserved partial work, but the
-///   user stopped it deliberately; the summary line and the drill-in view
-///   surface the recovered findings.
-/// - **Ok** → the per-tool default (from the tool's `[tui.default_expanded]` entry
-///   or built-in component default): `edit_text` and `write_file`
-///   show their bodies; `execute_command`, `read` and the rest stay collapsed.
-pub fn default_tool_expanded(
-    status: ToolStepStatus,
-    name: &str,
-    config: &impl DisclosureSource,
-) -> bool {
-    tool_step_expanded(config, status, name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,13 +93,6 @@ mod tests {
     fn non_summary_is_none() {
         assert!(summary_at(&cursor(5, 0)).is_none());
         assert!(summary_at(&cursor(0, 0)).is_none());
-    }
-
-    fn config(defaults: &[(&str, bool)]) -> std::collections::HashMap<String, bool> {
-        defaults
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), *v))
-            .collect()
     }
 
     /// A click on a marked entry must classify as that entry, and the focus
@@ -178,61 +129,5 @@ mod tests {
     fn prose_regions_never_classify_as_entries() {
         assert!(summary_at(&cursor(0, 4)).is_none());
         assert!(summary_at(&cursor(12, 4)).is_none());
-    }
-
-    #[test]
-    fn tool_running_follows_declared_default_failures_expand() {
-        let cfg = config(&[]);
-        // Running steps follow the declared component default: a shell command
-        // or file read with no result yet stays collapsed; failures always force-expand.
-        assert!(!default_tool_expanded(
-            ToolStepStatus::Executing,
-            "execute_command",
-            &cfg
-        ));
-        assert!(!default_tool_expanded(
-            ToolStepStatus::Ingesting,
-            "read",
-            &cfg
-        ));
-        assert!(default_tool_expanded(
-            ToolStepStatus::Failed,
-            "search_text",
-            &cfg
-        ));
-        assert!(default_tool_expanded(
-            ToolStepStatus::Denied,
-            "execute_command",
-            &cfg
-        ));
-        assert!(!default_tool_expanded(
-            ToolStepStatus::Cancelled,
-            "execute_command",
-            &cfg
-        ));
-    }
-
-    #[test]
-    fn tool_ok_follows_declared_default() {
-        let cfg = config(&[("read", true)]);
-        assert!(default_tool_expanded(ToolStepStatus::Ok, "read", &cfg));
-        // An explicit config entry overrides the declared default, and the
-        // alias family follows the canonical name's choice.
-        assert!(default_tool_expanded(ToolStepStatus::Ok, "edit_text", &cfg));
-        assert!(default_tool_expanded(
-            ToolStepStatus::Ok,
-            "write_file",
-            &cfg
-        ));
-        assert!(!default_tool_expanded(
-            ToolStepStatus::Ok,
-            "execute_command",
-            &cfg
-        ));
-        assert!(!default_tool_expanded(
-            ToolStepStatus::Ok,
-            "search_text",
-            &cfg
-        ));
     }
 }

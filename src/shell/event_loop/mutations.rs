@@ -131,14 +131,13 @@ pub(crate) enum TranscriptEdit {
     },
     /// A tool step finished. Resolves by call id and applies the
     /// lifecycle-aware default disclosure; `fallback` is the synthesized
-    /// finished step when no in-flight call matched (history-restored turn).
+    /// row when no in-flight call matched (history-restored turn).
     ToolResult {
         id: String,
-        name: String,
         output: String,
         structured: nuo_protocol::ToolOutput,
         duration_ms: u64,
-        fallback: Option<TranscriptMessage>,
+        fallback: TranscriptMessage,
     },
     /// An in-flight call was aborted; flip it (and nested subagent children) to
     /// Cancelled. `fallback` is the synthesized minimal cancelled step.

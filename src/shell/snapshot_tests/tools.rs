@@ -8,10 +8,17 @@ use nuo_view::model::selection::SelectionState;
 
 #[test]
 fn read_expanded_renders_code_block() {
-    let m = tool_step(
+    let m = tool_step_structured(
         "read",
         r#"{"path":"src/lib.rs"}"#,
-        Some("fn main() {\n    let x = 1;\n}\n"),
+        nuo_protocol::ToolOutput::Code {
+            lang: Some("rs".into()),
+            text: "fn main() {\n    let x = 1;\n}\n".into(),
+            start_line: 1,
+            prefix: None,
+            suffix: None,
+            version: None,
+        },
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 40));
@@ -70,76 +77,20 @@ fn read_structured_code_hides_model_framing_and_numbers_from_offset() {
 }
 
 #[test]
-fn read_unstructured_strips_lines_framing_and_embedded_numbers() {
-    let raw = "\
-[Lines 1-120 of 205 from `docs/adr/0024-two-row-head-band-session-identity-and-scene-row.md`]
-   1 | ---
-   2 | id:\x20
-   3 | title: \"Two-Row Head Band\"
-   4 | status: accepted
-   5 | date: 2026-10-06
-   6 | scope: tui/nuo-tui
-   7 | superseded_by: null
-   8 | negative_knowledge: true
-   9 | ---
-  10 | ";
-    let m = tool_step(
-        "read",
-        r#"{"path":"docs/adr/0024-two-row-head-band-session-identity-and-scene-row.md","offset":1,"limit":120}"#,
-        Some(raw),
-        true,
-    );
-    let grid = render_grid(&m, 80, 40);
-    assert!(!grid.contains("[Lines"), "lines framing leaked:\n{grid}");
-    assert!(
-        !grid.contains("1 |"),
-        "redundant line number column leaked:\n{grid}"
-    );
-    assert!(
-        !grid.contains("2 |"),
-        "redundant line number column leaked:\n{grid}"
-    );
-    assert!(
-        grid.contains("1 ---"),
-        "first line not rendered with gutter 1:\n{grid}"
-    );
-    assert!(
-        grid.contains("2 id:"),
-        "second line not rendered with gutter 2:\n{grid}"
-    );
-    assert!(
-        grid.contains("9 ---"),
-        "ninth line not rendered with gutter 9:\n{grid}"
-    );
-}
-
-#[test]
-fn read_unstructured_with_offset_and_continuation_hint() {
-    let raw = "\
-[Lines 100-102 of 500 from `src/lib.rs`]
- 100 | fn a() {}
- 101 | fn b() {}
- 102 | fn c() {}
-[398 more lines — read with offset=103]";
-    let m = tool_step(
-        "read",
-        r#"{"path":"src/lib.rs","offset":100,"limit":3}"#,
-        Some(raw),
-        true,
-    );
-    let grid = render_grid(&m, 80, 40);
-    assert!(!grid.contains("[Lines"), "lines framing leaked:\n{grid}");
-    assert!(
-        !grid.contains("more lines"),
-        "continuation hint leaked:\n{grid}"
-    );
-    assert!(
-        !grid.contains("100 |"),
-        "redundant line column leaked:\n{grid}"
-    );
-    assert!(grid.contains("100 fn a() {}"), "line 100 missing:\n{grid}");
-    assert!(grid.contains("101 fn b() {}"), "line 101 missing:\n{grid}");
-    assert!(grid.contains("102 fn c() {}"), "line 102 missing:\n{grid}");
+fn raw_text_keeps_apparent_framing_and_line_numbers_for_any_tool() {
+    let raw = "[Lines 100-102 of 500 from `src/lib.rs`]\n 100 | fn a() {}\n 101 | fn b() {}\n 102 | fn c() {}\n[398 more lines — read with offset=103]";
+    for name in ["read", "other:extension"] {
+        let m = tool_step(
+            name,
+            r#"{"path":"src/lib.rs","offset":100,"limit":3}"#,
+            Some(raw),
+            true,
+        );
+        let grid = render_grid(&m, 80, 40);
+        for line in raw.lines() {
+            assert!(grid.contains(line), "missing {line:?} in {grid}");
+        }
+    }
 }
 
 #[test]
@@ -896,29 +847,32 @@ fn search_text_expanded_renders_grouped_matches() {
 
 #[test]
 fn search_web_expanded_renders_semantic_cards() {
-    let structured = nuo_protocol::ToolOutput::WebSearch {
-        query: "rust 1.85 release notes".into(),
-        provider: "DuckDuckGo".into(),
-        results: vec![
-            nuo_protocol::WebSearchHit {
-                title: "Rust 1.85.0 released | Rust Blog".into(),
-                url: "https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html".into(),
-                domain: "blog.rust-lang.org".into(),
-                snippet: "The Rust team is happy to announce a new version of Rust, 1.85.0. Rust 2024 edition is now stable!".into(),
-            },
-            nuo_protocol::WebSearchHit {
-                title: "What is new in Rust 1.85? - GitHub Discussions".into(),
-                url: "https://github.com/rust-lang/rust/discussions/134900".into(),
-                domain: "github.com".into(),
-                snippet: "A summary of major additions including async closures and standard library improvements.".into(),
-            },
-        ],
-        truncated: false,
-    };
+    let view = serde_json::from_value(serde_json::json!({
+        "summary": "2 results · DuckDuckGo",
+        "fallback": "Search results",
+        "root": {
+            "id": "results", "type": "list",
+            "caption": "Query: rust 1.85 release notes (DuckDuckGo)",
+            "items": [
+                {
+                    "label": "Rust 1.85.0 released | Rust Blog",
+                    "badge": "blog.rust-lang.org",
+                    "detail": "https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html\nThe Rust team is happy to announce a new version of Rust, 1.85.0. Rust 2024 edition is now stable!",
+                    "intent": {"kind": "open_url", "url": "https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html"}
+                },
+                {
+                    "label": "What is new in Rust 1.85? - GitHub Discussions",
+                    "badge": "github.com",
+                    "detail": "https://github.com/rust-lang/rust/discussions/134900\nA summary of major additions including async closures and standard library improvements.",
+                    "intent": {"kind": "open_url", "url": "https://github.com/rust-lang/rust/discussions/134900"}
+                }
+            ]
+        }
+    })).unwrap();
     let m = tool_step_structured(
         "search_web",
         r#"{"query":"rust 1.85 release notes"}"#,
-        structured,
+        nuo_protocol::ToolOutput::view("Search results", view),
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 20));
@@ -926,22 +880,63 @@ fn search_web_expanded_renders_semantic_cards() {
 
 #[test]
 fn read_url_expanded_renders_article_reader() {
-    let structured = nuo_protocol::ToolOutput::WebArticle {
-        url: "https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html".into(),
-        title: Some("Announcing Rust 1.85.0 and Rust 2024".into()),
-        domain: "blog.rust-lang.org".into(),
-        markdown: "# Announcing Rust 1.85.0 and Rust 2024\n\nThe Rust team is happy to announce a new version of Rust, 1.85.0.\n\n## Stabilized Features\n\n- Async closures (`async || { ... }`)\n- Naked functions\n\n```rust\nasync fn test() {}\n```".into(),
-        reader: "Jina".into(),
-        tokens: 1840,
-        truncated: false,
-    };
+    let url = "https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html";
+    let view = serde_json::from_value(serde_json::json!({
+        "summary": "Announcing Rust 1.85.0 and Rust 2024 (1840 tok)",
+        "fallback": "Rust 1.85.0",
+        "root": {
+            "id": "article", "type": "stack",
+            "children": [
+                {"id":"origin", "type":"badge", "tone":"warning", "label":"Untrusted external content"},
+                {"id":"source", "type":"list", "items":[{"label":url, "intent":{"kind":"open_url", "url":url}}]},
+                {"id":"meta", "type":"key_value", "items":[{"key":"Reader", "value":"Jina"}, {"key":"Tokens", "value":"1840"}]},
+                {"id":"body", "type":"markdown", "content":"# Announcing Rust 1.85.0 and Rust 2024\n\nThe Rust team is happy to announce a new version of Rust, 1.85.0.\n\n## Stabilized Features\n\n- Async closures (`async || { ... }`)\n- Naked functions\n\n```rust\nasync fn test() {}\n```"}
+            ]
+        }
+    })).unwrap();
     let m = tool_step_structured(
         "read_url",
         r#"{"url":"https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html"}"#,
-        structured,
+        nuo_protocol::ToolOutput::view("Rust 1.85.0", view),
         true,
     );
     insta::assert_snapshot!(render_grid(&m, 80, 20));
+}
+
+#[test]
+fn typed_web_results_preserve_content_and_source_across_replay() {
+    let url = "https://example.org/article";
+    for output in [
+        nuo_protocol::ToolOutput::WebArticle {
+            url: url.into(),
+            title: Some("Article".into()),
+            domain: "example.org".into(),
+            markdown: "Source content".into(),
+            reader: "Reader".into(),
+            tokens: 30,
+            truncated: false,
+        },
+        nuo_protocol::ToolOutput::WebSearch {
+            query: "example".into(),
+            provider: "Search".into(),
+            results: vec![nuo_protocol::WebSearchHit {
+                url: url.into(),
+                title: "Article".into(),
+                domain: "example.org".into(),
+                snippet: "Source content".into(),
+            }],
+            truncated: false,
+        },
+    ] {
+        let restored =
+            nuo_protocol::ToolOutput::view(output.to_text(), output.to_ui_view().unwrap());
+        let render =
+            |result| render_grid(&tool_step_structured("custom", "{}", result, true), 80, 20);
+        let live = render(output);
+        assert!(live.contains(url));
+        assert!(live.contains("Source content"));
+        assert_eq!(live, render(restored));
+    }
 }
 
 #[test]
@@ -1071,8 +1066,11 @@ fn find_files_expanded_groups_entries_under_directory_titles() {
     let grid = render_grid(&m, 80, 30);
 
     assert!(
-        !grid.contains("[3 entries]") && !grid.contains("3 entries"),
-        "count band must not be rendered: {grid}"
+        grid.lines()
+            .next()
+            .is_some_and(|row| row.contains("3 entries"))
+            && grid.matches("3 entries").count() == 1,
+        "the header alone owns the result count: {grid}"
     );
     assert!(grid.contains("docs/adr/"), "directory title band: {grid}");
     assert!(
@@ -1178,7 +1176,8 @@ fn failed_edit_renders_error_instead_of_intended_diff() {
     );
     let rendered = render_grid(&m, 80, 30);
 
-    assert!(rendered.contains("Error: old_string was not found"));
+    assert!(rendered.contains("old_string was not found"));
+    assert!(rendered.contains("failed"));
     assert!(rendered.contains("The file changed before the edit ran."));
     assert!(!rendered.contains("- let x = 1;"));
     assert!(!rendered.contains("+ let x = 2;"));
@@ -1202,7 +1201,7 @@ fn write_file_expanded_renders_diff_with_additions() {
     let rendered = render_grid(&m, 80, 20);
 
     assert!(rendered.contains("Warning: non-blocking syntax diagnostic: example warning"));
-    assert!(rendered.contains("Write src/lib.rs +3"));
+    assert!(rendered.contains("src/lib.rs (created)"));
     assert!(rendered.contains("+ pub fn hello() -> &'static str {"));
     assert!(rendered.contains("+     \"world\""));
     assert!(rendered.contains("+ }"));

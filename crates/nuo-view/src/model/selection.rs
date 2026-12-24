@@ -6,7 +6,6 @@
 
 use crate::model::document::{Block, TranscriptMessage};
 use crate::model::layout::{LayoutMap, SemanticCursor, TableCellSegment};
-use std::borrow::Cow;
 
 /// Re-exported grapheme-boundary primitives so the rest of the crate keeps the
 /// existing `crate::model::selection::…` import path. The implementations live in
@@ -32,28 +31,6 @@ fn table_cell_text(block: &Block, cell_idx: usize) -> String {
             .unwrap_or_default();
     }
     String::new()
-}
-
-/// Resolve the copyable text for a block. For `Block::Table` we prefer the
-/// last-rendered grid (which reflects viewport reshaping) and strip the
-/// box-drawing borders so the result is clean cell text; otherwise we use
-/// the block's own raw content (inline-markup ranges are applied later by the
-/// caller). Returns `(text, strip_borders)`. Callers must not pass
-/// `Block::Break`, which carries no text and is handled as structural rhythm.
-fn block_copy_text<'a>(
-    block: &'a Block,
-    message_idx: usize,
-    block_idx: usize,
-    table_grid: &dyn Fn(usize, usize) -> Option<&'a str>,
-) -> (Cow<'a, str>, bool) {
-    if let Block::Table { .. } = block {
-        if let Some(grid) = table_grid(message_idx, block_idx) {
-            return (Cow::Borrowed(grid), true);
-        }
-        // Fall back to the width-independent grid stored on the block.
-        return (Cow::Borrowed(block.raw_text()), true);
-    }
-    (Cow::Borrowed(block.raw_text()), false)
 }
 
 /// Strip box-drawing borders/padding from a rendered-table slice so only the
@@ -216,14 +193,14 @@ impl SelectionState {
 /// Extract the selected text from the document model.
 ///
 /// This returns the *original* text data, ignoring any terminal line wrapping.
-/// `table_grid` resolves the last-rendered grid for a `Block::Table` so cell
-/// selection returns the actually-displayed text with borders stripped.
+/// `rendered_block` resolves table grids and tool views whose selectable
+/// text differs from the stored document. Their offsets index that text.
 /// `cell_info` provides context when the selection is a `Range` bounded
 /// inside a table cell (free substring selection within `│` fences).
 pub fn get_selected_text<'a>(
     state: &SelectionState,
     messages: &'a [TranscriptMessage],
-    table_grid: &dyn Fn(usize, usize) -> Option<&'a str>,
+    rendered_block: &dyn Fn(usize, usize) -> Option<&'a str>,
     cell_info: Option<&CellDragInfo>,
 ) -> Option<String> {
     match state {
@@ -250,7 +227,7 @@ pub fn get_selected_text<'a>(
             // `[label](url)` into the clipboard.
             let start = SemanticCursor::new(*message_idx, *block_idx, 0);
             let end = SemanticCursor::new(*message_idx, *block_idx, usize::MAX);
-            extract_within_message(*message_idx, msg, &start, &end, table_grid)
+            extract_within_message(*message_idx, msg, &start, &end, rendered_block)
         }
         SelectionState::Range { .. } => {
             let (start, end) = state.active_normalized_range()?;
@@ -263,7 +240,7 @@ pub fn get_selected_text<'a>(
                 }
                 // Selection within a single message.
                 let msg = messages.get(start.message_idx)?;
-                extract_within_message(start.message_idx, msg, &start, &end, table_grid)
+                extract_within_message(start.message_idx, msg, &start, &end, rendered_block)
             } else {
                 // Selection spans multiple messages. Every message — including
                 // the interior ones — is extracted through the block model, so
@@ -288,7 +265,7 @@ pub fn get_selected_text<'a>(
                             SemanticCursor::new(mi, last_block, usize::MAX),
                         )
                     };
-                    if let Some(s) = extract_within_message(mi, msg, &lo, &hi, table_grid)
+                    if let Some(s) = extract_within_message(mi, msg, &lo, &hi, rendered_block)
                         && !s.is_empty()
                     {
                         if !result.is_empty() {
@@ -313,7 +290,7 @@ fn extract_within_message<'a>(
     msg: &'a TranscriptMessage,
     start: &SemanticCursor,
     end: &SemanticCursor,
-    table_grid: &dyn Fn(usize, usize) -> Option<&'a str>,
+    rendered_block: &dyn Fn(usize, usize) -> Option<&'a str>,
 ) -> Option<String> {
     let mut result = String::new();
 
@@ -331,15 +308,16 @@ fn extract_within_message<'a>(
             pending_blank = true;
             continue;
         }
-        let (text, strip) = block_copy_text(block, message_idx, bi, table_grid);
+        let displayed = rendered_block(message_idx, bi);
+        let text = displayed.unwrap_or_else(|| block.raw_text());
 
         let byte_start = if bi == start.block_idx {
-            floor_grapheme_boundary(&text, start.byte_offset)
+            floor_grapheme_boundary(text, start.byte_offset)
         } else {
             0
         };
         let byte_end = if bi == end.block_idx {
-            inclusive_grapheme_end(&text, end.byte_offset)
+            inclusive_grapheme_end(text, end.byte_offset)
         } else {
             text.len()
         };
@@ -349,10 +327,12 @@ fn extract_within_message<'a>(
                 result.push_str(if pending_blank { "\n\n" } else { "\n" });
             }
             pending_blank = false;
-            if strip {
+            if matches!(block, Block::Table { .. }) {
                 let slice = &text[byte_start..byte_end];
                 result.push_str(&strip_table_borders(slice));
-            } else if let Some(inline) = block.inline() {
+            } else if displayed.is_none()
+                && let Some(inline) = block.inline()
+            {
                 let hidden = crate::text_layout::block_hidden_ranges(
                     &inline.content,
                     &inline.code_ranges,

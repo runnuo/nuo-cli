@@ -2,18 +2,20 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 40)"
 ---
-- Search "foo" in src (0ms)
+- search_text src — 3 matches (0ms)
+  Pattern: foo
   src/a.rs
-  10  let foo = 1;
-  22  foo();
+    10:let foo = 1;
+    22:foo();
   src/b.rs
-   5  foo,
+    5:foo,
 
 backgrounds:
-A=#070808  B=#1C1E1C  C=#111312  .=reset
+A=#070808  B=#111312  C=#1C1E1C  .=reset
 0: A80
 1: B80
 2: C80
-3: C80
+3: B80
 4: B80
 5: C80
+6: B80

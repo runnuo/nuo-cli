@@ -446,7 +446,7 @@ fn parse_status(args: &[String], mut json: bool) -> Result<Mode, String> {
 fn removed_command_error(cmd: &str) -> Option<String> {
     Some(match cmd {
         "server" => "use 'nuo status' for diagnostics; server lifecycle belongs to your service supervisor".into(),
-        "plugin" => "use 'nuo-server plugin --help' for plugin administration".into(),
+        "plugin" => "use 'nuo-server plugin --help' for server plugins. Install CLI plugins in the nuo-cli configuration directory under plugins/".into(),
         "service" => "server lifecycle belongs to your service supervisor (for example systemctl --user ...)".into(),
         "run" => "'run' was removed in favor of '--headless'.\n\n tip: use 'nuo --headless <prompt>' or 'nuo -p <prompt>'".into(),
         "config" => "'config' CLI commands were removed.\n\n tip: configuration is declarative in config.toml or managed interactively via /settings in TUI. Run 'nuo status' for environment overview.".into(),

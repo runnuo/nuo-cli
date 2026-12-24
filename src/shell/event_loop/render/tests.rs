@@ -346,10 +346,16 @@ fn subagent_scene_projects_focused_subagent_description_as_tab_title() {
     app.open_tab(ClientTab::thread("t-fg", Some("Parent Thread")));
     app.activate_thread_workspace("t-fg");
 
-    let subagent_msg = nuo_view::model::document::TranscriptMessage::tool_step(
+    let mut subagent_msg = nuo_view::model::document::TranscriptMessage::tool_step(
         "call-sub-1",
         "spawn_agent",
         r#"{"description":"Audit SQL indexes","role":"reviewer"}"#,
+    );
+    subagent_msg.push_subagent_event(
+        &nuo_protocol::SubagentEvent::Started {
+            profile: "reviewer".into(),
+        },
+        &nuo_view::tui_config::TuiConfig::default(),
     );
     app.threads.fg_mut().messages.push(subagent_msg);
     app.threads

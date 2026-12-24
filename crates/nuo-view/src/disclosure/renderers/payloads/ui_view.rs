@@ -1,29 +1,29 @@
-//! Universal, tool-agnostic [`UiView`] renderer for `nuo-view` (TUI, [ADR-0021]).
+//! Universal, tool-agnostic [`UiView`](nuo_ui_view::UiView) renderer for `nuo-view` (TUI, [ADR-0021]).
 //!
-//! Renders any pure-data [`UiView`] emitted by a Tool Plugin onto `graticule_canvas`
+//! Renders any pure-data [`UiView`](nuo_ui_view::UiView) emitted by a Tool Plugin onto `graticule_canvas`
 //! without per-tool hardcoding. Supports syntax-highlighted `Code` blocks,
 //! mouse text selection via [`SelectionState`], and forward-compatible
-//! degradation to [`UiView::fallback`] for unknown node variants.
+//! degradation to [`UiView::fallback`](nuo_ui_view::UiView::fallback) for unknown node variants.
+
+mod list;
 
 use graticule_canvas::{Color, Line, Modifier, Span, Style};
+use nuo_protocol::ToolOutput;
 use nuo_ui_primitives::Theme;
 use nuo_ui_primitives::syntax::Language;
-use nuo_ui_view::{
-    PatchOp, StackDirection, UiIntent, UiKeyValue, UiListItem, UiNode, UiTone, UiTreeNode, UiView,
-};
+use nuo_ui_view::{PatchOp, StackDirection, UiKeyValue, UiNode, UiTone, UiTreeNode};
 use unicode_width::UnicodeWidthStr;
 
 use crate::disclosure::renderers::base::{RenderCtx, nonempty_wrapped};
 use crate::disclosure::renderers::payloads::{
-    draw_code_content, draw_command_content, draw_diff_content, emit_command_lines,
-    find_start_line_in_file,
+    SelectableText, draw_code_content, draw_command_content, draw_diff_content,
 };
 use crate::model::selection::SelectionState;
 use crate::text_layout::{
     WrappedLine, block_selection_range, line_selection, line_spans, padded_tail, wrap_text,
 };
 use crate::tools::DiffCache;
-use crate::tools::shell_output::ShellOutput;
+use crate::tools::shell_output::{ShellOutput, terminal_node_parts};
 
 fn tone_color(tone: UiTone, theme: &Theme) -> Color {
     match tone {
@@ -66,7 +66,9 @@ struct ViewDrawState<'a> {
     sel_range: Option<(usize, Option<usize>)>,
     diff_cache: &'a mut DiffCache,
     revealed: bool,
-    byte_cursor: usize,
+    text: SelectableText,
+    root_terminal: bool,
+    fallback_shown: bool,
 }
 
 impl<'a> ViewDrawState<'a> {
@@ -87,48 +89,78 @@ impl<'a> ViewDrawState<'a> {
             sel_range,
             diff_cache,
             revealed,
-            byte_cursor: 0,
+            text: SelectableText::default(),
+            root_terminal: false,
+            fallback_shown: false,
         }
     }
 }
 
-/// Render a declarative [`UiView`] into the expanded tool step body.
+/// Live typed events and persisted views enter the same renderer. Borrow
+/// explicit views directly so invalid trees need no recursive clone before
+/// validation. Never infer a payload's shape from arguments or raw output.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_ui_view_content(
+pub(crate) fn draw_tool_result(
     ctx: &mut RenderCtx<'_, '_>,
     mi: usize,
     message_id: u64,
-    block_idx: usize,
-    view: &UiView,
+    output: &str,
+    structured: Option<&ToolOutput>,
     diff_cache: &mut DiffCache,
     selection: &SelectionState,
     indent: usize,
     inner_w: usize,
     revealed: bool,
 ) {
-    if !view.is_valid() {
-        let fallback = nuo_ui_view::bounded_fallback(view, nuo_ui_view::UI_VIEW_DEGRADED_BYTES);
+    let projected;
+    let view = match structured {
+        Some(ToolOutput::View { view, .. }) => Some(view),
+        other => {
+            projected = other.and_then(ToolOutput::to_ui_view);
+            projected.as_ref()
+        }
+    };
+    let block_idx = crate::model::layout::TOOL_OUTPUT_BLOCK_IDX;
+    let mut state = ViewDrawState::new(mi, message_id, block_idx, selection, diff_cache, revealed);
+    let Some(view) = view else {
         emit_styled_text(
             ctx,
-            &mut ViewDrawState::new(mi, message_id, block_idx, selection, diff_cache, revealed),
-            fallback,
-            Style::default()
-                .bg(ctx.theme.code_surface())
-                .fg(ctx.theme.text),
+            &mut state,
+            output.trim_end_matches(['\r', '\n']),
+            Style::default().fg(ctx.theme.text),
             indent,
             inner_w.max(1),
         );
         return;
+    };
+    let regions_before = ctx.layout_map.regions().len();
+    if !crate::tools::supported_view(view) {
+        let fallback = nuo_ui_view::bounded_fallback(view, nuo_ui_view::UI_VIEW_DEGRADED_BYTES);
+        emit_styled_text(
+            ctx,
+            &mut state,
+            fallback,
+            Style::default().fg(ctx.theme.text),
+            indent,
+            inner_w.max(1),
+        );
+    } else {
+        // Only root terminals have the invocation and log blocks in the
+        // document. Nested terminals share the enclosing view's offsets.
+        state.root_terminal = matches!(view.root, UiNode::Terminal { .. });
+        render_node(
+            ctx,
+            &mut state,
+            &view.root,
+            &view.fallback,
+            indent,
+            inner_w.max(1),
+        );
     }
-    let mut state = ViewDrawState::new(mi, message_id, block_idx, selection, diff_cache, revealed);
-    render_node(
-        ctx,
-        &mut state,
-        &view.root,
-        &view.fallback,
-        indent,
-        inner_w.max(1),
-    );
+    if !state.root_terminal && ctx.layout_map.regions().len() > regions_before {
+        ctx.layout_map
+            .record_rendered_block(mi, block_idx, state.text.finish());
+    }
 }
 
 fn emit_styled_text(
@@ -146,7 +178,7 @@ fn emit_styled_text(
     let line_style = style.bg(bg);
 
     for raw_line in text.split('\n') {
-        let line_start = state.byte_cursor;
+        let line_start = state.text.push(raw_line);
         let wrapped = nonempty_wrapped(wrap_text(raw_line, w));
         for wl in wrapped {
             let abs_wl = WrappedLine {
@@ -168,7 +200,6 @@ fn emit_styled_text(
                 .push(Span::styled(padded_tail(ctx.full_width, used), pad));
             ctx.paint_text_row(line, state.mi, state.block_idx, &abs_wl, indent as u16, &[]);
         }
-        state.byte_cursor += raw_line.len() + 1;
     }
 }
 
@@ -296,7 +327,21 @@ fn render_node(
             emit_styled_text(ctx, state, content, style, indent, inner_w);
         }
         UiNode::Markdown { content, .. } => {
-            emit_styled_text(ctx, state, content, base, indent, inner_w);
+            let mut fenced = false;
+            for line in content.split('\n') {
+                let trimmed = line.trim_start();
+                let style = if trimmed.starts_with("```") {
+                    fenced = !fenced;
+                    muted
+                } else if !fenced && trimmed.starts_with('#') {
+                    base.fg(ctx.theme.heading()).add_modifier(Modifier::BOLD)
+                } else if !fenced && trimmed.starts_with('>') {
+                    muted
+                } else {
+                    base
+                };
+                emit_styled_text(ctx, state, line, style, indent, inner_w);
+            }
         }
         UiNode::Badge { label, tone, .. } => {
             let c = tone_color(*tone, ctx.theme);
@@ -325,6 +370,7 @@ fn render_node(
                 state.mi,
                 state.block_idx,
                 content,
+                state.text.push(content),
                 start_line.unwrap_or(1),
                 lang.as_deref(),
                 syntax_lang,
@@ -366,44 +412,22 @@ fn render_node(
                 inner_w,
             );
         }
-        UiNode::Terminal {
-            command,
-            lines,
-            exit,
-            termination,
-            truncated,
-            note,
-            ..
-        } => {
-            let synthetic = nuo_protocol::ToolOutput::Shell {
-                command: command.clone(),
-                stdout: String::new(),
-                stderr: String::new(),
-                lines: lines
-                    .iter()
-                    .map(|l| nuo_protocol::ShellLine {
-                        stream: l.stream,
-                        text: l.text.clone(),
-                    })
-                    .collect(),
-                exit: *exit,
-                truncated: *truncated,
-                truncated_note: note.clone(),
-                termination: *termination,
-                detached_job_id: None,
-            };
-            let shell_view = ShellOutput::derive(fallback, Some(&synthetic));
-            draw_command_content(
-                ctx,
-                state.mi,
-                state.block_idx,
-                &shell_view,
-                command,
-                state.selection,
-                indent,
-                inner_w,
-                state.revealed,
-            );
+        UiNode::Terminal { .. } => {
+            if let Some(parts) = terminal_node_parts(node) {
+                let shell_view = ShellOutput::from_terminal(&parts);
+                draw_command_content(
+                    ctx,
+                    state.mi,
+                    state.block_idx,
+                    &shell_view,
+                    parts.command,
+                    state.selection,
+                    indent,
+                    inner_w,
+                    state.revealed,
+                    (!state.root_terminal).then_some(&mut state.text),
+                );
+            }
         }
         UiNode::Table {
             columns,
@@ -450,7 +474,7 @@ fn render_node(
             truncated,
             ..
         } => {
-            render_list(
+            list::render_list(
                 ctx,
                 state,
                 items,
@@ -510,19 +534,7 @@ fn render_node(
                 emit_spans_row(ctx, spans, indent);
             }
         }
-        UiNode::Unknown => {
-            emit_styled_text(
-                ctx,
-                state,
-                "[unsupported view node — showing fallback]",
-                Style::default().bg(bg).fg(ctx.theme.warn()),
-                indent,
-                inner_w,
-            );
-            if !fallback.is_empty() {
-                emit_styled_text(ctx, state, fallback, base, indent, inner_w);
-            }
-        }
+        UiNode::Unknown => {} // Entire view was checked before dispatch.
     }
 }
 
@@ -534,7 +546,12 @@ fn render_key_values(
     inner_w: usize,
 ) {
     let bg = ctx.theme.code_surface();
-    let key_w = items.iter().map(|kv| kv.key.width()).max().unwrap_or(0);
+    let key_w = items
+        .iter()
+        .map(|kv| kv.key.width())
+        .max()
+        .unwrap_or(0)
+        .min(inner_w / 2);
     for item in items {
         let pad_spaces = " ".repeat(key_w.saturating_sub(item.key.width()));
         let line = format!("{}{pad_spaces} : {}", item.key, item.value);
@@ -558,40 +575,27 @@ fn render_diff(
     inner_w: usize,
 ) {
     let lang = Language::from_path(path);
-    let mut start = start_line;
-    if start == 0
-        && let Some(resolved) = find_start_line_in_file(path, ctx.workspace_root, old, new)
-    {
-        start = resolved;
-    }
+    // Paths describe the producer's workspace. A remote view cannot
+    // instruct this client to read a local file to guess an offset.
+    let start = if start_line.checked_add(old.len().max(new.len())).is_some() {
+        start_line.max(1)
+    } else {
+        1
+    };
     let hunks = state.diff_cache.patch(state.message_id, old, new, start);
     for warning in warnings {
         let text = format!("Warning: {warning}");
         let bg = ctx.theme.code_surface();
         let style = Style::default().bg(bg).fg(ctx.theme.warn());
-        let _ = emit_command_lines(
-            ctx,
-            state.mi,
-            state.block_idx,
-            indent,
-            inner_w.max(1),
-            Style::default().bg(bg),
-            state.sel_range,
-            &text,
-            style,
-            0,
-        );
+        emit_styled_text(ctx, state, &text, style, indent, inner_w);
     }
-    if hunks.is_empty() && !fallback.trim().is_empty() {
-        draw_code_content(
+    if hunks.is_empty() && !fallback.trim().is_empty() && !state.fallback_shown {
+        state.fallback_shown = true;
+        emit_styled_text(
             ctx,
-            state.mi,
-            state.block_idx,
+            state,
             fallback,
-            1,
-            None,
-            Language::Plain,
-            state.selection,
+            Style::default().fg(ctx.theme.text),
             indent,
             inner_w,
         );
@@ -641,15 +645,21 @@ fn render_table(
         }
     }
 
+    // A single long value must not multiply into a full-width padding
+    // allocation on every other row. Ragged rows omit absent trailing cells.
+    let ascii = ctx.theme.glyphs.border_v == "|";
+    let separator = if ascii { " | " } else { " │ " };
+    let cross = if ascii { "-+-" } else { "─┼─" };
+    let max_pad = inner_w / col_count;
     let format_row = |cells: &[String]| -> String {
-        (0..col_count)
+        (0..cells.len())
             .map(|i| {
                 let cell = cells.get(i).map(String::as_str).unwrap_or("");
-                let pad = " ".repeat(widths[i].saturating_sub(cell.width()));
+                let pad = " ".repeat(widths[i].min(max_pad).saturating_sub(cell.width()));
                 format!("{cell}{pad}")
             })
             .collect::<Vec<_>>()
-            .join(" │ ")
+            .join(separator)
     };
 
     if !columns.is_empty() {
@@ -663,9 +673,9 @@ fn render_table(
         );
         let rule = widths
             .iter()
-            .map(|w| "─".repeat((*w).max(1)))
+            .map(|w| ctx.theme.glyphs.border_h.repeat((*w).min(max_pad).max(1)))
             .collect::<Vec<_>>()
-            .join("─┼─");
+            .join(cross);
         emit_styled_text(ctx, state, &rule, muted, indent, inner_w);
     }
     for row in rows {
@@ -693,14 +703,18 @@ fn render_tree_nodes(
 ) {
     let bg = ctx.theme.code_surface();
     let pad = "  ".repeat(depth);
+    let ascii = ctx.theme.glyphs.border_v == "|";
+    let join = if ascii { " - " } else { " — " };
     for node in nodes {
         let marker = if node.children.is_empty() {
-            "•"
+            ctx.theme.glyphs.bullet
+        } else if ascii {
+            ">"
         } else {
             "▸"
         };
         let line = match &node.detail {
-            Some(d) if !d.is_empty() => format!("{pad}{marker} {} — {d}", node.label),
+            Some(d) if !d.is_empty() => format!("{pad}{marker} {}{join}{d}", node.label),
             _ => format!("{pad}{marker} {}", node.label),
         };
         let style = Style::default().bg(bg).fg(tone_color(node.tone, ctx.theme));
@@ -711,100 +725,36 @@ fn render_tree_nodes(
     }
 }
 
-fn render_list(
-    ctx: &mut RenderCtx<'_, '_>,
-    state: &mut ViewDrawState<'_>,
-    items: &[UiListItem],
-    caption: Option<&str>,
-    truncated: bool,
-    indent: usize,
-    inner_w: usize,
-) {
-    let bg = ctx.theme.code_surface();
-    let muted = Style::default().bg(bg).fg(ctx.theme.muted());
-    if let Some(cap) = caption {
-        emit_styled_text(ctx, state, cap, muted, indent, inner_w);
-    }
-    for item in items {
-        let prefix = match item.checked {
-            Some(true) => "[x] ",
-            Some(false) => "[ ] ",
-            None => "• ",
-        };
-        let badge = item
-            .badge
-            .as_deref()
-            .map(|b| format!("[{b}] "))
-            .unwrap_or_default();
-        let line = format!("{prefix}{badge}{}", item.label);
-        let style = Style::default().bg(bg).fg(tone_color(item.tone, ctx.theme));
-        emit_styled_text(ctx, state, &line, style, indent, inner_w);
-        if let Some(detail) = &item.detail
-            && !detail.is_empty()
-        {
-            emit_styled_text(
-                ctx,
-                state,
-                detail,
-                muted,
-                indent + 2,
-                inner_w.saturating_sub(2).max(1),
-            );
-        }
-        if let Some(intent) = &item.intent {
-            let hint = match intent {
-                UiIntent::OpenUrl { url } => {
-                    let already_shown = item.label.contains(url)
-                        || item.detail.as_deref().is_some_and(|d| d.contains(url));
-                    (!already_shown).then(|| format!("↗ {url}"))
-                }
-                UiIntent::OpenFile { path, line } => {
-                    let target = match line {
-                        Some(l) => format!("{path}:{l}"),
-                        None => path.clone(),
-                    };
-                    let already_shown = item.label.contains(&target)
-                        || item.detail.as_deref().is_some_and(|d| d.contains(&target));
-                    (!already_shown).then(|| format!("↗ {target}"))
-                }
-                UiIntent::Copy { .. } => None,
-            };
-            if let Some(hint) = hint {
-                emit_styled_text(
-                    ctx,
-                    state,
-                    &hint,
-                    muted,
-                    indent + 2,
-                    inner_w.saturating_sub(2).max(1),
-                );
-            }
-        }
-    }
-    if truncated {
-        emit_styled_text(
-            ctx,
-            state,
-            "[truncated]",
-            Style::default().bg(bg).fg(ctx.theme.warn()),
-            indent,
-            inner_w,
-        );
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use graticule_canvas::{CellGrid, Damage, Rect};
-    use nuo_ui_view::{ShellStream, UiTab, UiTerminalLine};
+    use nuo_ui_view::{ShellStream, UiIntent, UiListItem, UiTab, UiTerminalLine, UiView};
 
     fn render_to_lines_and_regions(view: &UiView, width: u16, height: u16) -> (Vec<String>, usize) {
+        let (lines, layout) = render_result(
+            &nuo_protocol::ToolOutput::View {
+                text: "model-only".into(),
+                view: view.clone(),
+                failed: false,
+            },
+            width,
+            height,
+            &Theme::default(),
+        );
+        (lines, layout.regions().len())
+    }
+
+    pub(in crate::disclosure::renderers::payloads) fn render_result(
+        result: &nuo_protocol::ToolOutput,
+        width: u16,
+        height: u16,
+        theme: &Theme,
+    ) -> (Vec<String>, crate::model::layout::LayoutMap) {
         let area = Rect::new(0, 0, width, height);
         let mut grid = CellGrid::new(width, height);
         let mut damage = Damage::new(height);
         let mut frame = graticule_canvas::Frame::new(&mut grid, &mut damage);
-        let theme = Theme::default();
         let mut layout_map = crate::model::layout::LayoutMap::default();
         let mut skip_rows = 0usize;
         let mut y = 0u16;
@@ -816,7 +766,7 @@ mod tests {
             &mut frame,
             area,
             width as usize,
-            &theme,
+            theme,
             &mut layout_map,
             &mut skip_rows,
             &mut y,
@@ -825,12 +775,12 @@ mod tests {
             &time_format,
         );
         let mut diff_cache = DiffCache::default();
-        draw_ui_view_content(
+        crate::disclosure::renderers::payloads::draw_tool_result(
             &mut ctx,
             0,
             0,
-            1,
-            view,
+            &result.to_text(),
+            Some(result),
             &mut diff_cache,
             &selection,
             2,
@@ -846,7 +796,7 @@ mod tests {
                     .to_string()
             })
             .collect();
-        (lines, layout_map.regions().len())
+        (lines, layout_map)
     }
 
     #[test]
@@ -886,7 +836,200 @@ mod tests {
     }
 
     #[test]
-    fn tui_renders_table_code_diff_terminal_tree_list_with_selection_regions_and_fallback() {
+    fn glyph_profile_changes_decorations_only() {
+        let view = UiView::new(
+            UiNode::column(
+                "root",
+                vec![
+                    UiNode::table(
+                        "t",
+                        vec!["X".into(), "Y".into()],
+                        vec![vec!["1".into(), "2".into()]],
+                    ),
+                    UiNode::Tree {
+                        id: "tree".into(),
+                        nodes: vec![
+                            UiTreeNode::new("a", "src")
+                                .with_detail("folder")
+                                .with_children(vec![UiTreeNode::new("b", "lib.rs")]),
+                        ],
+                        caption: None,
+                        truncated: false,
+                    },
+                    UiNode::list(
+                        "list",
+                        vec![UiListItem::new("file").with_intent(UiIntent::OpenFile {
+                            path: "src/lib.rs".into(),
+                            line: Some(4),
+                        })],
+                    ),
+                    UiNode::text("user", "café"),
+                ],
+            ),
+            "fallback",
+        );
+        let result = nuo_protocol::ToolOutput::View {
+            text: String::new(),
+            view,
+            failed: false,
+        };
+        for (glyphs, fragments) in [
+            (
+                graticule_canvas::ASCII_GLYPHS,
+                [
+                    "X | Y",
+                    "-+-",
+                    "> src - folder",
+                    "* lib.rs",
+                    "-> src/lib.rs:4",
+                ],
+            ),
+            (
+                graticule_canvas::UNICODE_GLYPHS,
+                [
+                    "X │ Y",
+                    "─┼─",
+                    "▸ src — folder",
+                    "• lib.rs",
+                    "→ src/lib.rs:4",
+                ],
+            ),
+        ] {
+            let theme = Theme {
+                glyphs,
+                ..Default::default()
+            };
+            let joined = render_result(&result, 80, 40, &theme).0.join("\n");
+            assert!(joined.contains("café"));
+            if glyphs == graticule_canvas::ASCII_GLYPHS {
+                assert!(joined.replace("café", "").is_ascii(), "{joined}");
+            }
+            for fragment in fragments {
+                assert!(joined.contains(fragment), "{joined}");
+            }
+        }
+    }
+
+    #[test]
+    fn url_intent_only_links_the_visible_web_address() {
+        let url = "https://example.org/doc";
+        let result = nuo_protocol::ToolOutput::View {
+            text: String::new(),
+            failed: false,
+            view: UiView::new(
+                UiNode::list(
+                    "test",
+                    vec![
+                        UiListItem::new("external")
+                            .with_detail(format!("{url}\nnotes"))
+                            .with_intent(UiIntent::OpenUrl { url: url.into() }),
+                        UiListItem::new("local").with_intent(UiIntent::OpenUrl {
+                            url: "file:///tmp/local".into(),
+                        }),
+                    ],
+                ),
+                "fallback",
+            ),
+        };
+        let (lines, layout) = render_result(&result, 80, 40, &Theme::default());
+        assert_eq!(lines.join("\n").matches(url).count(), 1);
+        assert_eq!(layout.link_at(4, 1).unwrap().url, url);
+        for row in [0, 2, 3, 4] {
+            assert!(layout.link_at(4, row).is_none());
+        }
+        assert!(layout.link_at(3, 1).is_none());
+        assert!(layout.link_at(4 + url.len() as u16, 1).is_none());
+    }
+
+    #[test]
+    fn url_as_label_renders_once_and_stays_clickable() {
+        let url = "https://example.org/doc";
+        let result = nuo_protocol::ToolOutput::view(
+            "model text",
+            UiView::new(
+                UiNode::list(
+                    "source",
+                    vec![UiListItem::new(url).with_intent(UiIntent::OpenUrl { url: url.into() })],
+                ),
+                "fallback",
+            ),
+        );
+        let (lines, layout) = render_result(&result, 80, 20, &Theme::default());
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].trim(), url);
+        assert_eq!(layout.link_at(2, 0).unwrap().url, url);
+    }
+
+    #[test]
+    fn unknown_node_in_a_tab_degrades_the_whole_view_before_exposing_links() {
+        let url = "https://example.org/doc";
+        let result = nuo_protocol::ToolOutput::view(
+            "model text",
+            UiView::new(
+                UiNode::column(
+                    "body",
+                    vec![
+                        UiNode::list(
+                            "links",
+                            vec![
+                                UiListItem::new(url)
+                                    .with_intent(UiIntent::OpenUrl { url: url.into() }),
+                            ],
+                        ),
+                        UiNode::Tabs {
+                            id: "tabs".into(),
+                            tabs: vec![
+                                UiTab {
+                                    id: "visible".into(),
+                                    title: "Known".into(),
+                                    content: UiNode::text("text", "private"),
+                                },
+                                UiTab {
+                                    id: "future".into(),
+                                    title: "Other".into(),
+                                    content: UiNode::Unknown,
+                                },
+                            ],
+                        },
+                    ],
+                ),
+                "plain",
+            ),
+        );
+        let (lines, layout) = render_result(&result, 80, 20, &Theme::default());
+        assert_eq!(lines.join("").trim(), "plain");
+        assert!(layout.link_at(2, 0).is_none());
+        assert_eq!(layout.rendered_block(0, 1), Some("plain"));
+    }
+
+    #[test]
+    fn terminal_requires_a_supported_schema_and_only_root_logs_fold() {
+        let log = UiNode::Terminal {
+            id: "term".into(),
+            command: "echo test".into(),
+            lines: (0..300)
+                .map(|i| UiTerminalLine {
+                    stream: ShellStream::Out,
+                    text: format!("log {i}"),
+                })
+                .collect(),
+            exit: Some(0),
+            termination: Default::default(),
+            truncated: false,
+            note: None,
+        };
+        let composite = UiView::new(UiNode::column("root", vec![log.clone()]), "fallback");
+        let (lines, _) = render_to_lines_and_regions(&composite, 80, 340);
+        assert!(lines.join("\n").contains("log 150"));
+        let mut future = UiView::new(log, "fallback");
+        future.version += 1;
+        assert!(crate::tools::shell_output::terminal_parts(&future).is_none());
+        let (lines, _) = render_to_lines_and_regions(&future, 80, 10);
+        assert_eq!(lines.join("").trim(), "fallback");
+    }
+
+    #[test]
+    fn tui_renders_composite_views_with_selection_regions() {
         let view = UiView::new(
             UiNode::column(
                 "root",
@@ -927,7 +1070,6 @@ mod tests {
                             content: UiNode::text("tx", "inside tab"),
                         }],
                     },
-                    UiNode::Unknown,
                 ],
             ),
             "fallback body",
@@ -944,7 +1086,7 @@ mod tests {
         assert!(joined.contains("lib.rs"));
         assert!(joined.contains("[x] item"));
         assert!(joined.contains("[Tab1]"));
-        assert!(joined.contains("fallback body"));
+        assert!(!joined.contains("fallback body"));
         assert!(
             region_count > 5,
             "UiView rows must register selectable BlockRegions, got {region_count}"

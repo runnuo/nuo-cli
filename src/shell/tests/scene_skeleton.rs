@@ -237,6 +237,7 @@ fn the_settings_view_shares_the_terminal_top_edge_skeleton() {
                 focus: ConfigFocus::Categories,
                 color_scheme: "zen",
                 custom_color_scheme: &custom,
+                cli_plugins: &[],
                 plugin_configs: &[],
                 workspace: "",
                 theme_files: &[],

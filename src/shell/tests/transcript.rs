@@ -308,18 +308,12 @@ fn command_row_layout_classifies_by_result_shape() {
 #[test]
 fn tool_activity_is_semantic_and_loop_progress_is_preserved() {
     use nuo_view::phase::{Phase, ToolVerb};
+    assert_eq!(ToolVerb::from_category(Some("search")), ToolVerb::Searching);
     assert_eq!(
-        event_loop::tool_verb_for("search_text"),
-        ToolVerb::Searching
-    );
-    assert_eq!(
-        Phase::Tool(event_loop::tool_verb_for("edit_text")).label(),
+        Phase::Tool(ToolVerb::from_category(Some("diff"))).label(),
         "making edits"
     );
-    assert_eq!(
-        event_loop::tool_verb_for("mcp__github__search"),
-        ToolVerb::Mcp
-    );
+    assert_eq!(ToolVerb::from_category(Some("mcp")), ToolVerb::Mcp);
     let running = Phase::Tool(ToolVerb::Running);
     assert_eq!(
         display_status(LoopStatus::Running, Some(&running)),
@@ -1420,4 +1414,40 @@ fn transcript_search_finds_and_steps_through_matches() {
     assert_eq!(app.threads.search.current, 1);
     app.close_transcript_search();
     assert!(!app.threads.search.active);
+}
+
+#[test]
+fn repeated_results_keep_the_first_authoritative_view_and_disclosure() {
+    use crate::shell::event_loop::apply::apply_transcript_for;
+    use crate::shell::event_loop::mutations::TranscriptEdit;
+    use nuo_protocol::ToolOutput;
+    let mut app = new_app_for_relay_tests();
+    app.session
+        .tui_config
+        .default_expanded
+        .insert("diff".into(), false);
+    for path in ["original", "duplicate"] {
+        let edit = TranscriptEdit::ToolResult {
+            id: "call".into(),
+            output: "ok".into(),
+            structured: ToolOutput::Patch {
+                path: path.into(),
+                op: nuo_protocol::PatchOp::Edit,
+                old: "a".into(),
+                new: "b".into(),
+                start_line: 1,
+                warnings: vec![],
+            },
+            duration_ms: 10,
+            fallback: TranscriptMessage::tool_step("call", "custom", "{}"),
+        };
+        assert_eq!(
+            apply_transcript_for(&mut app, None, edit),
+            path == "original"
+        );
+    }
+    assert_eq!(app.threads.messages.len(), 1);
+    let step = &app.threads.messages[0];
+    assert_eq!(step.tool_step_expanded(), Some(false));
+    assert!(step.tool_step_summary().unwrap().contains("original"));
 }

@@ -179,21 +179,6 @@ pub(crate) fn draw_blank_rows(ctx: &mut RenderCtx<'_, '_>, style: Style, rows: u
     }
 }
 
-/// Render text content as a code block with a line-number gutter on
-/// `code_surface`. Used for `read` / `edit_text` results and as the
-/// fallback for unrecognized tools. The gutter starts at column `indent`
-/// so the code aligns with the rest of the step body.
-///
-/// When `language` is `Some`, a subtle language tag is drawn on its own dim
-/// line above the gutter — matching the markdown `Block::Code` band, so a
-/// code block reads identically whether it sits in assistant prose or inside
-/// an expanded tool step (the block-level design contract).
-///
-/// `start_line` is the 1-based file line of the first row of `content`
-/// (carried by `ToolOutput::Code::start_line`). `0` means "unknown" — the
-/// renderer then numbers the slice 1, 2, 3… The gutter width is derived from
-/// the *highest* displayed line number (not the line *count*) so an offset
-/// snippet like 100..104 still gets a 3-wide column instead of overflowing.
 /// Draw a wrapped, selectable title band for a path heading, registering one
 /// region per wrapped line anchored at `abs_start` in the raw tool output. A
 /// title owns its own tier (the full inner width), not the gutter column the
@@ -216,7 +201,7 @@ pub(crate) fn draw_title_band(
         let block_wl = WrappedLine {
             text: wl.text.clone(),
             start_byte: abs_start + wl.start_byte,
-            end_byte: abs_start + text.len(),
+            end_byte: abs_start + wl.end_byte,
         };
         let mut line = line_spans(
             &" ".repeat(indent),
@@ -230,13 +215,5 @@ pub(crate) fn draw_title_band(
         line.spans
             .push(Span::styled(padded_tail(ctx.full_width, used), pad));
         ctx.paint_text_row(line, mi, block_idx, &block_wl, indent as u16, &[]);
-    }
-}
-
-pub(crate) fn plural(count: usize, one: &str, many: &str) -> String {
-    if count == 1 {
-        one.to_string()
-    } else {
-        many.to_string()
     }
 }

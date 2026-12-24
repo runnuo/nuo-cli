@@ -2,7 +2,7 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 40)"
 ---
-- Run cargo test (failed 0ms)
+- cargo test — exit 1 · 4 lines (failed 0ms)
   $ cargo test
   running 3 tests
   ...

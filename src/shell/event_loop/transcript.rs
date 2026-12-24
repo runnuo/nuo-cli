@@ -95,8 +95,8 @@ pub(crate) fn extract_selection_text(
         return layout_map.extract_text_for_range(sel);
     }
 
-    let grid = |mi, bi| layout_map.table_grid(mi, bi);
-    get_selected_text(sel, messages, &grid, cell_info)
+    let rendered = |mi, bi| layout_map.rendered_block(mi, bi);
+    get_selected_text(sel, messages, &rendered, cell_info)
 }
 
 /// Format the current loop status into human-readable text.

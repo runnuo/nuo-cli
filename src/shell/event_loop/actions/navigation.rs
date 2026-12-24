@@ -211,8 +211,7 @@ pub(crate) fn enter_scene(
                 .active_settings_page()
                 .is_some_and(|page| page.is_appearance())
             {
-                app.surfaces.config_detail_index =
-                    crate::shell::config::color_scheme_index(&app.surfaces.color_scheme);
+                app.surfaces.config_detail_index = app.color_scheme_index();
             } else {
                 app.surfaces.config_detail_index = 0;
             }

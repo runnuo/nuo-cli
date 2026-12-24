@@ -22,6 +22,7 @@ impl TranscriptMessage {
     ) -> bool {
         let MessageKind::ToolStep {
             children,
+            catalog,
             profile,
             awaiting,
             activity,
@@ -162,11 +163,13 @@ impl TranscriptMessage {
                 round,
                 turn,
             } => {
-                children.push(
+                let mut child =
                     TranscriptMessage::tool_step(id.clone(), name.clone(), arguments.clone())
+                        .with_tool_catalog(catalog)
                         .with_round(*round)
-                        .with_turn((*turn as u64) + 1),
-                );
+                        .with_turn((*turn as u64) + 1);
+                child.apply_tool_disclosure(disclosure);
+                children.push(child);
             }
             SubagentEvent::ToolResult {
                 id,
@@ -175,44 +178,27 @@ impl TranscriptMessage {
                 duration_ms,
                 ..
             } => {
-                if let Some(child) = children.iter_mut().find(|m| {
-                    m.is_tool_step()
-                        && if let MessageKind::ToolStep {
-                            id: step_id,
-                            output: None,
-                            ..
-                        } = &m.kind
-                        {
-                            step_id == id
-                        } else {
-                            false
-                        }
-                }) {
-                    child.finish_tool_step(
-                        id,
-                        output.clone(),
-                        nuo_protocol::ToolOutput::text(output.clone()),
-                        *duration_ms,
-                    );
-                    if let Some(status) = child.tool_step_status() {
-                        child.set_tool_step_expanded(crate::disclosure_config::tool_step_expanded(
-                            disclosure, status, name,
-                        ));
+                let idx = match children
+                    .iter()
+                    .rposition(|m| m.tool_step_call_id() == Some(id))
+                {
+                    Some(idx) => idx,
+                    None => {
+                        children.push(
+                            TranscriptMessage::tool_step(id.clone(), name.clone(), "{}")
+                                .with_tool_catalog(catalog),
+                        );
+                        children.len() - 1
                     }
-                } else {
-                    let mut msg = TranscriptMessage::tool_step(id.clone(), "tool", "{}");
-                    msg.finish_tool_step(
-                        id,
-                        output.clone(),
-                        nuo_protocol::ToolOutput::text(output.clone()),
-                        *duration_ms,
-                    );
-                    if let Some(status) = msg.tool_step_status() {
-                        msg.set_tool_step_expanded(crate::disclosure_config::tool_step_expanded(
-                            disclosure, status, name,
-                        ));
-                    }
-                    children.push(msg);
+                };
+                let child = &mut children[idx];
+                if child.finish_tool_step(
+                    id,
+                    output.clone(),
+                    nuo_protocol::ToolOutput::text(output.clone()),
+                    *duration_ms,
+                ) {
+                    child.apply_tool_disclosure(disclosure);
                 }
             }
             SubagentEvent::Notice(notice) => {
@@ -268,19 +254,35 @@ impl TranscriptMessage {
         true
     }
 
-    /// A tool step that spawns a subagent — the read-only `subagent` tool or the
-    /// write-capable `delegate_code` tool. Such steps render as a compact,
-    /// non-expandable line that navigates into a dedicated subagent view on
-    /// activation (see the TUI focus stack) rather than expanding inline.
+    /// Structured delegation or observed subagent activity owns navigation.
+    /// A pending delegation can be identified by its display descriptor.
     pub fn is_subagent_task(&self) -> bool {
-        matches!(
-            &self.kind,
-            MessageKind::ToolStep { name, .. }
-                if matches!(
-                    name.as_str(),
-                    "spawn_agent" | "delegate_code"
-                )
-        )
+        let MessageKind::ToolStep {
+            profile,
+            children,
+            structured,
+            name,
+            catalog,
+            awaiting,
+            activity,
+            retry,
+            ..
+        } = &self.kind
+        else {
+            return false;
+        };
+        profile.is_some()
+            || !children.is_empty()
+            || *awaiting
+            || activity.is_some()
+            || retry.is_some()
+            || matches!(
+                structured.as_deref(),
+                Some(nuo_protocol::ToolOutput::Subagent { .. })
+            )
+            || catalog
+                .get(name)
+                .is_some_and(|s| !s.has_inline_body && s.category.as_deref() == Some("subagent"))
     }
 
     /// The bound subagent profile name (`explore` / `plan` / `verify` / …), used

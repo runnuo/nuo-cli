@@ -2,7 +2,7 @@
 
 `nuo` is a pure-protocol client. Server lifecycle belongs to `nuo-server`;
 `nuo` discovers or wakes a supervisor-owned local listener, attaches over Wire,
-and manages user threads. Plugin administration belongs to `nuo-server plugin`.
+and manages user threads. Manage server packages with `nuo-server plugin`. The TUI loads [local CLI plugins](tui/plugins.md) from its own configuration directory.
 
 ## Top-Level CLI
 

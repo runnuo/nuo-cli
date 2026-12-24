@@ -137,9 +137,7 @@ impl Phase {
             // "running command" is itself a canonical phrase.
             _ => match tool_verb_by_label(label) {
                 Some(verb) => Self::Tool(verb),
-                None if label.starts_with("running ") => {
-                    Self::Tool(tool_verb(&label["running ".len()..]))
-                }
+                None if label.starts_with("running ") => Self::Tool(ToolVerb::Generic),
                 None => Self::Other(label.to_string()),
             },
         }
@@ -190,17 +188,19 @@ pub fn ends_transport_setback(phase: Option<&Phase>) -> bool {
     phase != Some(&Phase::AwaitingModel)
 }
 
-fn tool_verb(name: &str) -> ToolVerb {
-    match name {
-        "find_files" | "read" | "read_url" => ToolVerb::Exploring,
-        "search_text" => ToolVerb::Searching,
-        "search_web" => ToolVerb::WebSearching,
-        "write_file" | "edit_text" => ToolVerb::Editing,
-        "execute_command" => ToolVerb::Running,
-        "write_todos" | "update_todo" | "todo" | "todo_update" => ToolVerb::UpdatingTasks,
-        "spawn_agent" | "delegate_code" => ToolVerb::Delegating,
-        n if n.starts_with("mcp__") => ToolVerb::Mcp,
-        _ => ToolVerb::Generic,
+impl ToolVerb {
+    pub fn from_category(category: Option<&str>) -> Self {
+        match category {
+            Some("code" | "markdown" | "list" | "tree") => Self::Exploring,
+            Some("search") => Self::Searching,
+            Some("web_search") => Self::WebSearching,
+            Some("diff") => Self::Editing,
+            Some("terminal") => Self::Running,
+            Some("todo") => Self::UpdatingTasks,
+            Some("subagent") => Self::Delegating,
+            Some("mcp") => Self::Mcp,
+            _ => Self::Generic,
+        }
     }
 }
 

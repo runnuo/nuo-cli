@@ -5,15 +5,42 @@ use nuo_protocol::{AgentResponse, RoundEvent};
 use crate::shell::event_loop;
 use crate::shell::transcript::{
     merge_timeline_rows, transcript_commands_from_ledger, transcript_interrupts_from_records,
-    transcript_messages_from_core,
+    transcript_with_catalog,
 };
 
 use super::{E, M, TranslateFacts, TranslatorState};
 
 impl TranslatorState {
+    /// A replaced transcript has no pending round state. A catalog only
+    /// survives a reset of its own thread and never migrates to a new id.
+    fn reset_thread_projection(&mut self, previous_id: &str, session_id: &str, rebase: bool) {
+        if previous_id != session_id {
+            self.thread_generations.insert(previous_id.to_owned(), 0);
+        }
+        let generation = self
+            .thread_generations
+            .entry(session_id.to_owned())
+            .or_default();
+        *generation = generation.saturating_add(1);
+        let previous = self.threads.remove(previous_id);
+        let ts = self.thread_mut(session_id);
+        if previous_id == session_id
+            && let Some(previous) = previous
+        {
+            ts.tool_display = previous.tool_display;
+        }
+        ts.retry_progress = None;
+        ts.reasoning_start = None;
+        ts.needs_round_rebase = rebase;
+    }
+
     /// Session/thread lifecycle: a switch or hydration replaces the visible
     /// transcript and rebases every thread-scoped client projection.
-    pub(super) fn handle_thread_hydration(&mut self, resp: AgentResponse) {
+    pub(super) fn handle_thread_hydration(
+        &mut self,
+        resp: AgentResponse,
+        facts: &TranslateFacts<'_>,
+    ) {
         match resp {
             AgentResponse::ThreadSubscribed { thread_id, phase } => {
                 let gen_entry = self
@@ -34,21 +61,7 @@ impl TranslatorState {
                 // `[INV-INSTANCE-03]`: retire `previous_id` (generation 0)
                 // and advance `session_id`'s generation so trailing frames from the
                 // left session are dropped.
-                if previous_id != session_id {
-                    self.thread_generations.insert(previous_id.clone(), 0);
-                }
-                let next_gen = self
-                    .thread_generations
-                    .entry(session_id.clone())
-                    .or_insert(0);
-                *next_gen = next_gen.saturating_add(1).max(1);
-                self.threads.remove(&previous_id);
-                {
-                    let ts = self.thread_mut(&session_id);
-                    ts.retry_progress = None;
-                    ts.reasoning_start = None;
-                    ts.needs_round_rebase = false;
-                }
+                self.reset_thread_projection(&previous_id, &session_id, false);
                 self.emit(M::Transcript {
                     thread_id: Some(session_id.clone()),
                     edit: event_loop::mutations::TranscriptEdit::Clear,
@@ -82,23 +95,10 @@ impl TranslatorState {
                 // see `ConversationCleared` — the replaced
                 // buffer must never receive the superseded session's
                 // trailing frames, nor inherit its per-round state.
-                if previous_id != session_id {
-                    self.thread_generations.insert(previous_id.clone(), 0);
-                }
-                let next_gen = self
-                    .thread_generations
-                    .entry(session_id.clone())
-                    .or_insert(0);
-                *next_gen = next_gen.saturating_add(1).max(1);
-                self.threads.remove(&previous_id);
-                {
-                    let ts = self.thread_mut(&session_id);
-                    ts.retry_progress = None;
-                    ts.reasoning_start = None;
-                    ts.needs_round_rebase = true;
-                }
+                self.reset_thread_projection(&previous_id, &session_id, true);
                 self.emit(M::ClearSwitchingSession);
-                let mut rebuilt = transcript_messages_from_core(messages, &self.tui_config);
+                let catalog = self.thread_mut(&session_id).tool_display.clone();
+                let mut rebuilt = transcript_with_catalog(messages, facts.tui_config, &catalog);
                 rebuilt = merge_timeline_rows(
                     rebuilt,
                     transcript_commands_from_ledger(commands),
@@ -125,7 +125,7 @@ impl TranslatorState {
             }
             AgentResponse::ThreadSnapshot(snapshot) => {
                 nuo_protocol::pricing::set_declared_pricing(snapshot.pricing.clone());
-                nuo_view::tools::set_declared_tool_display(snapshot.tool_display.clone());
+                let catalog = nuo_view::tools::ToolDisplayCatalog::from(snapshot.tool_display);
                 let sid = snapshot.thread_id.clone();
                 // a hydration frame names the session the
                 // buffer now holds. It cannot be a superseded one, and it
@@ -134,6 +134,7 @@ impl TranslatorState {
                 *next_gen = (*next_gen).max(1);
                 {
                     let ts = self.thread_mut(&sid);
+                    ts.tool_display = catalog.clone();
                     ts.provider = snapshot.provider.clone();
                     ts.model = snapshot.model.clone();
                     ts.effort = snapshot.effort.clone();
@@ -149,7 +150,7 @@ impl TranslatorState {
                 // exactly like `ConversationReplaced`, but addressed to
                 // the snapshot's own thread id.
                 let mut rebuilt =
-                    transcript_messages_from_core(snapshot.messages, &self.tui_config);
+                    transcript_with_catalog(snapshot.messages, facts.tui_config, &catalog);
                 rebuilt = merge_timeline_rows(
                     rebuilt,
                     transcript_commands_from_ledger(snapshot.commands),

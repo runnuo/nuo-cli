@@ -23,13 +23,6 @@ impl TranslatorState {
                     .render(),
                 ));
             }
-            AgentResponse::TuiLayoutUpdated(_value) => {
-                // The apply path already set `app.viewport.transcript_layout`
-                // optimistically; a save failure surfaces as `Error`.
-            }
-            AgentResponse::TuiColorSchemeUpdated { .. } => {
-                // Applied optimistically; save failures arrive as `Error`.
-            }
             AgentResponse::PluginConfigSnapshot(views) => {
                 self.emit(M::PluginConfig(views));
             }

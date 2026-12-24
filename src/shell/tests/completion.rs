@@ -1319,10 +1319,16 @@ fn subagent_scene_esc_interrupts_only_the_viewed_child() {
     // A running subagent task in the transcript, zoomed in. The primary
     // session is ALSO running — exactly the state where the old code leaked the
     // primary interrupt through the scene boundary.
-    let task = TranscriptMessage::tool_step(
+    let mut task = TranscriptMessage::tool_step(
         "call_zoom",
         "spawn_agent",
         r#"{"description":"explore","prompt":"..."}"#,
+    );
+    task.push_subagent_event(
+        &nuo_protocol::SubagentEvent::Started {
+            profile: "reviewer".into(),
+        },
+        &nuo_view::tui_config::TuiConfig::default(),
     );
     app.threads.messages.push(task);
     app.session
@@ -1368,6 +1374,12 @@ fn finished_viewed_child_advertises_no_subagent_interrupt() {
         "call_done",
         "spawn_agent",
         r#"{"description":"explore","prompt":"..."}"#,
+    );
+    task.push_subagent_event(
+        &nuo_protocol::SubagentEvent::Started {
+            profile: "reviewer".into(),
+        },
+        &nuo_view::tui_config::TuiConfig::default(),
     );
     // Drive the step to a terminal state (the child finished).
     task.cancel_tool_step("call_done");

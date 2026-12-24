@@ -7,7 +7,7 @@
 //! - The terminal substrate (`graticule`) — retained cell grid (`graticule-canvas`)
 //!   with dirty tracking and back/front diff, plus physical TTY input (`graticule-tty`).
 //! - The pure zero-IO presentation crates (`nuo-ui-primitives` for generic tokens/components,
-//!   `nuo-view` for agent-domain transcript models, tool presenters, layout, chrome, and views).
+//!   `nuo-view` for agent-domain transcript models, semantic renderers, layout, chrome, and views).
 //! - This interactive shell runtime: application state ([`app`]), input mapping ([`input`]),
 //!   surface routing ([`surfaces`]), overlays ([`overlays`]), and the event/render loop
 //!   (`event_loop`). [`runner::run_with_options`] is the entry point wired by the `nuo` binary.
@@ -43,6 +43,7 @@ pub mod modal_keys;
 pub mod opener;
 pub mod overlays;
 pub(crate) mod palette;
+mod plugins;
 pub mod question_model;
 pub mod render;
 pub mod runner;
@@ -439,7 +440,6 @@ async fn start_ui_runtime(
     };
 
     let link = event_loop::LinkTranslation::attached(
-        tui_config.clone(),
         event_loop::translators::TranslatorInit {
             provider: initial_provider.to_string(),
             model: initial_model.to_string(),
@@ -494,7 +494,7 @@ pub(crate) struct AppBoot<'a> {
 /// The literal is kept whole (rather than spread across per-sub-state
 /// constructors) so the initial values and their order stay auditable in one
 /// place; [`run_tui_with_input`] remains startup/teardown orchestration.
-pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
+pub(crate) fn build_app(mut boot: AppBoot<'_>) -> App {
     let mut initial_thread = crate::shell::app::workspaces::ThreadInstance::new(
         boot.live_session_init.clone(),
         1,
@@ -508,8 +508,26 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
 
     let theme_files = crate::shell::config::load_all_theme_files();
 
-    let global_key_overrides = crate::shell::config::global_key_overrides(&boot.tui_config);
+    let color_scheme =
+        Theme::normalize_color_scheme_from(&boot.tui_config.color_scheme, &theme_files);
+    let mut global_key_overrides = crate::shell::config::global_key_overrides(&boot.tui_config);
+    let surface_overrides = crate::shell::config::surface_key_overrides(&boot.tui_config);
     let key_warnings = global_key_overrides.warnings().to_vec();
+    let plugin_dir = nuo_host::paths::for_app(nuo_host::paths::CLI_APP_NAME)
+        .config_dir
+        .join("plugins");
+    let plugins = plugins::Plugins::load(
+        &plugin_dir,
+        &mut boot.profile,
+        &mut global_key_overrides,
+        &surface_overrides,
+    );
+    let theme = Theme::resolve_with_profile(
+        &color_scheme,
+        &boot.tui_config.custom_color_scheme,
+        &theme_files,
+        &boot.profile,
+    );
 
     let mut app = App {
         session: SessionState {
@@ -673,6 +691,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             tab_hover_since: None,
             tab_reveal_active: false,
             tab_shimmer_active: false,
+            cli_plugins: plugins.ids,
             plugin_configs: Vec::new(),
             config_dropdown: None,
             config_selected_rect: None,
@@ -693,12 +712,12 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             palette_recents: Default::default(),
             switch_to_prompt: None,
             startup_overlay: boot.startup_overlay,
-            color_scheme: Theme::normalize_color_scheme(&boot.tui_config.color_scheme).to_string(),
+            color_scheme,
             custom_color_scheme: boot.tui_config.custom_color_scheme.clone(),
             click_outside_dismiss: boot.tui_config.click_outside_dismiss,
             help_reference: Default::default(),
             key_overrides: global_key_overrides,
-            surface_overrides: crate::shell::config::surface_key_overrides(&boot.tui_config),
+            surface_overrides,
             copy_toast_until: None,
             copy_toast_message: String::new(),
             copy_toast_failed: false,
@@ -714,13 +733,9 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             provider_picker: ProviderPickerSnapshot::default(),
             provider_picker_synced: false,
             connection_templates: Vec::new(),
-            theme: crate::shell::config::resolve_theme_with_profile(
-                &boot.tui_config.color_scheme,
-                &boot.tui_config.custom_color_scheme,
-                &boot.profile,
-            ),
+            theme,
             profile: boot.profile,
-            logo: load_user_logo(),
+            logo: load_user_logo().or(plugins.wordmark),
         },
         provider_editor: ProviderEditorState {
             editor_target: None,
@@ -802,6 +817,12 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
     };
     install_trust_review_fixture(&mut app);
     record_keybinding_warnings(&mut app, &key_warnings);
+    for message in plugins.warnings {
+        app.record_client_notice(app::notice_catalog::ClientNotice::LocalFault {
+            topic: app::notice_catalog::ClientTopic::Client,
+            message,
+        });
+    }
     app
 }
 
@@ -1200,7 +1221,7 @@ pub(crate) async fn run_supervised_tui(
 
     // The supervisor dials and hands each established connection's inbound
     // streams to the loop; the loop owns all translation state.
-    let link = event_loop::LinkTranslation::detached(tui_config.clone());
+    let link = event_loop::LinkTranslation::detached();
     let supervisor_handle = supervisor::spawn_connection_supervisor(supervisor::SupervisorConfig {
         remote,
         token,

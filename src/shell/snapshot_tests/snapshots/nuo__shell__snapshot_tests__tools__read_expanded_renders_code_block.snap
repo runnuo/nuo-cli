@@ -2,7 +2,8 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 40)"
 ---
-- Read src/lib.rs
+- read src/lib.rs — rs · 3 lines (0ms)
+   rs
     1 fn main() {
     2     let x = 1;
     3 }
@@ -15,3 +16,4 @@ A=#070808  B=#111312  .=reset
 2: B80
 3: B80
 4: B80
+5: B80

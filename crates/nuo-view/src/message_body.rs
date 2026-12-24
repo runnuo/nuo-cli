@@ -808,7 +808,7 @@ fn draw_table_block(
     // with borders stripped, so keep recording the displayed grid.
     if ctx.record_layout {
         ctx.layout_map
-            .record_table_grid(ctx.mi, ctx.bi, table.lines.join("\n"));
+            .record_rendered_block(ctx.mi, ctx.bi, table.lines.join("\n"));
     }
 
     // If a single cell is selected in this block, resolve its

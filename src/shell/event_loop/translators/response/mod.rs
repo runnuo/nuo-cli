@@ -14,8 +14,6 @@
 //! arrives as [`TranslateFacts`], read from `App` at translation time by the
 //! loop — the loop is the only `App` reader, so these facts need no mirror.
 
-use std::sync::Arc;
-
 use nuo_protocol::{AgentResponse, LoopStatus};
 
 use crate::shell::event_loop;
@@ -40,6 +38,8 @@ mod tests;
 /// time. The loop reads `App` for these (it is the sole `App` owner), so they
 /// are always the current values — never a frame-stale mirror.
 pub(crate) struct TranslateFacts<'a> {
+    /// Restore and live results must use the same current client settings.
+    pub(crate) tui_config: &'a nuo_view::tui_config::TuiConfig,
     /// The session the user is viewing right now. On-demand replies are
     /// scoped against it so a reply that raced a session switch cannot
     /// populate the wrong modal.
@@ -69,6 +69,7 @@ pub(crate) struct TranslatorInit {
 /// concurrently over one multiplexed connection without cross-contamination
 /// ( `[INV-MUX-03]`).
 struct ThreadTranslatorState {
+    tool_display: nuo_view::tools::ToolDisplayCatalog,
     needs_round_rebase: bool,
     provider: String,
     model: String,
@@ -82,6 +83,7 @@ struct ThreadTranslatorState {
 impl ThreadTranslatorState {
     fn new(provider: String, model: String, round_counter: u64) -> Self {
         Self {
+            tool_display: Default::default(),
             needs_round_rebase: false,
             provider,
             model,
@@ -122,7 +124,6 @@ pub(crate) struct TranslatorState {
     /// Mutations produced by the current frame, drained by the loop and
     /// applied in the same pass.
     outbox: Vec<M>,
-    tui_config: Arc<nuo_view::tui_config::TuiConfig>,
 }
 
 /// Turn position and send time carried by a turn-scoped round event.
@@ -141,10 +142,7 @@ fn now_ms() -> u64 {
 }
 
 impl TranslatorState {
-    pub(crate) fn new(
-        tui_config: Arc<nuo_view::tui_config::TuiConfig>,
-        init: TranslatorInit,
-    ) -> Self {
+    pub(crate) fn new(init: TranslatorInit) -> Self {
         let mut threads = std::collections::HashMap::new();
         if !init.live_session.is_empty() {
             threads.insert(
@@ -165,7 +163,6 @@ impl TranslatorState {
             live_session: init.live_session,
             thread_generations: std::collections::HashMap::new(),
             outbox: Vec::new(),
-            tui_config,
         }
     }
 
@@ -227,7 +224,7 @@ impl TranslatorState {
             AgentResponse::ConversationCleared { .. }
             | AgentResponse::ConversationReplaced { .. }
             | AgentResponse::ThreadSnapshot(_)
-            | AgentResponse::ThreadSubscribed { .. } => self.handle_thread_hydration(resp),
+            | AgentResponse::ThreadSubscribed { .. } => self.handle_thread_hydration(resp, facts),
             AgentResponse::InputHistory(_)
             | AgentResponse::HistorySearch(_)
             | AgentResponse::ThreadsOverview(_)
@@ -252,9 +249,9 @@ impl TranslatorState {
             | AgentResponse::ProviderQuotas(_)
             | AgentResponse::ConnectStatus(_)
             | AgentResponse::StateDelta(_) => self.handle_provider_state(resp, facts),
+            // Wire 50 reserves these replies. Local preferences have no wire owner.
+            AgentResponse::TuiLayoutUpdated(_) | AgentResponse::TuiColorSchemeUpdated { .. } => {}
             AgentResponse::Error(_)
-            | AgentResponse::TuiLayoutUpdated(_)
-            | AgentResponse::TuiColorSchemeUpdated { .. }
             | AgentResponse::PluginConfigSnapshot(_)
             | AgentResponse::PluginConfigUpdated(_)
             | AgentResponse::CopyToClipboard { .. }

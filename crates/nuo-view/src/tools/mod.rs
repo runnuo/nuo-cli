@@ -1,64 +1,56 @@
-//! Per-tool metadata registry: collapsed summary text and disclosure policy.
-//!
-//! Expanded-body rendering is **data-driven** ([`result_kind`]): the structured
-//! tool result (or declarative `UiView`) selects the renderer, never the tool
-//! name. Presenters here only own the one-line collapsed summary and the
-//! default expanded state — metadata the client needs before/around the result.
-//!
-//! [`TOOL_COMPONENTS`] is also the single source of truth for the Settings →
-//! Components pane.
-mod ask_user;
+//! Host-owned transcript headers. A descriptor describes a pending call and
+//! the persisted result describes the finished call. No client code is selected
+//! by a tool identifier.
 pub mod diff;
-mod edit_text;
-mod execute_command;
-mod fallback;
-mod mcp;
-mod meta;
-mod read;
-mod search;
-/// Pure derivation of a command step's output rows, exit status, and fold
-/// window.
 pub mod shell_output;
 mod streaming;
-mod web;
 
-pub use diff::DiffCache;
-pub use diff::{DiffFrag, DiffHunk, DiffOp};
+pub use diff::{DiffCache, DiffFrag, DiffHunk, DiffOp};
 pub use streaming::parse_streaming_arguments;
 
 use graticule_canvas::Color;
+use nuo_ui_primitives::components::inline_layout::SemanticLine;
+use nuo_ui_view::{ToolDisplaySpec, UiNode, UiView, sanitize_single_line};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::{OnceLock, RwLock};
+use std::sync::Arc;
 
 use super::Theme;
 use crate::model::document::ToolStepStatus;
-use nuo_protocol::ToolOutput;
-use nuo_ui_view::ToolDisplaySpec;
 
-static DECLARED_TOOL_DISPLAY: OnceLock<RwLock<BTreeMap<String, ToolDisplaySpec>>> = OnceLock::new();
-
-fn declared_display_store() -> &'static RwLock<BTreeMap<String, ToolDisplaySpec>> {
-    DECLARED_TOOL_DISPLAY.get_or_init(|| RwLock::new(BTreeMap::new()))
+/// Check the entire tree before interpreting its nodes or exposing intents.
+/// Validate bounds before recursively examining every tab and section.
+pub(crate) fn supported_view(view: &UiView) -> bool {
+    fn supported(node: &UiNode) -> bool {
+        match node {
+            UiNode::Unknown => false,
+            UiNode::Stack { children, .. } | UiNode::Section { children, .. } => {
+                children.iter().all(supported)
+            }
+            UiNode::Tabs { tabs, .. } => tabs.iter().all(|tab| supported(&tab.content)),
+            _ => true,
+        }
+    }
+    view.version == nuo_ui_view::UI_VIEW_SCHEMA_VERSION && view.is_valid() && supported(&view.root)
 }
 
-/// Replace the server-declared tool presentation catalog (populated from
-/// `ThreadSnapshot::tool_display`).
-pub fn set_declared_tool_display(map: BTreeMap<String, ToolDisplaySpec>) {
-    if let Ok(mut guard) = declared_display_store().write() {
-        *guard = map;
+/// An immutable snapshot owned by one thread. Rows retain their original
+/// descriptors across thread switches and background snapshot deliveries.
+#[derive(Clone, Debug, Default)]
+pub struct ToolDisplayCatalog(Arc<BTreeMap<String, ToolDisplaySpec>>);
+
+impl From<BTreeMap<String, ToolDisplaySpec>> for ToolDisplayCatalog {
+    fn from(specs: BTreeMap<String, ToolDisplaySpec>) -> Self {
+        Self(Arc::new(specs))
     }
 }
 
-/// Look up server-declared [`ToolDisplaySpec`] for `name` (handling optional
-/// `namespace:tool` prefixes).
-pub fn declared_tool_display(name: &str) -> Option<ToolDisplaySpec> {
-    let guard = declared_display_store().read().ok()?;
-    if let Some(spec) = guard.get(name) {
-        return Some(spec.clone());
+impl ToolDisplayCatalog {
+    pub fn get(&self, name: &str) -> Option<&ToolDisplaySpec> {
+        self.0
+            .get(name)
+            .or_else(|| name.split_once(':').and_then(|(_, base)| self.0.get(base)))
     }
-    name.split_once(':')
-        .and_then(|(_, base)| guard.get(base).cloned())
 }
 
 /// Resolved run state of a tool step. The model-side source of truth is
@@ -136,832 +128,118 @@ impl ToolStatus {
     }
 }
 
-/// Which content renderer an expanded tool-step body uses. Derived purely
-/// from the structured result payload — never from the tool's name.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ResultKind {
-    /// Line-numbered code block (default / unknown / prose results).
-    Code,
-    /// Directory or file-search listing.
-    Listing,
-    /// `path:line:match` search-result rendering.
-    Matches,
-    /// A binary image result.
-    Image,
-    /// Shell output with `$ command` framing, folding, and outcome footers.
-    Command,
-    /// A red/green line diff derived from a structured patch.
-    Diff,
-    /// Search result cards with domain pills and clickable URLs.
-    WebSearch,
-    /// Article reader view for web pages.
-    WebArticle,
-}
-
-/// Classify a structured result into the renderer that owns it.
-///
-/// Tool-agnostic by construction: a third-party plugin returning `Patch`,
-/// `Code`, `Listing`, `Matches`, `WebSearch`, `WebArticle`, `Image` or
-/// `Shell` gets the same first-class renderer as a built-in tool.
-pub fn result_kind(structured: Option<&ToolOutput>) -> ResultKind {
-    match structured {
-        Some(ToolOutput::Shell { .. }) | Some(ToolOutput::View { .. }) => ResultKind::Command,
-        Some(ToolOutput::Patch { .. }) => ResultKind::Diff,
-        Some(ToolOutput::Listing { .. }) => ResultKind::Listing,
-        Some(ToolOutput::Matches { .. }) => ResultKind::Matches,
-        Some(ToolOutput::Image { .. }) => ResultKind::Image,
-        Some(ToolOutput::WebSearch { .. }) => ResultKind::WebSearch,
-        Some(ToolOutput::WebArticle { .. }) => ResultKind::WebArticle,
-        Some(ToolOutput::Code { .. }) | None | Some(_) => ResultKind::Code,
-    }
-}
-
-use nuo_ui_primitives::components::inline_layout::SemanticLine;
-
-/// A read-only view of a tool step, handed to a [`ToolPresenter`]. Arguments
-/// are pre-parsed into a JSON object by the registry entry points so each
-/// presenter can pull typed fields without re-parsing.
-pub struct ToolView<'a> {
-    pub name: &'a str,
-    pub args: &'a serde_json::Map<String, Value>,
-    /// The subagent profile name (`explore` / `plan` / …) when this step is a
-    /// subagent run that has announced its role; `None` otherwise. Lets the
-    /// `SubagentPresenter` label the step by role instead of "Subagent".
-    pub profile: Option<&'a str>,
-    /// The active session workspace root directory, if known. Used by
-    /// path-aware presenters to resolve absolute paths relative to the project.
-    pub workspace_root: Option<&'a std::path::Path>,
-}
-
-impl ToolView<'_> {
-    /// Fetch a string-valued argument, or `None` when absent / non-string.
-    pub fn str(&self, key: &str) -> Option<&str> {
-        self.args.get(key).and_then(Value::as_str)
-    }
-
-    /// Fetch a non-negative integer argument, or `None` when absent /
-    /// non-numeric. Used by presenters that surface numeric params such as
-    /// `read`'s `offset` / `limit` in their collapsed header.
-    pub fn u64(&self, key: &str) -> Option<u64> {
-        self.args.get(key).and_then(Value::as_u64)
-    }
-}
-
-/// Collapsed-header metadata for a tool: the one-line summary and default
-/// disclosure. Presenters never choose the expanded-body renderer (that is
-/// derived from structured result data by [`result_kind`]). Stateless unit
-/// structs resolved via [`presenter_for`] and referenced from
-/// [`TOOL_COMPONENTS`], hence the `Sync` bound.
-pub trait ToolPresenter: Sync {
-    /// One-line, human-readable summary for the collapsed header. The registry
-    /// truncates the result to the header budget, so implementors only need to
-    /// truncate individual interpolated fields where it improves readability.
-    fn summary(&self, view: &ToolView) -> String;
-
-    /// Structured, layout-aware semantic summary line evaluated at render time against
-    /// the physical terminal viewport width.
-    fn render_summary<'a>(&self, view: &'a ToolView) -> SemanticLine<'a> {
-        SemanticLine::plain(self.summary(view))
-    }
-
-    /// Whether a freshly created (or restored) step of this tool spawns
-    /// expanded. The global Ctrl+T density still overrides this when the user
-    /// has toggled it; this is only the per-tool default for compact mode.
-    fn default_expanded(&self) -> bool {
-        false
-    }
-}
-
-/// A declared, tool-backed **interactive component**: the settings-facing
-/// grouping of one disclosure policy over every tool name that renders
-/// through it.
-///
-/// This table is the single source of truth for three things that previously
-/// each kept their own copy of the tool-name vocabulary:
-///
-/// 1. name → presenter resolution ([`presenter_for`]);
-/// 2. the Settings → Components panel rows (one row per entry, in table
-///    order) and their default disclosure state;
-/// 3. the config keys a panel toggle writes — the `[tui.default_expanded]`
-///    fan-out covers every alias by construction, so a step recorded under a
-///    legacy spelling (`bash`, `write_todos`) honours the user's choice too.
-///
-/// Adding a tool therefore means adding a presenter file and one entry here;
-/// the panel row appears automatically.
-///
-/// A component may span **several presenters** (Search groups the text, glob,
-/// and directory presenters; Diffs groups edit and write) because the row's
-/// meaning is the user-facing disclosure policy, not the drawing routine. Its
-/// [`Self::default_expanded`] is therefore the declared default all member
-/// presenters must agree on, asserted in tests.
-pub struct ToolComponent {
-    /// Stable identity used by the Settings panel and by tests.
-    pub id: &'static str,
-    /// Panel label.
-    pub label: &'static str,
-    /// Panel description (one concise line).
-    pub description: &'static str,
-    /// Member tools: canonical name first, then aliases and legacy persisted
-    /// spellings — each paired with the presenter that renders it.
-    pub members: &'static [(&'static str, &'static dyn ToolPresenter)],
-    /// The disclosure default for the whole component, applied to every member
-    /// name unless the user configures otherwise.
-    ///
-    /// Meaningful only when [`Self::has_inline_body`] is true: a component with
-    /// no expandable body can never honour a disclosure policy, so offering one
-    /// would be a settings switch wired to nothing.
-    pub expanded_by_default: bool,
-    /// Whether this component renders an **inline expandable body** in the
-    /// transcript.
-    ///
-    /// Subagent delegations answer activation differently from every other
-    /// component: they have no inline body at all — `draw_subagent_inline_step`
-    /// paints exactly two fixed rows — and activation drills into the task's
-    /// scene instead of toggling a disclosure. Such a component therefore
-    /// carries no disclosure policy: it is excluded from the Settings panel's
-    /// disclosure rows and `tool_step_expanded` never consults it.
-    ///
-    /// Declaring this explicitly is what keeps the policy honest. Previously the
-    /// row was listed and toggleable while the renderer never read `expanded`
-    /// and `toggle_expanded` returned `false` for it: three separate lies about
-    /// one switch.
-    pub has_inline_body: bool,
-    /// Whether an expanded body with no explicit `UiView` spells its call
-    /// arguments as `key: value` rows (MCP/dynamic tools whose header does not
-    /// name their inputs).
-    pub show_arguments: bool,
-}
-
-impl std::fmt::Debug for ToolComponent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ToolComponent")
-            .field("id", &self.id)
-            .field("names", &self.names().collect::<Vec<_>>())
-            .finish()
-    }
-}
-
-impl PartialEq for ToolComponent {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Eq for ToolComponent {}
-
-impl ToolComponent {
-    /// Every tool name this component claims.
-    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.members.iter().map(|(name, _)| *name)
-    }
-
-    /// The presenter for a name this component claims.
-    pub fn presenter_for(&self, name: &str) -> Option<&'static dyn ToolPresenter> {
-        self.members
-            .iter()
-            .find(|(member, _)| *member == name)
-            .map(|(_, presenter)| *presenter)
-    }
-
-    /// The name whose configuration is authoritative for the row. Every member
-    /// name resolves to the same policy, so their built-in defaults agree.
-    pub fn primary_name(&self) -> &'static str {
-        self.members[0].0
-    }
-
-    /// The built-in (unconfigured) disclosure default for this component.
-    ///
-    /// Always `false` for a component with no inline body: there is nothing to
-    /// disclose, so no caller can be misled into advertising an expansion.
-    pub fn default_expanded(&self) -> bool {
-        self.has_inline_body && self.expanded_by_default
-    }
-}
-
-/// Every dispatched tool component, in Settings-panel order.
-///
-/// Anything not listed here resolves to fallback presenter —
-/// unknown tools, MCP-provided tools — and stays out of the panel: their
-/// presentation defaults to the conservative collapsed state because a
-/// dynamic tool has no declared component identity to configure.
-pub static TOOL_COMPONENTS: &[ToolComponent] = &[
-    ToolComponent {
-        id: "command",
-        label: "Command Execution Logs",
-        description: "Expand shell execution output logs and terminal commands by default",
-        members: &[("execute_command", &execute_command::ExecuteCommandPresenter)],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "diff",
-        label: "File Changes (Diffs)",
-        description: "Expand file modifications, patch diffs, and write previews by default",
-        members: &[
-            ("edit_text", &edit_text::EditPresenter),
-            ("edit", &edit_text::EditPresenter),
-            ("edit_file", &edit_text::EditPresenter),
-            ("write_file", &edit_text::WritePresenter),
-            ("write", &edit_text::WritePresenter),
-        ],
-        expanded_by_default: true,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "read",
-        label: "File & Directory Previews",
-        description: "Expand unified read results — source text, directory listings, and image confirmations",
-        members: &[("read", &read::ReadPresenter)],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "search",
-        label: "Search & Grep Results",
-        description: "Expand search findings, regex matches, and directory listings by default",
-        members: &[
-            ("search_text", &search::SearchTextPresenter),
-            ("find_files", &search::FindFilesPresenter),
-        ],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "web_article",
-        label: "Web Article Reads",
-        description: "Expand page reads and their extracted prose by default",
-        members: &[("read_url", &web::WebReaderPresenter)],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "web_search",
-        label: "Web Search Results",
-        description: "Expand web search result cards and source pills by default",
-        members: &[("search_web", &web::WebSearchPresenter)],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "todo",
-        label: "Todo & Task Checklists",
-        description: "Expand task checklists and progress status updates by default",
-        members: &[
-            ("todo", &meta::TodoPresenter),
-            ("write_todos", &meta::TodoPresenter),
-            ("update_todo", &meta::TodoPresenter),
-            ("todo_update", &meta::TodoPresenter),
-        ],
-        expanded_by_default: true,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "subagent",
-        label: "Subagent Delegations",
-        description: "Expand subagent execution traces and delegation steps by default",
-        members: &[
-            ("spawn_agent", &meta::SubagentPresenter),
-            ("delegate_code", &meta::SubagentPresenter),
-        ],
-        expanded_by_default: false,
-        has_inline_body: false,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "ask_user",
-        label: "Clarifying Questions",
-        description: "Expand agent questions and their recorded answers by default",
-        members: &[("ask_user", &ask_user::AskUserPresenter)],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: false,
-    },
-    ToolComponent {
-        id: "mcp",
-        label: "External MCP Tools",
-        description: "Expand Model Context Protocol tool calls and responses by default",
-        members: &[("mcp", &mcp::McpPresenter)],
-        expanded_by_default: false,
-        has_inline_body: true,
-        show_arguments: true,
-    },
-];
-
-/// Resolve the component owning a tool name, or `None` for unregistered /
-/// dynamic tools.
-pub fn component_for(name: &str) -> Option<&'static ToolComponent> {
-    if let Some(component) = TOOL_COMPONENTS
-        .iter()
-        .find(|component| component.members.iter().any(|(member, _)| *member == name))
-    {
-        return Some(component);
-    }
-    if let Some((_, base)) = name.split_once(':')
-        && let Some(component) = component_for(base)
-    {
-        return Some(component);
-    }
-    if name.starts_with("mcp__") {
-        return TOOL_COMPONENTS.iter().find(|c| c.id == "mcp");
-    }
-    None
-}
-
-/// Resolve the presenter for a tool name, falling back to a generic presenter
-/// for unknown tools.
-pub fn presenter_for(name: &str) -> &'static dyn ToolPresenter {
-    if let Some(component) = component_for(name) {
-        if let Some(presenter) = component.presenter_for(name) {
-            return presenter;
-        }
-        if let Some((_, base)) = name.split_once(':')
-            && let Some(presenter) = component.presenter_for(base)
-        {
-            return presenter;
-        }
-        if component.id == "mcp" {
-            return &mcp::McpPresenter;
-        }
-    }
-    &fallback::FallbackPresenter
-}
-
-/// Sanitize a string to guarantee single-line presentation:
-/// collapses newlines, carriage returns, and consecutive whitespace into single spaces,
-/// and strips non-printable control characters.
-pub fn sanitize_single_line(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_whitespace = false;
-    for ch in s.chars() {
-        if ch == '\n' || ch == '\r' || ch.is_whitespace() {
-            if !in_whitespace && !out.is_empty() {
-                out.push(' ');
-                in_whitespace = true;
-            }
-        } else if !ch.is_control() {
-            out.push(ch);
-            in_whitespace = false;
-        }
-    }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
-}
-
-/// Header budget for collapsed summaries (chars). Matches the previous
-/// `argument_summary` cap so the migration is visually identical.
-const SUMMARY_BUDGET: usize = 72;
-
-/// Build the collapsed summary for a tool step from its raw JSON arguments.
-///
-/// Parses the arguments once: non-object / invalid JSON falls back to a
-/// truncated raw string (preserving the pre-refactor behavior for malformed
-/// or scalar argument payloads). This is the entry point step 2 will call from
-/// `document.rs` in place of `argument_summary`.
-pub fn summary_for(name: &str, arguments: &str, profile: Option<&str>) -> String {
-    let line = semantic_summary_for(name, arguments, profile, None);
-    let sanitized = sanitize_single_line(&line.to_plain_text());
-    let trimmed = sanitized.trim();
-    if trimmed.is_empty() {
-        if !name.is_empty() {
-            fallback::prettify_tool_name(name)
-        } else {
-            "Tool".to_string()
-        }
-    } else {
-        truncate(trimmed, SUMMARY_BUDGET)
-    }
-}
-
-/// Build the structured semantic summary for a tool step from its raw JSON arguments.
-pub fn semantic_summary_for(
+/// A terminal result has a meaningful invocation even after a restore that
+/// supplied no arguments. Generic summaries retain the short argument label
+/// when the result only adds an opaque count (e.g. "3 matches").
+pub(crate) fn semantic_summary(
     name: &str,
     arguments: &str,
-    profile: Option<&str>,
+    spec: Option<&ToolDisplaySpec>,
+    view: Option<&UiView>,
     workspace_root: Option<&std::path::Path>,
 ) -> SemanticLine<'static> {
-    let parsed: Option<serde_json::Map<String, Value>> =
-        if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(arguments) {
-            Some(obj)
-        } else {
-            let streaming = parse_streaming_arguments(arguments);
-            if !streaming.is_empty() {
-                Some(streaming)
-            } else {
-                None
-            }
-        };
-    let line = match parsed {
-        Some(ref obj) => {
-            if component_for(name).is_none()
-                && let Some(spec) = declared_tool_display(name)
-            {
-                let rendered = spec.format_summary(
-                    name,
-                    |key| {
-                        obj.get(key).and_then(|v| match v {
-                            Value::String(s) => Some(s.clone()),
-                            Value::Number(n) => Some(n.to_string()),
-                            Value::Bool(b) => Some(b.to_string()),
-                            _ => None,
-                        })
-                    },
-                    workspace_root,
-                );
-                SemanticLine::plain(rendered)
-            } else {
-                let view = ToolView {
-                    name,
-                    args: obj,
-                    profile,
-                    workspace_root,
-                };
-                presenter_for(name).render_summary(&view).into_owned()
-            }
-        }
-        None => {
-            if arguments.trim().is_empty() {
-                if component_for(name).is_none()
-                    && let Some(spec) = declared_tool_display(name)
-                {
-                    SemanticLine::plain(spec.format_summary(name, |_| None, workspace_root))
-                } else {
-                    let empty = serde_json::Map::new();
-                    let view = ToolView {
-                        name,
-                        args: &empty,
-                        profile,
-                        workspace_root,
-                    };
-                    presenter_for(name).render_summary(&view).into_owned()
-                }
-            } else {
-                SemanticLine::plain(arguments.to_string())
-            }
-        }
+    let view = view.filter(|v| v.version == nuo_ui_view::UI_VIEW_SCHEMA_VERSION);
+    let summary = view
+        .and_then(|v| v.summary.as_deref())
+        .map(sanitize_single_line)
+        .filter(|s| !s.is_empty());
+    let args = parse_streaming_arguments(arguments);
+    let generic = ToolDisplaySpec {
+        primary_arg: [
+            "path",
+            "file_path",
+            "command",
+            "query",
+            "url",
+            "pattern",
+            "name",
+            "description",
+        ]
+        .iter()
+        .find(|key| args.contains_key(**key))
+        .map(|key| (*key).to_string()),
+        ..Default::default()
     };
-
-    // Invariant: every tool summary MUST have a non-empty head.
-    if line.to_plain_text().trim().is_empty() {
-        let fallback_head = if !name.is_empty() {
-            fallback::prettify_tool_name(name)
-        } else {
-            "Tool".to_string()
-        };
-        SemanticLine::plain(fallback_head)
-    } else {
-        line
+    let spec = spec.unwrap_or(&generic);
+    let call = spec.format_summary(
+        name,
+        |key| {
+            args.get(key).and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                Value::Bool(b) => Some(b.to_string()),
+                _ => None,
+            })
+        },
+        workspace_root,
+    );
+    let lead = match view.map(|v| &v.root) {
+        Some(UiNode::Terminal { command, .. }) if !command.trim().is_empty() => {
+            sanitize_single_line(command.lines().next().unwrap_or_default())
+        }
+        Some(UiNode::Diff { .. }) if summary.is_some() => nuo_ui_view::prettify_tool_name(name),
+        _ => call,
+    };
+    let mut lead = sanitize_single_line(&lead);
+    if lead.is_empty() {
+        lead = "Tool".into();
     }
-}
-
-/// Clamp `value` to `max_chars` characters, keeping its head.
-///
-/// A tool argument summary is prose (a query, a path fragment), so it degrades
-/// from the tail. Routed through the substrate's one overflow implementation so
-/// it cannot drift from every other truncation in the product (
-/// `[INV-TEXT-OVERFLOW-01]`).
-pub fn truncate(value: &str, max_chars: usize) -> String {
-    nuo_ui_primitives::components::overflow::fit(
-        value,
-        max_chars,
-        nuo_ui_primitives::components::overflow::Overflow::End,
-    )
-    .text
+    let detail = summary.filter(|s| s != &lead);
+    let mut line = SemanticLine::new().push_flexible(lead);
+    if let Some(detail) = detail {
+        line = line.push_fixed(" — ").push_flexible(detail);
+    }
+    line
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn summary(name: &str, args: serde_json::Value) -> String {
-        summary_for(name, &args.to_string(), None)
-    }
-
     #[test]
-    fn dispatches_known_tools_to_named_summaries() {
-        assert_eq!(
-            summary("read", serde_json::json!({"path": "src/main.rs"})),
-            "Read src/main.rs"
-        );
-        assert_eq!(
-            summary("edit_text", serde_json::json!({"path": "a.rs"})),
-            "Edit a.rs"
-        );
-        assert_eq!(
-            summary("edit", serde_json::json!({"path": "a.rs"})),
-            "Edit a.rs"
-        );
-        assert_eq!(
-            summary("edit_text", serde_json::json!({"file_path": "a.rs"})),
-            "Edit a.rs"
-        );
-        assert_eq!(
-            summary("write_file", serde_json::json!({"path": "a.rs"})),
-            "Write a.rs"
-        );
-        assert_eq!(
-            summary(
-                "search_text",
-                serde_json::json!({"query": "ToolStep", "path": "src"})
+    fn declared_display_is_scoped_and_namespaced() {
+        let catalog = ToolDisplayCatalog::from(BTreeMap::from([
+            (
+                "read".into(),
+                ToolDisplaySpec {
+                    summary_template: Some("Inspect {path}".into()),
+                    ..Default::default()
+                },
             ),
-            "Search \"ToolStep\" in src"
-        );
-        assert_eq!(
-            summary(
-                "search_web",
-                serde_json::json!({"query": "rust async channels"})
+            (
+                "ns:read".into(),
+                ToolDisplaySpec {
+                    verb: Some("Fetch".into()),
+                    ..Default::default()
+                },
             ),
-            "Web search \"rust async channels\""
-        );
+        ]));
+        let label = |catalog: &ToolDisplayCatalog, name: &str| {
+            semantic_summary(
+                name,
+                r#"{"path":"src/lib.rs"}"#,
+                catalog.get(name),
+                None,
+                None,
+            )
+            .to_plain_text()
+        };
+        assert_eq!(label(&catalog, "read"), "Inspect src/lib.rs");
+        assert_eq!(label(&catalog, "ns:read"), "Fetch");
+        assert_eq!(label(&catalog, "another:read"), "Inspect src/lib.rs");
         assert_eq!(
-            summary(
-                "read_url",
-                serde_json::json!({"url": "https://example.com"})
-            ),
-            "Read https://example.com"
+            label(&ToolDisplayCatalog::default(), "read"),
+            "read src/lib.rs"
         );
     }
 
     #[test]
-    fn execute_command_summary_keeps_command_arguments() {
+    fn malformed_or_streamed_arguments_never_dump_raw_syntax() {
         assert_eq!(
-            summary(
-                "execute_command",
-                serde_json::json!({"command": "cargo build\nmore"})
-            ),
-            "Run cargo build"
+            semantic_summary("", "not json", None, None, None).to_plain_text(),
+            "Tool"
         );
-        assert_eq!(
-            summary(
-                "execute_command",
-                serde_json::json!({"command": "cargo test --all"})
-            ),
-            "Run cargo test --all"
-        );
-    }
-
-    #[test]
-    fn empty_arguments_fallback_to_named_presenter_defaults() {
-        assert_eq!(summary_for("read", "", None), "Read file");
-        assert_eq!(summary_for("edit_text", "", None), "Edit text");
-        assert_eq!(summary_for("write_file", "", None), "Write file");
-        assert_eq!(summary_for("execute_command", "", None), "Run command");
-    }
-
-    #[test]
-    fn namespaced_tool_names_resolve_to_canonical_presenters() {
-        assert_eq!(
-            summary(
-                "default_api:read",
-                serde_json::json!({"path": "src/main.rs"})
-            ),
-            "Read src/main.rs"
-        );
-        assert_eq!(
-            summary(
-                "default_api:execute_command",
-                serde_json::json!({"command": "cargo test"})
-            ),
-            "Run cargo test"
-        );
-        assert_eq!(
-            summary("google:edit_text", serde_json::json!({"path": "foo.rs"})),
-            "Edit foo.rs"
-        );
-    }
-
-    #[test]
-    fn whitespace_and_invalid_arguments_never_produce_empty_summary() {
-        assert_eq!(summary_for("read", "   ", None), "Read file");
-        assert_eq!(summary_for("execute_command", "   ", None), "Run command");
-        assert_eq!(summary_for("unknown_custom", "   ", None), "unknown_custom");
-        assert_eq!(summary_for("", "   ", None), "Tool");
-    }
-
-    #[test]
-    fn unknown_tool_leads_with_cleaned_name_then_key() {
-        assert_eq!(
-            summary("mcp__foo__bar", serde_json::json!({"query": "hello"})),
-            "⚡ foo bar \"hello\""
-        );
-        assert_eq!(
-            summary("mcp__foo__bar", serde_json::json!({"unknown": 1})),
-            "⚡ foo bar unknown: 1"
-        );
-        assert_eq!(
-            summary("custom__foo__bar", serde_json::json!({"query": "hello"})),
-            "custom / foo / bar hello"
-        );
-        assert_eq!(
-            summary("custom__foo__bar", serde_json::json!({"unknown": 1})),
-            "custom / foo / bar"
-        );
-    }
-
-    #[test]
-    fn declared_tool_display_formats_plugin_tools_without_hardcoding() {
-        let mut map = BTreeMap::new();
-        map.insert(
-            "code_query".to_string(),
-            ToolDisplaySpec {
-                category: Some("code_query".into()),
-                verb: Some("Query".into()),
-                summary_template: Some("Code {mode} {path}".into()),
-                primary_arg: Some("path".into()),
-                default_expanded: false,
-                show_arguments: false,
-                has_inline_body: true,
-            },
-        );
-        set_declared_tool_display(map);
-        assert_eq!(
-            summary(
-                "code_query",
-                serde_json::json!({"mode": "outline", "path": "src/lib.rs"})
-            ),
-            "Code outline src/lib.rs"
-        );
-        assert_eq!(summary_for("code_query", "", None), "Query");
-        set_declared_tool_display(BTreeMap::new());
-    }
-
-    #[test]
-    fn non_object_arguments_truncate_raw() {
-        assert_eq!(summary_for("execute_command", "not json", None), "not json");
-    }
-
-    #[test]
-    fn from_status_classifies_every_lifecycle_including_cancelled() {
-        use crate::model::document::ToolStepStatus;
-        assert_eq!(
-            ToolStatus::from_status(ToolStepStatus::Ingesting),
-            ToolStatus::Ingesting
-        );
-        assert_eq!(
-            ToolStatus::from_status(ToolStepStatus::Executing),
-            ToolStatus::Executing
-        );
-        assert_eq!(ToolStatus::from_status(ToolStepStatus::Ok), ToolStatus::Ok);
-        assert_eq!(
-            ToolStatus::from_status(ToolStepStatus::Failed),
-            ToolStatus::Failed
-        );
-        // The new terminal state must round-trip so an aborted step can never
-        // be misclassified as still running.
-        assert_eq!(
-            ToolStatus::from_status(ToolStepStatus::Cancelled),
-            ToolStatus::Cancelled
-        );
-    }
-
-    #[test]
-    fn sanitize_single_line_collapses_newlines_and_whitespace() {
-        assert_eq!(
-            sanitize_single_line("python3 -c\n'import os\nprint(1)'"),
-            "python3 -c 'import os print(1)'"
-        );
-        assert_eq!(
-            sanitize_single_line("  hello \r\n  world\t\t!  "),
-            "hello world !"
-        );
-    }
-
-    /// The component table is the single source of truth for name → presenter
-    /// resolution: `presenter_for` must agree with it for every declared name,
-    /// and no declared name may be unreachable.
-    #[test]
-    fn component_table_is_authoritative_for_presenter_resolution() {
-        for component in TOOL_COMPONENTS {
-            assert!(
-                component.names().next().is_some(),
-                "component {} declares no tool names",
-                component.id
-            );
-            for name in component.names() {
-                let resolved = presenter_for(name);
-                let expected = component
-                    .presenter_for(name)
-                    .expect("component must resolve its own member");
-                assert!(
-                    std::ptr::eq(resolved, expected),
-                    "presenter_for({name}) disagrees with component {}",
-                    component.id
-                );
-                assert_eq!(
-                    component_for(name).map(|c| c.id),
-                    Some(component.id),
-                    "component_for({name}) must resolve to {}",
-                    component.id
-                );
-            }
-        }
-    }
-
-    /// A member presenter's own built-in default must agree with the
-    /// component's declared policy. Two sources of truth for the same fact is
-    /// exactly the drift the table exists to prevent, so the disagreement is
-    /// caught here rather than by a user noticing an inconsistent toggle.
-    #[test]
-    fn member_presenter_defaults_agree_with_the_component_policy() {
-        for component in TOOL_COMPONENTS {
-            for (name, presenter) in component.members {
-                assert_eq!(
-                    presenter.default_expanded(),
-                    component.default_expanded(),
-                    "{name}'s presenter default disagrees with component {}",
-                    component.id
-                );
-            }
-        }
-    }
-
-    /// Component ids are stable identities (config keys / tests depend on
-    /// them), no two components may claim the same tool name, and the primary
-    /// name of each is unique — so no two rows can claim the same panel slot.
-    #[test]
-    fn component_ids_and_tool_names_are_disjoint() {
-        let mut ids = std::collections::HashSet::new();
-        let mut names = std::collections::HashSet::new();
-        for component in TOOL_COMPONENTS {
-            assert!(
-                ids.insert(component.id),
-                "duplicate component id {}",
-                component.id
-            );
-            assert!(
-                !component.label.trim().is_empty() && !component.description.trim().is_empty(),
-                "component {} must carry panel copy",
-                component.id
-            );
-            for name in component.names() {
-                assert!(
-                    names.insert(name),
-                    "{name} is claimed by more than one component"
-                );
-            }
-        }
-    }
-
-    /// A legacy/alias spelling must reach the same presenter *and* the same
-    /// configured disclosure, so a persisted `bash` step honours the
-    /// `execute_command` choice. This is the regression for the previous
-    /// hand-maintained alias fan-out.
-    #[test]
-    fn every_alias_honours_the_component_configuration() {
-        use crate::disclosure_config::tool_expanded;
-        for component in TOOL_COMPONENTS {
-            // Flip the row the way the Settings panel records a choice, then
-            // require every member name to observe it. The disclosure source is
-            // the pure port, so this asserts the substrate contract directly.
-            let mut overrides = std::collections::HashMap::new();
-            for name in component.names() {
-                overrides.insert((*name).to_string(), true);
-            }
-            for name in component.names() {
-                assert!(
-                    tool_expanded(&overrides, name),
-                    "{name} ignored the {} configuration",
-                    component.id
-                );
-            }
-        }
-    }
-
-    /// Adding a presenter without declaring it is the drift this table exists
-    /// to prevent: an undeclared tool must stay out of the panel *and* off the
-    /// expanded default, so an unrecognized tool can never surprise the user
-    /// with a wide-open body it never advertised.
-    #[test]
-    fn unknown_tools_stay_unconfigured_and_collapsed() {
-        let overrides = std::collections::HashMap::new();
-        for name in ["totally_new_tool", "custom_unknown_plugin"] {
-            assert!(component_for(name).is_none(), "{name} must not be declared");
-            assert!(
-                !crate::disclosure_config::tool_expanded(&overrides, name),
-                "{name} must default to collapsed"
-            );
-            assert!(!presenter_for(name).default_expanded());
-        }
-    }
-
-    #[test]
-    fn mcp_tools_are_associated_with_mcp_component_and_default_to_collapsed() {
-        let overrides = std::collections::HashMap::new();
-        let name = "mcp__github__create_issue";
-        let component = component_for(name).expect("mcp component must match");
-        assert_eq!(component.id, "mcp");
-        assert!(
-            !crate::disclosure_config::tool_expanded(&overrides, name),
-            "mcp tools must default to collapsed"
-        );
-        assert!(!presenter_for(name).default_expanded());
+        let line = semantic_summary("inspect", r#"{"path":"a\nb"#, None, None, None);
+        assert_eq!(line.to_plain_text(), "inspect a b");
     }
 }

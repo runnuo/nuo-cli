@@ -1125,19 +1125,10 @@ impl App {
     /// recorded in the focused transcript.
     pub(crate) fn open_diff_scene(&mut self) {
         use crate::shell::overlays::{DiffFileEntry, DiffViewerState, build_diff_lines};
-        use nuo_protocol::{PatchOp, ToolOutput};
-        use nuo_view::model::document::MessageKind;
-
+        use nuo_protocol::PatchOp;
         let mut files = Vec::new();
         for message in self.focused_messages() {
-            if let MessageKind::ToolStep {
-                structured: Some(out),
-                ..
-            } = &message.kind
-                && let ToolOutput::Patch {
-                    path, op, old, new, ..
-                } = out.as_ref()
-            {
+            message.visit_diffs(|path, op, old, new| {
                 let op_label = match op {
                     PatchOp::Create => "A",
                     PatchOp::Edit => "M",
@@ -1145,14 +1136,14 @@ impl App {
                 };
                 let (lines, additions, deletions) = build_diff_lines(old, new);
                 files.push(DiffFileEntry {
-                    path: path.clone(),
+                    path: path.to_owned(),
                     op_label,
                     additions,
                     deletions,
                     reviewed: false,
                     lines,
                 });
-            }
+            });
         }
 
         self.threads.diff_viewer = Some(DiffViewerState {
@@ -1171,15 +1162,36 @@ impl App {
         self.surfaces.theme_files = crate::shell::config::load_all_theme_files();
     }
 
+    /// Use the same theme list as the visible gallery until Settings reopens.
+    pub(crate) fn color_scheme_index(&self) -> usize {
+        Theme::color_scheme_index_from(&self.surfaces.color_scheme, &self.surfaces.theme_files)
+    }
+
+    pub(crate) fn apply_color_scheme(&mut self) {
+        let ui = &mut self.surfaces;
+        ui.theme = Theme::resolve_with_profile(
+            &ui.color_scheme,
+            &ui.custom_color_scheme,
+            &ui.theme_files,
+            &ui.profile,
+        );
+    }
+
     /// Persist current TUI presentation preferences into `$XDG_CONFIG_HOME/nuo-cli/terminal.toml`.
-    pub fn save_tui_config(&self) {
+    pub fn save_tui_config(&mut self) {
         let mut cfg = crate::shell::config::load_tui_config();
         cfg.color_scheme = self.surfaces.color_scheme.clone();
         cfg.custom_color_scheme = self.surfaces.custom_color_scheme.clone();
         cfg.click_outside_dismiss = self.surfaces.click_outside_dismiss;
         cfg.expand_auto_scroll = self.viewport.expand_auto_scroll;
         cfg.default_expanded = self.session.tui_config.default_expanded.clone();
-        let _ = crate::shell::config::save_tui_config(&cfg);
+        if let Err(error) = crate::shell::config::save_tui_config(&cfg) {
+            use crate::shell::app::notice_catalog::{ClientNotice, ClientTopic};
+            self.record_client_notice(ClientNotice::LocalFault {
+                topic: ClientTopic::Client,
+                message: format!("Could not save terminal preferences: {error}"),
+            });
+        }
     }
 
     /// Exit hook for a root scene.
@@ -1370,13 +1382,8 @@ impl App {
                     .active_settings_page()
                     .is_some_and(|page| page.is_appearance())
                 {
-                    self.surfaces.theme = crate::shell::config::resolve_theme_with_profile(
-                        &self.surfaces.color_scheme,
-                        &self.surfaces.custom_color_scheme,
-                        &self.surfaces.profile,
-                    );
-                    self.surfaces.config_detail_index =
-                        crate::shell::config::color_scheme_index(&self.surfaces.color_scheme);
+                    self.apply_color_scheme();
+                    self.surfaces.config_detail_index = self.color_scheme_index();
                 }
                 self.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Categories;
             }

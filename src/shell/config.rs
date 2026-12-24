@@ -7,11 +7,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nuo_ui_primitives::{ColorSchemeConfig, ThemeFile};
+use nuo_ui_primitives::ThemeFile;
 
 use nuo_view::tui_config::TuiConfig;
 #[cfg(test)]
-use nuo_view::tui_config::{THINKING_KEY, reasoning_default_expanded, tool_default_expanded};
+use nuo_view::tui_config::{THINKING_KEY, reasoning_default_expanded};
 
 /// The effective global-chord overrides declared in `[keybindings]`.
 /// Empty when the user has not customized any global chord.
@@ -120,52 +120,11 @@ pub fn load_all_theme_files() -> Vec<ThemeFile> {
     all_themes
 }
 
-/// Available color schemes: load user theme files (IO), then project purely.
-pub fn available_color_schemes() -> Vec<nuo_ui_primitives::theme::ColorSchemePreset> {
-    nuo_ui_primitives::theme::Theme::available_color_schemes_from(&load_all_theme_files())
-}
-
-/// Canonicalize a persisted scheme id against the user's theme files.
-pub fn normalize_color_scheme(name: &str) -> String {
-    nuo_ui_primitives::theme::Theme::normalize_color_scheme_from(name, &load_all_theme_files())
-}
-
-/// Index of a scheme id within the available schemes.
-pub fn color_scheme_index(name: &str) -> usize {
-    nuo_ui_primitives::theme::Theme::color_scheme_index_from(name, &load_all_theme_files())
-}
-
-/// Human label for a scheme id within the available schemes.
-pub fn color_scheme_label(name: &str) -> String {
-    nuo_ui_primitives::theme::Theme::color_scheme_label_from(name, &load_all_theme_files())
-}
-
-/// Build a renderer theme for a scheme id with user theme files.
-pub fn theme_from_color_scheme(
-    name: &str,
-    custom: &ColorSchemeConfig,
-) -> nuo_ui_primitives::theme::Theme {
-    nuo_ui_primitives::theme::Theme::from_color_scheme_from(name, custom, &load_all_theme_files())
-}
-
-/// Resolve a theme with adaptive profile fallback and user theme files.
-pub fn resolve_theme_with_profile(
-    name: &str,
-    custom: &ColorSchemeConfig,
-    profile: &graticule::TerminalProfile,
-) -> nuo_ui_primitives::theme::Theme {
-    nuo_ui_primitives::theme::Theme::resolve_with_profile(
-        name,
-        custom,
-        &load_all_theme_files(),
-        profile,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shell::keymap::{KeyCode, KeyModifiers};
+    use nuo_ui_primitives::ColorSchemeConfig;
     use std::collections::HashMap;
 
     fn config(defaults: &[(&str, bool)]) -> TuiConfig {
@@ -179,36 +138,6 @@ mod tests {
         }
     }
 
-    /// The declared component policy: `edit_text` / `write_file` (Diffs) and
-    /// `todo` open by default; everything else — including the shell family
-    /// (Command) and undeclared tools — stays collapsed.
-    #[test]
-    fn unlisted_tool_falls_back_to_declared_component_default() {
-        let cfg = TuiConfig::default();
-        assert!(tool_default_expanded(&cfg, "edit_text"));
-        assert!(tool_default_expanded(&cfg, "write_file"));
-        assert!(!tool_default_expanded(&cfg, "execute_command"));
-        assert!(tool_default_expanded(&cfg, "todo"));
-        assert!(tool_default_expanded(&cfg, "write_todos"));
-        assert!(!tool_default_expanded(&cfg, "read"));
-        // Undeclared (dynamic / MCP) tools are never open by default.
-        assert!(!tool_default_expanded(&cfg, "mcp__foo__bar"));
-    }
-
-    #[test]
-    fn explicit_override_wins_over_declared_default() {
-        let cfg = config(&[
-            ("edit_text", false),
-            ("execute_command", true),
-            ("read", true),
-        ]);
-        assert!(!tool_default_expanded(&cfg, "edit_text"));
-        assert!(tool_default_expanded(&cfg, "execute_command"));
-        assert!(tool_default_expanded(&cfg, "read"));
-        // Still falls back for unlisted tools.
-        assert!(!tool_default_expanded(&cfg, "search_text"));
-    }
-
     #[test]
     fn thinking_defaults_collapsed_and_is_overridable() {
         assert!(!reasoning_default_expanded(&TuiConfig::default()));
@@ -220,14 +149,14 @@ mod tests {
     fn parses_tui_table_from_toml() {
         let toml = r#"
 [default_expanded]
-edit_text = true
-execute_command = true
+diff = false
+terminal = true
 thinking = true
 "#;
         let cfg: TuiConfig = toml::from_str(toml).expect("parses");
-        assert!(tool_default_expanded(&cfg, "edit_text"));
-        assert!(tool_default_expanded(&cfg, "execute_command"));
-        assert!(!tool_default_expanded(&cfg, "read"));
+        assert_eq!(cfg.default_expanded.get("diff"), Some(&false));
+        assert_eq!(cfg.default_expanded.get("terminal"), Some(&true));
+        assert!(!cfg.default_expanded.contains_key("code"));
         assert!(reasoning_default_expanded(&cfg));
     }
 
@@ -303,8 +232,6 @@ bogus = "ctrl+z"
     fn empty_config_yields_defaults() {
         let cfg: TuiConfig = toml::from_str("").expect("empty parses");
         assert!(cfg.default_expanded.is_empty());
-        assert!(tool_default_expanded(&cfg, "edit_text"));
-        assert!(tool_default_expanded(&cfg, "write_file"));
         assert!(!reasoning_default_expanded(&cfg));
     }
 
@@ -439,24 +366,5 @@ error = "#dc322f"
             !serialized.contains("[keybindings]"),
             "empty keybindings must not be serialized, got:\n{serialized}"
         );
-    }
-
-    #[test]
-    fn set_component_default_expanded_prunes_when_matching_default() {
-        let mut cfg = TuiConfig::default();
-        let comp = nuo_view::tools::component_for("execute_command").expect("command component");
-        assert!(!comp.default_expanded());
-
-        // Overriding to true inserts into map
-        nuo_view::tui_config::set_component_default_expanded(&mut cfg, comp, true);
-        assert_eq!(cfg.default_expanded.get("execute_command"), Some(&true));
-
-        // Reverting to false (declared default) removes from map
-        nuo_view::tui_config::set_component_default_expanded(&mut cfg, comp, false);
-        assert!(!cfg.default_expanded.contains_key("execute_command"));
-        assert!(cfg.default_expanded.is_empty());
-
-        // And tool_default_expanded still resolves to false via component fallback
-        assert!(!tool_default_expanded(&cfg, "execute_command"));
     }
 }

@@ -2,7 +2,7 @@
 
 Standalone pure-protocol terminal client (CLI + interactive TUI) for [`runnuo/nuo-server`](https://github.com/runnuo/nuo-server).
 
-`nuo-cli` has **zero backend runtime dependencies**: it links Wire contracts and host primitives from `../nuo-lib`, and speaks the documented Wire Protocol over local IPC or WebSocket/HTTP. It never spawns or owns the server process.
+`nuo-cli` has **zero backend runtime dependencies**: it links Wire contracts and host primitives from `nuo-lib`, and speaks the documented Wire Protocol over local IPC or WebSocket/HTTP. It never spawns or owns the server process.
 
 [Local verification](docs/dev/local-verification.md)
 
@@ -39,13 +39,17 @@ nuo --remote wss://nuo.example.com
 
 The default build runs both `--headless` prompts and the TUI. A build with `--no-default-features` is for management commands only.
 
+## CLI plugins
+
+[Install a local CLI plugin](docs/reference/tui/plugins.md) for ASCII glyphs, landing art and navigation shortcuts. [console.json](examples/plugins/console.json) is a complete example. Server tools, roles and providers remain under `nuo-server plugin`.
+
 ## Workspace Layout
 
 - `src/` — `nuo` binary (CLI commands, headless mode, interactive TUI shell)
 - `crates/nuo-view` — pure, zero-IO domain presentation views
 - `crates/nuo-ui-primitives` — domain-agnostic terminal UI primitives and themes
 
-Shared crates are consumed from `../nuo-lib/crates/` (`nuo-protocol`, `nuo-host`); none are mirrored here.
+Cargo pins `nuo-protocol`, `nuo-host` and `nuo-ui-view` to a release of `nuo-lib`. To test an unreleased sibling checkout, run `cargo test --config scripts/dev/nuo-siblings.toml --workspace` in a disposable copy of this repository next to `nuo-lib`. Cargo updates the copy's lockfile for the path dependencies.
 
 ## Documentation
 

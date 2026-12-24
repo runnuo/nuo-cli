@@ -10,8 +10,7 @@ use std::collections::HashMap;
 use nuo_ui_primitives::ColorSchemeConfig;
 use serde::{Deserialize, Serialize};
 
-use crate::disclosure_config::{DisclosureSource, reasoning_expanded, tool_expanded};
-use crate::tools::ToolComponent;
+use crate::disclosure_config::{Component, DisclosureSource, reasoning_expanded};
 
 pub use crate::disclosure_config::THINKING_KEY;
 
@@ -94,35 +93,25 @@ impl DisclosureSource for TuiConfig {
     }
 }
 
-/// Effective default-expand state for a tool step. An explicit config entry
-/// wins; otherwise the declared component default applies; a tool with no
-/// declared component (MCP / unknown) stays collapsed.
-pub fn tool_default_expanded(config: &TuiConfig, name: &str) -> bool {
-    tool_expanded(config, name)
-}
-
 /// Effective default-expand state for a reasoning trace. Defaults to
 /// collapsed (`false`) when not configured.
 pub fn reasoning_default_expanded(config: &TuiConfig) -> bool {
     reasoning_expanded(config)
 }
 
-/// Record a user's disclosure choice for one interactive tool component.
-///
-/// If `expanded` equals the component's declared default, the override is pruned
-/// from `config.default_expanded` so the configuration stays minimal and clean.
-/// When it differs, every name the component claims is written so aliases
-/// honour the choice.
-pub fn set_component_default_expanded(
-    config: &mut TuiConfig,
-    component: &ToolComponent,
-    expanded: bool,
-) {
-    for name in component.names() {
-        if expanded == component.default_expanded() {
-            config.default_expanded.remove(name);
-        } else {
-            config.default_expanded.insert(name.to_string(), expanded);
+/// Cycle through automatic, expanded and collapsed. Automatic defers to the
+/// declared or persisted hint. An explicit false always overrides a true hint.
+pub fn cycle_component_disclosure(config: &mut TuiConfig, component: &Component) {
+    let key = component.id;
+    match config.disclosure_default(key) {
+        None => {
+            config.default_expanded.insert(key.into(), true);
+        }
+        Some(true) => {
+            config.default_expanded.insert(key.into(), false);
+        }
+        Some(false) => {
+            config.default_expanded.remove(key);
         }
     }
 }

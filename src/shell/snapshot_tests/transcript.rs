@@ -318,10 +318,10 @@ fn collapsed_tool_steps_stack_flush() {
     let header_idx: Vec<usize> = grid
         .lines()
         .enumerate()
-        .filter(|(_, l)| l.contains("Read ") && (l.contains('+') || l.contains('-')))
+        .filter(|(_, l)| l.contains("read ") && (l.contains('+') || l.contains('-')))
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(header_idx.len(), 3, "expected three Read headers:\n{grid}");
+    assert_eq!(header_idx.len(), 3, "expected three read headers:\n{grid}");
     assert_eq!(
         header_idx[1] - header_idx[0],
         1,
@@ -412,7 +412,7 @@ fn user_message_before_tool_step_has_single_separator_row() {
         .expect("user text row must render");
     let tool_idx = rows
         .iter()
-        .position(|row| row.contains("Read ") && row.contains('+'))
+        .position(|row| row.contains("read ") && row.contains('+'))
         .expect("collapsed tool header must render");
 
     // User row + one bottom transition row + one blank separator row + header.
@@ -906,7 +906,7 @@ fn default_turn_header_has_one_gap_before_first_tool() {
         .expect("turn header must render");
     let tool_idx = rows
         .iter()
-        .position(|row| row.contains("Read ") && row.contains('+'))
+        .position(|row| row.contains("read ") && row.contains('+'))
         .expect("tool header must render");
 
     assert_eq!(
@@ -1063,7 +1063,7 @@ fn same_turn_segments_have_gaps_but_parallel_tools_stay_flush() {
     let tool_idx: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.contains("Read ") && row.contains('+'))
+        .filter(|(_, row)| row.contains("read ") && row.contains('+'))
         .map(|(index, _)| index)
         .collect();
 
@@ -1111,7 +1111,7 @@ fn different_tool_turns_have_one_vertical_gap() {
     let tool_rows: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.contains("Read ") && row.contains('+'))
+        .filter(|(_, row)| row.contains("read ") && row.contains('+'))
         .map(|(index, _)| index)
         .collect();
 
@@ -1208,11 +1208,11 @@ fn seam_steer_terminates_the_turn_band() {
         .expect("steer interjection renders");
     let first_work = rows
         .iter()
-        .position(|row| row.contains("Read a.rs"))
+        .position(|row| row.contains("read a.rs"))
         .expect("pre-steer work renders");
     let resumed_work = rows
         .iter()
-        .position(|row| row.contains("Read b.rs"))
+        .position(|row| row.contains("read b.rs"))
         .expect("post-steer work renders");
     assert!(
         first_work < steer_row && steer_row < resumed_work,

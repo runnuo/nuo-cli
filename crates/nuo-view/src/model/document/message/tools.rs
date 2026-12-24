@@ -3,7 +3,8 @@ use super::super::helpers::*;
 use super::super::types::*;
 use super::{TranscriptMessage, next_message_id};
 use crate::model::interactive::InteractiveEntry;
-use nuo_protocol::Role;
+use crate::tools::ToolDisplayCatalog;
+use nuo_protocol::{Role, ToolOutput};
 
 impl TranscriptMessage {
     /// whether this step is still ingesting its arguments (announced,
@@ -35,6 +36,7 @@ impl TranscriptMessage {
         let MessageKind::ToolStep {
             id: incoming_id,
             name: incoming_name,
+            catalog: incoming_catalog,
             arguments: incoming_arguments,
             status: incoming_status,
             ..
@@ -45,6 +47,7 @@ impl TranscriptMessage {
         let MessageKind::ToolStep {
             id,
             name,
+            catalog,
             arguments,
             status,
             input_bytes,
@@ -88,6 +91,7 @@ impl TranscriptMessage {
             }
         }
         if changed {
+            *catalog = incoming_catalog.clone();
             self.refresh_tool_step();
         }
         changed
@@ -138,33 +142,26 @@ impl TranscriptMessage {
         true
     }
 
-    /// collapse a pre-dispatch step onto its dispatch `call_id` and complete arguments —
-    /// re-key the id, record arguments, and clear the slot/byte pre-dispatch state in one step.
-    /// transition from Ingesting to Executing phase by capturing `execution_started_at`.
-    /// attach the pure preview of what this call will do.
-    ///
-    /// Stored in `structured` — the same field a completed step renders its diff
-    /// from — rather than in a parallel one. A preview *is* the structured output the
-    /// step would produce, so reusing the field means the preview card and the result
-    /// card are drawn by one renderer and cannot disagree about what the change
-    /// looks like. The status stays `Executing` (or `Ingesting`), so nothing mistakes
-    /// a preview for a completed result; the terminal `ToolResult` overwrites the field
-    /// with what actually happened.
-    ///
-    /// Returns whether the step matched, so the caller can distinguish "previewed an
-    /// in-flight step" from "no step exists yet".
+    /// Route an in-flight preview through the normal result projection.
+    /// A late preview cannot replace the authoritative terminal result.
     pub fn set_tool_preview(
         &mut self,
         call_id: &str,
         preview: nuo_protocol::PreviewResult,
     ) -> bool {
-        let MessageKind::ToolStep { id, structured, .. } = &mut self.kind else {
+        let MessageKind::ToolStep {
+            id,
+            structured,
+            status,
+            ..
+        } = &mut self.kind
+        else {
             return false;
         };
-        if id != call_id {
+        if id != call_id || !status.is_running() {
             return false;
         }
-        *structured = Some(Box::new(preview.as_patch()));
+        *structured = Some(Box::new(project_result(preview.as_patch())));
         self.refresh_tool_step();
         true
     }
@@ -206,6 +203,7 @@ impl TranscriptMessage {
             kind: MessageKind::ToolStep {
                 id: id.into(),
                 name: name.into(),
+                catalog: ToolDisplayCatalog::default(),
                 profile: None,
                 arguments: arguments.into(),
                 output: None,
@@ -242,6 +240,40 @@ impl TranscriptMessage {
         message
     }
 
+    /// Attach the descriptor catalog at row creation. Rows never consult
+    /// mutable global state while rendering or restoring a session.
+    pub fn with_tool_catalog(mut self, source: &ToolDisplayCatalog) -> Self {
+        if let MessageKind::ToolStep { catalog, .. } = &mut self.kind {
+            *catalog = source.clone();
+            self.refresh_tool_step();
+        }
+        self
+    }
+
+    /// Resolve all lifecycle transitions through the same pinned-aware setter.
+    pub fn apply_tool_disclosure(
+        &mut self,
+        source: &impl crate::disclosure_config::DisclosureSource,
+    ) {
+        let MessageKind::ToolStep {
+            status,
+            name,
+            catalog,
+            structured,
+            ..
+        } = &self.kind
+        else {
+            return;
+        };
+        let expanded = crate::disclosure_config::tool_step_expanded(
+            source,
+            *status,
+            catalog.get(name),
+            structured.as_deref(),
+        );
+        self.set_tool_step_expanded(expanded);
+    }
+
     pub fn finish_tool_step(
         &mut self,
         id: &str,
@@ -249,7 +281,6 @@ impl TranscriptMessage {
         structured: nuo_protocol::ToolOutput,
         duration_ms: u64,
     ) -> bool {
-        let structured = structured.into_bounded();
         let MessageKind::ToolStep {
             id: step_id,
             output: step_output,
@@ -296,7 +327,7 @@ impl TranscriptMessage {
             ToolStepStatus::Ok
         };
         *step_output = Some(output);
-        *step_structured = Some(Box::new(structured));
+        *step_structured = Some(Box::new(project_result(structured)));
         *step_duration = Some(duration_ms);
         self.refresh_tool_step();
         true
@@ -560,7 +591,7 @@ impl TranscriptMessage {
             ..
         } = &mut self.kind
         {
-            if *user_pinned {
+            if *user_pinned || *current == expanded {
                 return;
             }
             *current = expanded;
@@ -586,77 +617,12 @@ impl TranscriptMessage {
         }
     }
 
-    /// Human-readable header for the tool step (always one line).
-    ///
-    /// Shows only what the tool did and a duration suffix for finished
-    /// states — the technical tool name lives inside the expanded body to
-    /// reduce cognitive load.
+    /// Clipboard, sticky headers and the collapsed document share the
+    /// renderer’s one-line summary and lifecycle suffix.
     pub fn tool_step_summary(&self) -> Option<String> {
-        let MessageKind::ToolStep {
-            name,
-            profile,
-            arguments,
-            status,
-            duration_ms,
-            input_bytes,
-            ..
-        } = &self.kind
-        else {
-            return None;
-        };
-        let summary = crate::tools::summary_for(name, arguments, profile.as_deref());
-        // / while the call's arguments are still streaming
-        // (`Ingesting`) append a count-only progress clause. It is a static
-        // clause — never a `+`/`-` disclosure marker, never animated. The state
-        // is read from the lifecycle, not from a second announce flag: one
-        // truth, shared with `tool_step_semantic_summary`.
-        let streaming = if status.is_ingesting() {
-            match input_bytes {
-                Some(bytes) => format!(" (receiving input {} KB)", bytes / 1024),
-                None => " (receiving input)".to_string(),
-            }
-        } else {
-            String::new()
-        };
-        Some(match status {
-            ToolStepStatus::Ingesting => format!("{summary}{streaming}"),
-            ToolStepStatus::Executing => {
-                let verb = match name.as_str() {
-                    "edit_text" | "edit" | "edit_file" | "write_file" | "write" => "applying",
-                    "execute_command" => "running",
-                    _ => "executing",
-                };
-                format!("{summary} ({verb})")
-            }
-            ToolStepStatus::Ok => match duration_ms {
-                Some(ms) => format!("{summary}{streaming} ({})", duration_text(Some(*ms))),
-                None => format!("{summary}{streaming}"),
-            },
-            ToolStepStatus::Failed => {
-                format!(
-                    "{summary}{streaming} (failed {})",
-                    duration_text(*duration_ms)
-                )
-            }
-            ToolStepStatus::Denied => {
-                format!(
-                    "{summary}{streaming} (denied {})",
-                    duration_text(*duration_ms)
-                )
-            }
-            ToolStepStatus::Cancelled => {
-                format!(
-                    "{summary}{streaming} (cancelled {})",
-                    duration_text(*duration_ms)
-                )
-            }
-            ToolStepStatus::Interrupted => {
-                format!(
-                    "{summary}{streaming} (interrupted {})",
-                    duration_text(*duration_ms)
-                )
-            }
-        })
+        let (line, suffix) = self.tool_step_semantic_summary(None)?;
+        let summary = truncate(&line.to_plain_text(), 72);
+        Some(format!("{summary}{}", suffix.unwrap_or_default()))
     }
 
     /// Structured semantic header for the tool step and optional trailing status badge.
@@ -669,7 +635,7 @@ impl TranscriptMessage {
     )> {
         let MessageKind::ToolStep {
             name,
-            profile,
+            catalog,
             arguments,
             status,
             duration_ms,
@@ -680,49 +646,13 @@ impl TranscriptMessage {
         else {
             return None;
         };
-        let effective_args_buf;
-        let effective_args = if arguments.trim().is_empty() {
-            if let Some(box_structured) = structured {
-                match &**box_structured {
-                    nuo_protocol::ToolOutput::Patch { path, old, new, .. } => {
-                        effective_args_buf = serde_json::json!({
-                            "path": path,
-                            "old_string": old,
-                            "new_string": new,
-                        })
-                        .to_string();
-                        &effective_args_buf
-                    }
-                    _ => arguments.as_str(),
-                }
-            } else {
-                arguments.as_str()
-            }
-        } else {
-            arguments.as_str()
+        let spec = catalog.get(name);
+        let view = match structured.as_deref() {
+            Some(ToolOutput::View { view, .. }) => Some(view),
+            _ => None,
         };
-        // A declarative view supplies the collapsed summary for tools the
-        // client has no presenter metadata for (third-party plugins, unknown
-        // names). Registered tools keep their presenter summary so a restored
-        // step reads exactly like the live one.
-        let use_view_summary =
-            crate::tools::component_for(name).is_none() || effective_args.trim().is_empty();
-        let semantic_line = if use_view_summary
-            && let Some(nuo_protocol::ToolOutput::View { view, .. }) = structured.as_deref()
-            && let Some(view_summary) = view.summary.as_deref()
-        {
-            nuo_ui_primitives::components::inline_layout::SemanticLine::new()
-                .push_fixed(name.clone())
-                .push_fixed(" — ")
-                .push_flexible(view_summary.to_string())
-        } else {
-            crate::tools::semantic_summary_for(
-                name,
-                effective_args,
-                profile.as_deref(),
-                workspace_root,
-            )
-        };
+        let semantic_line =
+            crate::tools::semantic_summary(name, arguments, spec, view, workspace_root);
         let suffix = match status {
             ToolStepStatus::Ingesting => {
                 let s = match input_bytes {
@@ -732,9 +662,17 @@ impl TranscriptMessage {
                 Some(s)
             }
             ToolStepStatus::Executing => {
-                let verb = match name.as_str() {
-                    "edit_text" | "edit" | "edit_file" | "write_file" | "write" => "applying",
-                    "execute_command" => "running",
+                let verb = match (
+                    structured.as_deref(),
+                    spec.and_then(|s| s.category.as_deref()),
+                ) {
+                    (Some(ToolOutput::Shell { .. }), _) | (_, Some("terminal")) => "running",
+                    (Some(ToolOutput::View { view, .. }), _)
+                        if matches!(view.root, nuo_ui_view::UiNode::Diff { .. }) =>
+                    {
+                        "applying"
+                    }
+                    (_, Some("diff")) => "applying",
                     _ => "executing",
                 };
                 Some(format!(" ({verb})"))
@@ -750,6 +688,40 @@ impl TranscriptMessage {
             }
         };
         Some((semantic_line, suffix))
+    }
+
+    /// Visit semantic patches in document order, including nested views and
+    /// historical results. The caller controls the fullscreen review UI.
+    pub fn visit_diffs(&self, mut visit: impl FnMut(&str, &nuo_protocol::PatchOp, &str, &str)) {
+        use nuo_ui_view::UiNode;
+        let MessageKind::ToolStep {
+            structured: Some(out),
+            ..
+        } = &self.kind
+        else {
+            return;
+        };
+        let ToolOutput::View { view, .. } = out.as_ref() else {
+            return;
+        };
+        if !crate::tools::supported_view(view) {
+            return;
+        }
+        let mut pending = vec![&view.root];
+        while let Some(node) = pending.pop() {
+            match node {
+                UiNode::Diff {
+                    path, op, old, new, ..
+                } => visit(path, op, old, new),
+                UiNode::Stack { children, .. } | UiNode::Section { children, .. } => {
+                    pending.extend(children.iter().rev())
+                }
+                UiNode::Tabs { tabs, .. } => {
+                    pending.extend(tabs.iter().rev().map(|tab| &tab.content))
+                }
+                _ => {}
+            }
+        }
     }
 
     /// the typed execution phase of this tool step.
@@ -777,5 +749,40 @@ impl TranscriptMessage {
             }
             terminal => Some(ToolExecutionPhase::Terminal(*terminal)),
         }
+    }
+}
+
+/// Normalize once on ingress. Typed failures have already been classified by
+/// the caller. Keep opaque outputs, including subagent timelines, intact.
+fn project_result(mut output: ToolOutput) -> ToolOutput {
+    if let ToolOutput::View { text, view, failed } = output {
+        let view = if crate::tools::supported_view(&view) {
+            view
+        } else {
+            // Unsupported trees never drive summaries, disclosure or actions.
+            // Retain the separate observation and the authoritative error flag.
+            let fallback =
+                nuo_ui_view::bounded_fallback(&view, nuo_ui_view::UI_VIEW_DEGRADED_BYTES);
+            nuo_ui_view::UiView::new(nuo_ui_view::UiNode::text("fallback", fallback), fallback)
+        };
+        return ToolOutput::View {
+            text,
+            view: view.with_failed(failed),
+            failed,
+        };
+    }
+    // Model-only framing never enters the user-facing projection. The caller
+    // keeps the unmodified output string separately for copy and diagnostics.
+    if let ToolOutput::Code { prefix, suffix, .. } = &mut output {
+        *prefix = None;
+        *suffix = None;
+    }
+    match output.to_ui_view() {
+        Some(view) => ToolOutput::View {
+            text: view.fallback.clone(),
+            failed: output.is_error(),
+            view,
+        },
+        None => output,
     }
 }

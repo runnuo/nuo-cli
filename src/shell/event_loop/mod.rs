@@ -136,22 +136,6 @@ fn frozen_event_passthrough(event: &Event) -> bool {
     }
 }
 
-pub(crate) fn tool_verb_for(name: &str) -> nuo_view::phase::ToolVerb {
-    match name {
-        "find_files" | "read" | "read_url" => nuo_view::phase::ToolVerb::Exploring,
-        "search_text" => nuo_view::phase::ToolVerb::Searching,
-        "search_web" => nuo_view::phase::ToolVerb::WebSearching,
-        "write_file" | "edit_text" => nuo_view::phase::ToolVerb::Editing,
-        "execute_command" => nuo_view::phase::ToolVerb::Running,
-        "write_todos" | "update_todo" | "todo" | "todo_update" => {
-            nuo_view::phase::ToolVerb::UpdatingTasks
-        }
-        "spawn_agent" | "delegate_code" => nuo_view::phase::ToolVerb::Delegating,
-        n if n.starts_with("mcp__") => nuo_view::phase::ToolVerb::Mcp,
-        _ => nuo_view::phase::ToolVerb::Generic,
-    }
-}
-
 /// One pass of the frozen (terminal-too-small) state.
 ///
 /// Below the usable minimum the whole UI is replaced by a centered notice.
@@ -1791,8 +1775,7 @@ mod link_handoff_tests {
     #[tokio::test]
     async fn a_handoff_installs_before_the_first_frame_is_readable() {
         let mut app = crate::shell::tests::new_app_for_relay_tests();
-        let mut link =
-            LinkTranslation::detached(Arc::new(nuo_view::tui_config::TuiConfig::default()));
+        let mut link = LinkTranslation::detached();
         let (tx, mut rx) = mpsc::channel::<LoopInput>(8);
         let (req_tx, _req_rx) = mpsc::channel::<ClientOutbound>(8);
         let (resp_tx, resp_rx) = mpsc::channel(8);

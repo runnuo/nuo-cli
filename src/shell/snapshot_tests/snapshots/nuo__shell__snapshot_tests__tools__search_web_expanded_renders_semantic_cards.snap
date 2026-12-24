@@ -1,17 +1,17 @@
 ---
-source: crates/nuo-tui/src/snapshot_tests.rs
+source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 20)"
 ---
-- Web search "rust 1.85 release notes" (0ms)
-  [1] Rust 1.85.0 released | Rust Blog
-    🌐  blog.rust-lang.org  https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.htm
-      The Rust team is happy to announce a new version of Rust, 1.85.0. Rust
-      2024 edition is now stable!
-
-  [2] What is new in Rust 1.85? - GitHub Discussions
-    🌐  github.com  https://github.com/rust-lang/rust/discussions/134900
-      A summary of major additions including async closures and standard
-      library improvements.
+- search_web rust 1.85 release notes — 2 results · DuckDuckGo (0ms)
+  Query: rust 1.85 release notes (DuckDuckGo)
+  • [blog.rust-lang.org] Rust 1.85.0 released | Rust Blog
+    https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html
+    The Rust team is happy to announce a new version of Rust, 1.85.0. Rust 2024
+    edition is now stable!
+  • [github.com] What is new in Rust 1.85? - GitHub Discussions
+    https://github.com/rust-lang/rust/discussions/134900
+    A summary of major additions including async closures and standard library
+    improvements.
 
 backgrounds:
 A=#070808  B=#111312  .=reset

@@ -13,6 +13,7 @@ This surface is the authoritative companion to the presentation substrate (`crat
 | [Layout](layout.md) | The vertical band composition, the head/footer stacks, and the design tokens that size them. |
 | [Visual Language](visual-language.md) | How labels are joined: peer enumeration, breadcrumbs, secondary measures, cause/reason, and the repo-wide prohibition on separator glyphs. |
 | [Modals](modals.md) | The overlay/dialog framework, modal sizing presets, the provider model list's name-first/id-fallback rule, and the universal multi-column budget + text-overflow + focus-reveal contract. |
+| [CLI plugins](plugins.md) | Local rendering, shortcuts and tool disclosure settings. |
 | [Interaction](interaction.md) | The input → router → action → apply → render pipeline and hit-testing registry. |
 | [Workspace Trust Review](trust-gate.md) | The thread-scene workspace-trust review: where it sits in the frame, its composition, its status vocabulary, its two-verb mandatory decision, and its thread-resident lifecycle. |
 

@@ -131,8 +131,8 @@ fn subagent_view_groups_children_into_turn_bands() {
             .position(|r| r.contains(needle))
             .unwrap_or_else(|| panic!("no row containing {needle}"))
     };
-    let t1_first = line_of("Read");
-    let t1_second = line_of("Search");
+    let t1_first = line_of("read ");
+    let t1_second = line_of("search_text ");
     assert_eq!(t1_second, t1_first + 1, "same-turn calls stay flush");
     // turn 2's header sits at least one blank row after turn 1's batch.
     let t2_header = line_of("turn 2");

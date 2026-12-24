@@ -429,6 +429,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             tab_reveal_active: false,
             tab_shimmer_active: false,
             pending_settings_category: None,
+            cli_plugins: Vec::new(),
             plugin_configs: Vec::new(),
             config_dropdown: None,
             config_selected_rect: None,

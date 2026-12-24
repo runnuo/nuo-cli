@@ -55,7 +55,6 @@ pub(crate) enum LinkWake {
 
 /// The event loop's translation state for the current connection.
 pub(crate) struct LinkTranslation {
-    tui_config: Arc<nuo_view::tui_config::TuiConfig>,
     translator: TranslatorState,
     monitor: MonitorFold,
     /// `None` while no connection is attached (or after the stream closed).
@@ -88,25 +87,20 @@ fn any_responding(app: &App) -> bool {
 
 impl LinkTranslation {
     /// A loop with no connection attached yet (the supervised start).
-    pub(crate) fn detached(tui_config: Arc<nuo_view::tui_config::TuiConfig>) -> Self {
+    pub(crate) fn detached() -> Self {
         Self {
-            translator: TranslatorState::new(tui_config.clone(), TranslatorInit::default()),
+            translator: TranslatorState::new(TranslatorInit::default()),
             monitor: MonitorFold::default(),
             resp_rx: None,
             monitor_rx: None,
             link_event_rx: None,
             link_lost: empty_link_lost(),
-            tui_config,
         }
     }
 
     /// A loop starting with a live connection (the unsupervised attach path).
-    pub(crate) fn attached(
-        tui_config: Arc<nuo_view::tui_config::TuiConfig>,
-        init: TranslatorInit,
-        inputs: LinkInputs,
-    ) -> Self {
-        let mut link = Self::detached(tui_config);
+    pub(crate) fn attached(init: TranslatorInit, inputs: LinkInputs) -> Self {
+        let mut link = Self::detached();
         link.reset_connection(init);
         link.install_inputs(inputs);
         link
@@ -131,7 +125,7 @@ impl LinkTranslation {
     }
 
     fn reset_connection(&mut self, init: TranslatorInit) {
-        self.translator = TranslatorState::new(self.tui_config.clone(), init);
+        self.translator = TranslatorState::new(init);
         self.monitor = MonitorFold::default();
         self.link_lost = empty_link_lost();
     }
@@ -162,6 +156,7 @@ impl LinkTranslation {
     fn on_response(&mut self, app: &mut App, resp: AgentResponse) -> bool {
         let out = {
             let facts = TranslateFacts {
+                tui_config: &app.session.tui_config,
                 viewed_session_id: &app.session.live_session_id,
                 awaiting_oauth_add: app.provider_editor.awaiting_oauth_add,
             };
@@ -287,10 +282,6 @@ mod tests {
     use crate::shell::client::LinkLoss;
     use nuo_protocol::{ContextTokenSnapshot, ContextTokenSource, RoundEvent, RoundScope};
 
-    fn tui_config() -> Arc<nuo_view::tui_config::TuiConfig> {
-        Arc::new(nuo_view::tui_config::TuiConfig::default())
-    }
-
     fn app() -> App {
         crate::shell::tests::new_app_for_relay_tests()
     }
@@ -333,7 +324,7 @@ mod tests {
     #[tokio::test]
     async fn a_handoff_sweeps_the_old_stream_and_discloses_its_loss() {
         let mut app = app();
-        let mut link = LinkTranslation::detached(tui_config());
+        let mut link = LinkTranslation::detached();
         let (old_inputs, old_resp_tx, _old_monitor_tx) =
             wire(Some(LinkLoss::Transport("reset by peer".to_string())));
         assert!(!link.install(&mut app, old_inputs));
@@ -365,7 +356,7 @@ mod tests {
     #[tokio::test]
     async fn a_closed_stream_discloses_a_recorded_transport_failure_once() {
         let mut app = app();
-        let mut link = LinkTranslation::detached(tui_config());
+        let mut link = LinkTranslation::detached();
         let (inputs, resp_tx, _monitor_tx) = wire(Some(LinkLoss::Transport("gone".to_string())));
         link.install(&mut app, inputs);
         let before = app.link.relink_requested;
@@ -387,7 +378,7 @@ mod tests {
     #[tokio::test]
     async fn a_clean_close_is_not_a_fault() {
         let mut app = app();
-        let mut link = LinkTranslation::detached(tui_config());
+        let mut link = LinkTranslation::detached();
         let (inputs, resp_tx, _monitor_tx) = wire(None);
         link.install(&mut app, inputs);
         let before = app.link.relink_requested;
@@ -404,7 +395,7 @@ mod tests {
     #[tokio::test]
     async fn a_reinstall_resets_per_connection_translation_state() {
         let mut app = app();
-        let mut link = LinkTranslation::detached(tui_config());
+        let mut link = LinkTranslation::detached();
         let (inputs, resp_tx, _monitor_tx) = wire(None);
         link.install(&mut app, inputs);
 
@@ -445,7 +436,7 @@ mod tests {
     async fn a_stream_delta_is_coalescible_only_while_a_thread_is_live() {
         let mut app = app();
         app.session.running_sessions.insert("t1".to_string());
-        let mut link = LinkTranslation::detached(tui_config());
+        let mut link = LinkTranslation::detached();
         let (inputs, resp_tx, _monitor_tx) = wire(None);
         link.install(&mut app, inputs);
 

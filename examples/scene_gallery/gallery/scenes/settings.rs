@@ -89,6 +89,7 @@ fn paint(
             focus: ConfigFocus::Detail,
             color_scheme: ctx.theme_id,
             custom_color_scheme: &custom,
+            cli_plugins: &[],
             plugin_configs: plugin.map(std::slice::from_ref).unwrap_or(&[]),
             workspace: "/data/projects/nuo",
             theme_files: &[],

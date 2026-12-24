@@ -90,6 +90,12 @@ pub struct TerminalParts<'a> {
 
 /// If `view`'s root is a `Terminal` node, borrow its semantic fields.
 pub fn terminal_parts(view: &UiView) -> Option<TerminalParts<'_>> {
+    let parts = terminal_node_parts(&view.root)?;
+    super::supported_view(view).then_some(parts)
+}
+
+/// Borrow a terminal from an already-validated tree, including nested nodes.
+pub(crate) fn terminal_node_parts(node: &UiNode) -> Option<TerminalParts<'_>> {
     let UiNode::Terminal {
         command,
         lines,
@@ -98,7 +104,7 @@ pub fn terminal_parts(view: &UiView) -> Option<TerminalParts<'_>> {
         truncated,
         note,
         ..
-    } = &view.root
+    } = node
     else {
         return None;
     };
@@ -113,6 +119,21 @@ pub fn terminal_parts(view: &UiView) -> Option<TerminalParts<'_>> {
 }
 
 impl ShellOutput {
+    /// Shared by the terminal renderer, full-log view and selection model.
+    pub(crate) fn from_terminal(parts: &TerminalParts<'_>) -> Self {
+        Self {
+            rows: terminal_rows(parts.lines),
+            exit: parts.exit,
+            termination: parts.termination,
+            coverage: if parts.truncated {
+                OutputCoverage::ModelTruncated
+            } else {
+                OutputCoverage::Full
+            },
+            note: parts.note.map(str::to_string),
+        }
+    }
+
     /// Derive the output view for a command step.
     ///
     /// `content` is the flat model-facing text (the legacy/restore fallback and
@@ -141,25 +162,9 @@ impl ShellOutput {
                 },
                 note: truncated_note.clone(),
             },
-            Some(ToolOutput::View { view, .. }) => {
-                if view.is_valid()
-                    && let Some(parts) = terminal_parts(view)
-                {
-                    Self {
-                        rows: terminal_rows(parts.lines),
-                        exit: parts.exit,
-                        termination: parts.termination,
-                        coverage: if parts.truncated {
-                            OutputCoverage::ModelTruncated
-                        } else {
-                            OutputCoverage::Full
-                        },
-                        note: parts.note.map(str::to_string),
-                    }
-                } else {
-                    Self::from_flat_text(content)
-                }
-            }
+            Some(ToolOutput::View { view, .. }) => terminal_parts(view)
+                .map(|parts| Self::from_terminal(&parts))
+                .unwrap_or_else(|| Self::from_flat_text(content)),
             _ => Self::from_flat_text(content),
         }
     }
@@ -275,9 +280,8 @@ impl ShellOutput {
 /// which must know *exactly* whether activating the step again would reveal
 /// anything — a rung that reveals nothing is a dead key press.
 ///
-/// The guards mirror the body dispatch in the renderer: only steps classified
-/// as [`ResultKind::Command`] get a terminal-session body, and explicit
-/// `Error` / `PermissionDenied` results render as errors rather than as output.
+/// The activation ladder only applies to a root terminal. A terminal nested
+/// inside a composite view always displays its complete log.
 pub fn command_step_fold(
     output: Option<&str>,
     structured: Option<&ToolOutput>,
@@ -293,12 +297,6 @@ pub fn command_step_fold(
 /// Derived from the structured result only: a typed `Shell` payload or a
 /// declarative `Terminal` view. Never from the tool's name.
 pub fn is_command_body(structured: Option<&ToolOutput>) -> bool {
-    if matches!(
-        structured,
-        Some(ToolOutput::Error { .. } | ToolOutput::PermissionDenied { .. })
-    ) {
-        return false;
-    }
     matches!(structured, Some(ToolOutput::Shell { .. }))
         || matches!(
             structured,

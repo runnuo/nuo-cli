@@ -96,7 +96,6 @@ pub async fn run_headless(
     while let Some(resp) = rx.recv().await {
         match &resp {
             AgentResponse::ThreadSnapshot(snapshot) => {
-                nuo_view::tools::set_declared_tool_display(snapshot.tool_display.clone());
                 provider = snapshot.provider.clone();
                 model = snapshot.model.clone();
                 continue;
@@ -208,6 +207,7 @@ pub async fn run_headless(
                     if json {
                         let event_obj = serde_json::json!({
                             "type": "tool_result",
+                            "failed": structured.is_error(),
                             "id": id,
                             "name": name,
                             "duration_ms": duration_ms,
@@ -215,16 +215,7 @@ pub async fn run_headless(
                         println!("{}", serde_json::to_string(&event_obj)?);
                         io::stdout().flush()?;
                     } else {
-                        let is_error = matches!(
-                            structured,
-                            nuo_protocol::ToolOutput::Error { .. }
-                                | nuo_protocol::ToolOutput::PermissionDenied { .. }
-                        ) || match &structured {
-                            nuo_protocol::ToolOutput::Shell { exit, .. } => {
-                                exit.is_some_and(|code| code != 0)
-                            }
-                            _ => false,
-                        };
+                        let is_error = structured.is_error();
                         let status_label = if !is_error {
                             if is_tty {
                                 "\x1b[32mcompleted\x1b[0m"

@@ -2,7 +2,7 @@
 source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 14)"
 ---
-- Ask 2 questions  Scope  Layout (0ms)
+- ask_user — Ask 2 questions Scope Layout (0ms)
   How large should the refactor be?  Scope
     • Rework the whole telemetry modal
   Which layout pieces?  Layout

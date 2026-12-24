@@ -35,8 +35,7 @@ pub(crate) fn apply_transcript_for(
     thread_id: Option<&str>,
     edit: TranscriptEdit,
 ) -> bool {
-    let tui_config = app.session.tui_config.clone();
-    let mut apply = TranscriptApply::new(tui_config);
+    let mut apply = TranscriptApply::new(&app.session.tui_config);
     let (Some(inst), is_fg) = app.threads.resolve_mut(thread_id) else {
         return false;
     };
@@ -68,17 +67,14 @@ pub(crate) fn apply_transcript_for(
         }
         PostEdit::ClearCache => inst.layout_height_cache.clear(),
     }
-    if apply.changed {
+    let changed = apply.changed;
+    if changed {
         inst.transcript_changed_pending = true;
     }
-    if is_fg {
-        if let Some(rejected) = apply.rejected_invocation {
-            restore_rejected_command_draft(app, rejected);
-        }
-        apply.changed
-    } else {
-        false
+    if is_fg && let Some(rejected) = apply.rejected_invocation {
+        restore_rejected_command_draft(app, rejected);
     }
+    is_fg && changed
 }
 
 /// The turn position and send time an edit's payload *would* join, captured
@@ -100,8 +96,8 @@ fn turn_time_adoption(
 }
 
 /// Per-edit bookkeeping accumulated while the document is mutably borrowed.
-struct TranscriptApply {
-    tui_config: nuo_view::tui_config::TuiConfig,
+struct TranscriptApply<'a> {
+    tui_config: &'a nuo_view::tui_config::TuiConfig,
     post: PostEdit,
     changed: bool,
     /// A command name the dispatcher did not recognize. Its draft was consumed
@@ -112,8 +108,8 @@ struct TranscriptApply {
     rejected_invocation: Option<String>,
 }
 
-impl TranscriptApply {
-    fn new(tui_config: nuo_view::tui_config::TuiConfig) -> Self {
+impl<'a> TranscriptApply<'a> {
+    fn new(tui_config: &'a nuo_view::tui_config::TuiConfig) -> Self {
         Self {
             tui_config,
             post: PostEdit::None,
@@ -139,7 +135,7 @@ impl TranscriptApply {
 fn apply_transcript_edit(
     messages: &mut Vec<TranscriptMessage>,
     edit: TranscriptEdit,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     match edit {
         // ---- Streaming text -------------------------------------------------
@@ -170,7 +166,7 @@ fn apply_transcript_edit(
             turn,
             delta,
             created,
-        } => apply_reasoning_delta(messages, round, turn, delta, created, &apply.tui_config),
+        } => apply_reasoning_delta(messages, round, turn, delta, created, apply.tui_config),
         TranscriptEdit::ReasoningFinalize {
             round,
             turn,
@@ -201,7 +197,6 @@ fn apply_transcript_edit(
         } => apply_tool_input_progress(messages, id, bytes, arguments, apply),
         TranscriptEdit::ToolResult {
             id,
-            name,
             output,
             structured,
             duration_ms,
@@ -209,7 +204,6 @@ fn apply_transcript_edit(
         } => apply_tool_result(
             messages,
             id,
-            name,
             output,
             structured,
             duration_ms,
@@ -277,7 +271,7 @@ fn apply_stream_text_delta(
     turn: Option<u64>,
     delta: String,
     created: Option<TranscriptMessage>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     match crate::shell::append_stream_text_delta(messages, round, turn, &delta) {
         Some(id) => apply.invalidate(id),
@@ -296,7 +290,7 @@ fn apply_stream_text_finalize(
     turn: Option<u64>,
     content: String,
     created: Option<TranscriptMessage>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     let target = messages.iter_mut().rfind(|message| {
         message.role == Role::Assistant
@@ -326,7 +320,7 @@ fn apply_stream_discard(
     messages: &mut Vec<TranscriptMessage>,
     round: u64,
     turn: u64,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     // A discarded attempt can leave **more than one** provisional
     // row behind: a thinking trace, the finalized copy of that
@@ -406,7 +400,7 @@ fn apply_reasoning_finalize(
     turn: Option<u64>,
     content: String,
     duration_ms: Option<u64>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     let target = messages.iter_mut().rfind(|message| {
         message.is_reasoning_streaming() && message.round == round && message.turn == turn
@@ -433,33 +427,19 @@ fn apply_reasoning_finalize(
 fn apply_tool_step_upsert(
     messages: &mut Vec<TranscriptMessage>,
     mut message: TranscriptMessage,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     // one id, one row. Resolve first, merge if present,
     // insert if not. Applying the same fact twice is a no-op, which
     // is what makes a duplicated or replayed frame harmless.
     let (round, turn) = (message.round, message.turn);
     message.adopt_sent_at_ms(turn_time_adoption(messages, round, turn));
-    let name = message.tool_step_name().unwrap_or_default().to_string();
-    if let Some(status) = message.tool_step_status() {
-        let default =
-            crate::shell::step_interaction::default_tool_expanded(status, &name, &apply.tui_config);
-        message.set_tool_step_expanded(default);
-    }
+    message.apply_tool_disclosure(apply.tui_config);
     let call_id = message.tool_step_call_id().unwrap_or_default().to_string();
     match find_tool_step_mut(messages, &call_id) {
         Some(existing) => {
             if existing.merge_tool_step(&message) {
-                // The lifecycle may have advanced, and the
-                // lifecycle-aware disclosure default follows it.
-                if let Some(status) = existing.tool_step_status() {
-                    let default = crate::shell::step_interaction::default_tool_expanded(
-                        status,
-                        &name,
-                        &apply.tui_config,
-                    );
-                    existing.set_tool_step_expanded(default);
-                }
+                existing.apply_tool_disclosure(apply.tui_config);
                 apply.invalidate(existing.id);
             } else {
                 apply.mark_unchanged();
@@ -473,7 +453,7 @@ fn apply_tool_step_upsert(
 fn apply_tool_calls_retracted(
     messages: &mut Vec<TranscriptMessage>,
     ids: Vec<String>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     if ids.is_empty() {
         apply.mark_unchanged();
@@ -499,7 +479,7 @@ fn apply_tool_calls_retracted(
 
 fn apply_retract_pending_tool_steps(
     messages: &mut Vec<TranscriptMessage>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     // `[INV-TOOL-ID-05]`: a round that is not running cannot be
     // ingesting a call. Ids are not needed, so this sweep is correct
@@ -517,12 +497,13 @@ fn apply_tool_preview(
     messages: &mut [TranscriptMessage],
     id: String,
     preview: nuo_protocol::PreviewResult,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     // Match by call id: the announcement (or the up-front `ToolCall`
     // for a whole-argument provider) already created the step.
     if let Some(message) = find_tool_step_mut(messages, &id) {
         if message.set_tool_preview(&id, preview) {
+            message.apply_tool_disclosure(apply.tui_config);
             apply.invalidate(message.id);
         } else {
             apply.mark_unchanged();
@@ -537,7 +518,7 @@ fn apply_tool_input_progress(
     id: String,
     bytes: usize,
     arguments: Option<String>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     match find_tool_step_mut(messages, &id) {
         Some(step) => {
@@ -557,57 +538,27 @@ fn apply_tool_input_progress(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_tool_result(
     messages: &mut Vec<TranscriptMessage>,
     id: String,
-    name: String,
     output: String,
     structured: nuo_protocol::ToolOutput,
     duration_ms: u64,
-    fallback: Option<TranscriptMessage>,
-    apply: &mut TranscriptApply,
+    mut fallback: TranscriptMessage,
+    apply: &mut TranscriptApply<'_>,
 ) {
-    let view_default_expanded = matches!(
-        &structured,
-        nuo_protocol::ToolOutput::View { view, .. } if view.default_expanded
-    );
-    // Newest-first: an id identifies one row, and `rfind` is the
-    // same "live row wins" convention every other tool arm uses.
-    let mut finished: Option<u64> = None;
-    for existing in messages.iter_mut().rev() {
-        if existing.finish_tool_step(&id, output.clone(), structured.clone(), duration_ms) {
-            if let Some(status) = existing.tool_step_status() {
-                let default = view_default_expanded
-                    || crate::shell::step_interaction::default_tool_expanded(
-                        status,
-                        &name,
-                        &apply.tui_config,
-                    );
-                existing.set_tool_step_expanded(default);
-            }
-            finished = Some(existing.id);
-            break;
+    if let Some(existing) = find_tool_step_mut(messages, &id) {
+        if existing.finish_tool_step(&id, output, structured, duration_ms) {
+            existing.apply_tool_disclosure(apply.tui_config);
+            apply.invalidate(existing.id);
+        } else {
+            // A terminal result may be replayed across a reconnect.
+            apply.mark_unchanged();
         }
-    }
-    match finished {
-        Some(id) => apply.invalidate(id),
-        None => {
-            if let Some(mut message) = fallback {
-                if let Some(status) = message.tool_step_status() {
-                    let default = view_default_expanded
-                        || crate::shell::step_interaction::default_tool_expanded(
-                            status,
-                            &name,
-                            &apply.tui_config,
-                        );
-                    message.set_tool_step_expanded(default);
-                }
-                messages.push(message);
-            } else {
-                apply.mark_unchanged();
-            }
-        }
+    } else {
+        fallback.finish_tool_step(&id, output, structured, duration_ms);
+        fallback.apply_tool_disclosure(apply.tui_config);
+        messages.push(fallback);
     }
 }
 
@@ -616,7 +567,7 @@ fn apply_tool_cancel(
     messages: &mut Vec<TranscriptMessage>,
     id: String,
     fallback: Option<TranscriptMessage>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     let mut cancelled_id: Option<u64> = None;
     for message in messages.iter_mut().rev() {
@@ -642,13 +593,14 @@ fn apply_tool_stream(
     messages: &mut [TranscriptMessage],
     id: String,
     stream: nuo_protocol::ToolStream,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
-    if !messages
-        .iter_mut()
-        .rev()
-        .any(|message| message.push_tool_stream(&id, &stream))
+    if let Some(step) = find_tool_step_mut(messages, &id)
+        && step.push_tool_stream(&id, &stream)
     {
+        step.apply_tool_disclosure(apply.tui_config);
+        apply.invalidate(step.id);
+    } else {
         apply.mark_unchanged();
     }
 }
@@ -657,13 +609,13 @@ fn apply_subagent_event(
     messages: &mut [TranscriptMessage],
     parent_call_id: String,
     event: nuo_protocol::SubagentEvent,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     if !messages
         .iter_mut()
         .rev()
         .find(|message| message.tool_step_call_id() == Some(parent_call_id.as_str()))
-        .is_some_and(|message| message.push_subagent_event(&event, &apply.tui_config))
+        .is_some_and(|message| message.push_subagent_event(&event, apply.tui_config))
     {
         apply.mark_unchanged();
     }
@@ -674,7 +626,7 @@ fn apply_settle_command_result(
     invocation: String,
     result: nuo_protocol::CommandResult,
     fallback: Option<TranscriptMessage>,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     let invocation = invocation.trim().to_string();
     // A rejected command name is the one command result that gives
@@ -757,7 +709,7 @@ fn apply_withdraw_staged_command(
     messages: &mut Vec<TranscriptMessage>,
     invocation: String,
     restore_draft: bool,
-    apply: &mut TranscriptApply,
+    apply: &mut TranscriptApply<'_>,
 ) {
     // Drop the staged optimistic row: the server's event declared the
     // reply a reading or failure, so no thread row will ever settle it. Removing

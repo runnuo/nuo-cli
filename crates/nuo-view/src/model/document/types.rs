@@ -166,6 +166,8 @@ pub enum MessageKind {
     ToolStep {
         id: String,
         name: String,
+        /// Retains the declaring thread's immutable descriptor snapshot.
+        catalog: crate::tools::ToolDisplayCatalog,
         /// The bound subagent profile name (`explore` / `plan` / `verify` / …)
         /// for a subagent-spawning tool step, populated from the first
         /// `SubagentEvent::Started` and used to label the step by its role.
@@ -173,14 +175,9 @@ pub enum MessageKind {
         profile: Option<String>,
         arguments: String,
         output: Option<String>,
-        /// Typed result. `None` until the result lands, then a
-        /// [`nuo_protocol::ToolOutput`] carrying structured data (e.g. a shell
-        /// exit code) alongside the legacy `output` text. Consumed by the
-        /// renderer for data-level classification — `finish_tool_step` derives
-        /// [`ToolStepStatus`] from `ToolOutput::is_error()` instead of
-        /// string-sniffing the output, and `bash_command_for` reads the typed
-        /// `Shell` command. The legacy `output`/`arguments` strings remain the
-        /// fallback for restored sessions that predate the typed payload.
+        /// The live stream uses a Shell buffer. On completion, results with
+        /// a presentation are projected once into the same bounded View that
+        /// history restores. Raw model output remains separately available.
         ///
         /// Boxed to keep this enum variant small: `ToolOutput` (and especially
         /// its `Subagent`/`Patch` variants) is large enough that an unboxed

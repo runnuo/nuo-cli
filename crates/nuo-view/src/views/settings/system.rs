@@ -1,4 +1,4 @@
-//! System settings panel: config file paths, environment info, and runtime metrics.
+//! Local extensions, server plugin management and runtime information.
 
 use graticule_canvas::{Frame, Line, Modifier, Rect, Span, Style};
 
@@ -17,9 +17,14 @@ pub(super) fn draw_system_detail(
 ) -> ScrollableRects {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
+    let plugins = if props.cli_plugins.is_empty() {
+        "(none)".to_owned()
+    } else {
+        props.cli_plugins.join(", ")
+    };
     let items = [
-        ("Config File", "~/.config/nuo-server/server.toml"),
-        ("Credentials", "~/.local/state/nuo-server/credentials.toml"),
+        ("CLI plugins", plugins.as_str()),
+        ("Server plugins", "nuo-server plugin list"),
         (
             "Workspace",
             if props.workspace.is_empty() {
@@ -32,20 +37,31 @@ pub(super) fn draw_system_detail(
         ("Version", env!("CARGO_PKG_VERSION")),
     ];
 
+    let stacked = body.width < 44;
+    let indent = if stacked { 3 } else { 21 };
+    let width = usize::from(body.width.saturating_sub(indent).max(1));
+    let label_style = Style::default().fg(props.theme.muted());
+    let value_style = Style::default()
+        .fg(props.theme.fg())
+        .add_modifier(Modifier::BOLD);
     for (label, val) in items {
-        lines.push(Line::from(vec![
-            Span::raw("   "),
-            Span::styled(
-                format!("{:<18}", label),
-                Style::default().fg(props.theme.muted()),
-            ),
-            Span::styled(
-                val.to_string(),
-                Style::default()
-                    .fg(props.theme.fg())
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]));
+        if stacked {
+            lines.push(Line::from(Span::styled(format!("   {label}"), label_style)));
+        }
+        for (row, segment) in crate::text_layout::wrap_text(val, width)
+            .into_iter()
+            .enumerate()
+        {
+            let prefix = if !stacked && row == 0 {
+                format!("   {label:<18}")
+            } else {
+                " ".repeat(usize::from(indent))
+            };
+            lines.push(Line::from(vec![
+                Span::styled(prefix, label_style),
+                Span::styled(segment.text, value_style),
+            ]));
+        }
         lines.push(Line::from(""));
     }
 

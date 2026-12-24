@@ -17,9 +17,9 @@ pub const REASONING_BLOCK_IDX: usize = usize::MAX - 1;
 /// as private constants in the renderer, because both audiences need the same two
 /// facts and that is exactly what drifted.
 pub const COMMAND_INVOCATION_BLOCK_IDX: usize = 0;
-/// A command body's **output** block: the rows beneath the invocation.
-/// See [`COMMAND_INVOCATION_BLOCK_IDX`].
-pub const COMMAND_OUTPUT_BLOCK_IDX: usize = 1;
+/// Every expanded tool body uses block 1 for the result. Block 0 holds
+/// the arguments or, for a root terminal, the command invocation.
+pub const TOOL_OUTPUT_BLOCK_IDX: usize = 1;
 /// Command-result header rows: same disclosure interaction as tool
 /// steps, own block index so focus/click resolution routes to the command.
 pub const COMMAND_RESULT_BLOCK_IDX: usize = usize::MAX - 3;
@@ -245,12 +245,10 @@ impl BlockRegion {
 #[derive(Debug, Clone, Default)]
 pub struct LayoutMap {
     regions: Vec<BlockRegion>,
-    /// The displayed grid text for each `Block::Table`, keyed by
-    /// `(message_idx, block_idx)`. Stored at render time because table
-    /// columns are reshaped to fit the viewport, so this grid can differ
-    /// from the width-independent `rendered` field stored on the block.
-    /// Whole-table copy (middle-click) resolves against this text.
-    table_grids: std::collections::HashMap<(usize, usize), String>,
+    /// Selectable source after client-side layout, keyed by message and
+    /// block. The table grid and the human-readable tool view can differ
+    /// from the stored document text.
+    rendered_blocks: std::collections::HashMap<(usize, usize), String>,
     /// Hit boxes for individual table cells, so a click inside a cell resolves
     /// to that cell (row-major index: `row * ncols + col`, header is row 0)
     /// rather than to the whole grid line.
@@ -494,14 +492,14 @@ impl LayoutMap {
             .map(|region| region.rect)
     }
 
-    /// Record the displayed grid text for a table block.
-    pub fn record_table_grid(&mut self, message_idx: usize, block_idx: usize, text: String) {
-        self.table_grids.insert((message_idx, block_idx), text);
+    /// Record the selectable text used by a rendered block.
+    pub fn record_rendered_block(&mut self, message_idx: usize, block_idx: usize, text: String) {
+        self.rendered_blocks.insert((message_idx, block_idx), text);
     }
 
-    /// Look up the displayed grid text previously recorded for a table block.
-    pub fn table_grid(&self, message_idx: usize, block_idx: usize) -> Option<&str> {
-        self.table_grids
+    /// Resolve selection against the text that supplied the recorded offsets.
+    pub fn rendered_block(&self, message_idx: usize, block_idx: usize) -> Option<&str> {
+        self.rendered_blocks
             .get(&(message_idx, block_idx))
             .map(String::as_str)
     }
@@ -684,10 +682,10 @@ mod tests {
         // The command body's two real indices are the other half of this census:
         // they are what every command region is registered against, so they must
         // stay below the sentinel band and stay distinct from each other.
-        assert_ne!(COMMAND_INVOCATION_BLOCK_IDX, COMMAND_OUTPUT_BLOCK_IDX);
+        assert_ne!(COMMAND_INVOCATION_BLOCK_IDX, TOOL_OUTPUT_BLOCK_IDX);
         for (name, idx) in [
             ("COMMAND_INVOCATION_BLOCK_IDX", COMMAND_INVOCATION_BLOCK_IDX),
-            ("COMMAND_OUTPUT_BLOCK_IDX", COMMAND_OUTPUT_BLOCK_IDX),
+            ("TOOL_OUTPUT_BLOCK_IDX", TOOL_OUTPUT_BLOCK_IDX),
         ] {
             assert!(idx < 1024, "{name} must stay a real block index");
         }

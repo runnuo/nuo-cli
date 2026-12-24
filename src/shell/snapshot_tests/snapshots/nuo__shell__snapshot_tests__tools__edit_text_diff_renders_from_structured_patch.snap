@@ -1,8 +1,8 @@
 ---
-source: apps/terminal/crates/mutx/src/snapshot_tests.rs
+source: src/shell/snapshot_tests/tools.rs
 expression: "render_grid(&m, 80, 30)"
 ---
-- Edit a.rs +1 -1 (0ms)
+- edit_text — a.rs (edited) (0ms)
          @@ -1 +1 @@
    1   - let x = 1;
       1+ let x = 2;
