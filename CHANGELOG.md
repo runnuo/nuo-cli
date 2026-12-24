@@ -20,4 +20,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The client mirrors the server's built-in command vocabulary exactly; the
   server catalog remains the single owner of the grammar.
-- All workspace crates are versioned in lockstep at `0.0.1`.
+- All workspace crates are versioned in lockstep at `0.0.2`.

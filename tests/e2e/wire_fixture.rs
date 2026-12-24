@@ -379,6 +379,17 @@ fn status_and_thread_list_need_only_a_wire_peer() {
     assert_eq!(rows[1].hosting, ThreadHosting::Hosted);
 }
 
+#[cfg(not(feature = "interactive"))]
+#[test]
+fn management_build_rejects_headless_prompts() {
+    let fixture = WireFixture::new().unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_nuo"));
+    let output = run_cli(bin, &fixture, &["--headless", "-p", "ping", "--json"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("interactive"));
+}
+
+#[cfg(feature = "interactive")]
 #[test]
 fn headless_turn_streams_against_the_wire_fixture() {
     let fixture = WireFixture::new().unwrap();

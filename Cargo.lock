@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "fastrand",
  "futures",
@@ -1326,8 +1326,8 @@ dependencies = [
 
 [[package]]
 name = "nuo-host"
-version = "0.0.1"
-source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.1#60752d7d30cf90997a2753ccf451772e00926b1e"
+version = "0.0.2"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.2#c9d625eba3b5364e9f54e625f306df34e6a88802"
 dependencies = [
  "arboard",
  "base64",
@@ -1347,8 +1347,8 @@ dependencies = [
 
 [[package]]
 name = "nuo-protocol"
-version = "0.0.1"
-source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.1#60752d7d30cf90997a2753ccf451772e00926b1e"
+version = "0.0.2"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.2#c9d625eba3b5364e9f54e625f306df34e6a88802"
 dependencies = [
  "async-trait",
  "base64",
@@ -1370,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-ui-primitives"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "graticule-canvas",
  "jiff",
@@ -1382,15 +1382,15 @@ dependencies = [
 
 [[package]]
 name = "nuo-ui-view"
-version = "0.0.1"
-source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.1#60752d7d30cf90997a2753ccf451772e00926b1e"
+version = "0.0.2"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.2#c9d625eba3b5364e9f54e625f306df34e6a88802"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nuo-view"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "graticule-canvas",
  "jiff",
