@@ -1,11 +1,10 @@
 # Development checkout
 
-Check `git branch --show-current` and `git worktree list` before editing.
-If a linked `local` branch exists, use it for development, including docs,
-tests and formatting. Its usual path is `../nuo-cli-local` from the
-primary checkout. Verify that the path belongs to this repository.
+Before editing, check `git status --short --branch` and `git worktree list`.
+Use `runnuo/nuo-cli` on branch `local` for development, docs and tests.
+The primary checkout at `runnuo-release/nuo-cli` on branch `main` is
+reserved for explicitly requested integration, promotion and releases.
+Both directories have the same basename. Confirm the branch after resuming.
 
-Use `main` only for an explicitly requested release, promotion or sync.
-Never discard existing changes to move work between checkouts. Keep the
-local Cargo lock and local Netune pin adjustments unstaged.
-See `nuo-lib/docs/dev/guides/worktrees.md` in the sibling library.
+Preserve pending work. Keep the local Cargo lock and Netune pin adjustments
+unstaged. See `runnuo/nuo-lib/docs/dev/guides/worktrees.md`.
