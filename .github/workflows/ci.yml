@@ -49,6 +49,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-machete,cargo-deny,cargo-nextest
+      - run: python3 -B scripts/test_dev.py
       - run: python3 scripts/dev.py verify-graph
       - name: Check linked development setup and local lock guard
         run: |
