@@ -379,12 +379,15 @@ async fn history(
             let mut cycle = None;
             let mut from_cycle = None;
             let mut to_cycle = None;
-            for pair in rest.chunks(2) {
-                let [opt, val] = pair else {
-                    return Err("missing export option value".into());
-                };
+            let mut verified_only = false;
+            let mut iter = rest.iter();
+            while let Some(opt) = iter.next() {
                 match opt.as_str() {
+                    "--verified-only" if !verified_only => {
+                        verified_only = true;
+                    }
                     "--format" if !format_set => {
+                        let val = iter.next().ok_or("missing export option value")?;
                         format = match val.as_str() {
                             "markdown" | "md" => ExportFormat::Markdown,
                             "json" => ExportFormat::Json,
@@ -393,16 +396,23 @@ async fn history(
                         format_set = true;
                     }
                     "--cycle" if cycle.is_none() => {
-                        cycle = Some(val.parse::<u64>().map_err(|_| "invalid --cycle")?)
+                        let val = iter.next().ok_or("missing export option value")?;
+                        cycle = Some(val.parse::<u64>().map_err(|_| "invalid --cycle")?);
                     }
                     "--from" if from_cycle.is_none() => {
-                        from_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --from cycle")?)
+                        let val = iter.next().ok_or("missing export option value")?;
+                        from_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --from cycle")?);
                     }
                     "--to" if to_cycle.is_none() => {
-                        to_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --to cycle")?)
+                        let val = iter.next().ok_or("missing export option value")?;
+                        to_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --to cycle")?);
                     }
-                    "--out" if out_path.is_none() && !val.trim().is_empty() => {
-                        out_path = Some(val.clone())
+                    "--out" if out_path.is_none() => {
+                        let val = iter.next().ok_or("missing export option value")?;
+                        if val.trim().is_empty() {
+                            return Err("invalid --out path".into());
+                        }
+                        out_path = Some(val.clone());
                     }
                     _ => return Err("invalid or duplicate export option".into()),
                 }
@@ -412,6 +422,7 @@ async fn history(
                 cycle,
                 from_cycle,
                 to_cycle,
+                verified_only,
             }
         }
         _ => return Err("unknown history mode".into()),
@@ -429,8 +440,13 @@ async fn history(
         if json {
             println!("{payload}");
         } else {
+            let suffix = if export.truncated {
+                " · truncated"
+            } else {
+                ""
+            };
             println!(
-                "Exported {} cycles ({:?}) to {path} · redacted: {}",
+                "Exported {} cycles ({:?}){suffix} to {path} · redacted: {}",
                 export.cycles.len(),
                 export.format,
                 export.redacted.join(", ")
