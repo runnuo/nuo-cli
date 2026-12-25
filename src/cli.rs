@@ -34,6 +34,7 @@ pub enum Mode {
     /// `nuo update …` — the self-updating client.
     Update(UpdateAction),
     Extension(Vec<String>),
+    Action(Vec<String>, bool),
     /// `nuo init [dir]` — scaffold project instructions and `.nuo/skills/`.
     ///
     /// A workspace mutation, so it lives here rather than in the composer's slash
@@ -169,7 +170,7 @@ const THREAD_SUBS: &[Spec] = &[
     Spec {
         name: "ls",
         names: &["ls", "list"],
-        about: "list thread history (filterable by --role and --workspace)",
+        about: "list thread history (filterable by --agent and --workspace)",
     },
     Spec {
         name: "stop",
@@ -204,10 +205,10 @@ fn parse_thread_bulk_args(action: &str, args: &[String]) -> Result<ThreadBulkArg
             "--all" | "-a" => parsed.all = true,
             "--force" | "-f" => parsed.force = true,
             "--dry-run" => parsed.dry_run = true,
-            "--role" | "-r" => {
+            "--agent" | "--role" | "-r" => {
                 i += 1;
                 let Some(value) = args.get(i) else {
-                    return Err(format!("thread {action}: --role needs a role id"));
+                    return Err(format!("thread {action}: --agent needs an agent id"));
                 };
                 parsed.role = Some(value.clone());
             }
@@ -218,8 +219,8 @@ fn parse_thread_bulk_args(action: &str, args: &[String]) -> Result<ThreadBulkArg
                 };
                 parsed.workspace = Some(PathBuf::from(value));
             }
-            s if s.starts_with("--role=") => {
-                parsed.role = Some(s["--role=".len()..].to_string());
+            s if s.starts_with("--agent=") || s.starts_with("--role=") => {
+                parsed.role = Some(s.split_once('=').map_or("", |(_, id)| id).to_string());
             }
             s if s.starts_with("--workspace=") => {
                 parsed.workspace = Some(PathBuf::from(&s["--workspace=".len()..]));
@@ -270,6 +271,11 @@ const COMMANDS: &[Spec] = &[
         name: "status",
         names: &["status"],
         about: "show server health, hosted threads, and diagnostics",
+    },
+    Spec {
+        name: "action",
+        names: &["action"],
+        about: "list or invoke actions on configured server plugins",
     },
     Spec {
         name: "extension",
@@ -597,7 +603,7 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                     &Spec {
                         name: "ls",
                         names: &["ls", "list"],
-                        about: "list thread history (filterable by --role and --workspace)",
+                        about: "list thread history (filterable by --agent and --workspace)",
                     },
                     &extra[..],
                 )
@@ -619,15 +625,15 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                     while i < sub_extra.len() {
                         let arg = &sub_extra[i];
                         match arg.as_str() {
-                            "--role" | "-r" => {
+                            "--agent" | "--role" | "-r" => {
                                 i += 1;
                                 let Some(value) = sub_extra.get(i) else {
-                                    return Err("thread open: --role needs a role id".into());
+                                    return Err("thread open: --agent needs an agent id".into());
                                 };
                                 role = Some(value.clone());
                             }
-                            s if s.starts_with("--role=") => {
-                                role = Some(s["--role=".len()..].to_string());
+                            s if s.starts_with("--agent=") || s.starts_with("--role=") => {
+                                role = Some(s.split_once('=').map_or("", |(_, id)| id).to_string());
                             }
                             s if s.starts_with('-') => return unexpected(s),
                             s => {
@@ -654,10 +660,10 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                         match arg.as_str() {
                             "-j" | "--json" => json_flag = true,
                             "--hosted" => hosted = true,
-                            "--role" | "-r" => {
+                            "--agent" | "--role" | "-r" => {
                                 i += 1;
                                 let Some(value) = sub_extra.get(i) else {
-                                    return Err("thread ls: --role needs a role id".into());
+                                    return Err("thread ls: --agent needs an agent id".into());
                                 };
                                 role = Some(value.clone());
                             }
@@ -669,7 +675,10 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                                 workspace = Some(PathBuf::from(value));
                             }
                             bad => {
-                                if let Some(value) = bad.strip_prefix("--role=") {
+                                if let Some(value) = bad
+                                    .strip_prefix("--agent=")
+                                    .or_else(|| bad.strip_prefix("--role="))
+                                {
                                     role = Some(value.to_string());
                                 } else if let Some(value) = bad.strip_prefix("--workspace=") {
                                     workspace = Some(PathBuf::from(value));
@@ -714,6 +723,7 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                 _ => unreachable!("thread subcommands are closed"),
             }
         }
+        "action" => Mode::Action(extra, json),
         "extension" => Mode::Extension(extra),
         "update" => {
             let mut check = false;
@@ -843,7 +853,7 @@ fn command_flags(cmd: &str) -> &'static [(&'static str, &'static str)] {
                 "open [id]",
                 "open interactive thread picker or attach by id",
             ),
-            ("--role <id>", "filter by role id"),
+            ("--agent <id>", "filter by agent id"),
             ("--workspace <path>", "filter by attached workspace path"),
             ("--hosted", "ls: only threads with a resident driver"),
             ("--dry-run", "rm: preview the filter and counts"),
@@ -891,9 +901,7 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
             );
                 out.push_str("  -p, --prompt <TEXT>    headless prompt or initial TUI input\n");
                 out.push_str("  -i, --interactive      force interactive TUI mode\n");
-                out.push_str(
-                    "  -r, --role <ROLE>      agent role (developer or installed role plugin)\n",
-                );
+                out.push_str("  -r, --agent <AGENT>    developer or installed agent\n");
                 out.push_str(
                     "  -n, --new              open a blank thread instead of restoring the desk\n",
                 );
@@ -946,6 +954,11 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
                 out.push_str("\nUse --remote <ADDR> with NUO_TOKEN or --token <TOKEN> to inspect a remote server.\n");
                 out.push_str("Local discovery is passive. Probes never create a thread. Use --json for automation.\n");
                 out.push_str("Status accepts --watch, --all, and local-only --diagnostic.\n");
+            }
+            if spec.name == "action" {
+                out.push_str(
+                    "  nuo action [--remote ADDR] list [--json]\n  nuo action --setup [DIGEST PLAN SESSION [--prompt TEXT] [--set KEY=VALUE]... [--apply REVIEW_ID]] [--json]\n  nuo action --manage PLAN [pause|edit|resume|archive] [--set KEY=VALUE]... [--apply REVIEW_ID] [--json]\n  nuo action --inspect PLAN [--json]\n  nuo action [--remote ADDR] PLAN ACTION [EVENT_ID] [--json]\n",
+                );
             }
             if spec.name == "extension" {
                 out.push_str(nuo_host::extensions::USAGE);
@@ -1395,14 +1408,14 @@ mod surface_tests {
             Mode::Thread(ThreadAction::Open { id: Some(ref id), role: None }) if id == "thr-0123"
         ));
         assert!(matches!(
-            parse(&["thread", "open", "--role", "philosophist"]).unwrap().mode,
+            parse(&["thread", "open", "--agent", "philosophist"]).unwrap().mode,
             Mode::Thread(ThreadAction::Open {
                 id: None,
                 role: Some(ref role),
             }) if role == "philosophist"
         ));
         assert!(matches!(
-            parse(&["thread", "list", "--json", "--role=philosophist"])
+            parse(&["thread", "list", "--json", "--agent=philosophist"])
                 .unwrap()
                 .mode,
             Mode::Thread(ThreadAction::List {

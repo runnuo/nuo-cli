@@ -156,12 +156,13 @@ pub fn take_from_env() -> Option<Handoff> {
 /// never inherited by accident.
 pub fn launch_context_args(argv: &[String]) -> Vec<String> {
     /// Flags that carry launch context, and whether each takes a value.
-    const CONTEXT_FLAGS: [(&str, bool); 11] = [
+    const CONTEXT_FLAGS: &[(&str, bool)] = &[
         ("--project", true),
         ("--remote", true),
         ("--token", true),
         ("--port", true),
         ("--role", true),
+        ("--agent", true),
         ("-r", true),
         ("--no-confinement", false),
         ("--auto-approve", false),

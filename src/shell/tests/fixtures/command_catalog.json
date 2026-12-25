@@ -303,23 +303,23 @@
       ]
     },
     {
-      "name": "/role",
-      "summary": "Switch agent role in place (identity and capability)",
+      "name": "/agent",
+      "summary": "Switch agent definition in place (identity and capability)",
       "usage": [
-        "/role",
-        "/role <id>",
-        "/role <id> --new",
-        "/role approve <id>",
-        "/role revoke <id>"
+        "/agent",
+        "/agent <id>",
+        "/agent <id> --new",
+        "/agent approve <id>",
+        "/agent revoke <id>"
       ],
       "examples": [
         {
-          "command": "/role developer",
-          "description": "Switch to the built-in developer role in place"
+          "command": "/agent developer",
+          "description": "Switch to the built-in developer agent in place"
         },
         {
-          "command": "/role <plugin-id> --new",
-          "description": "Start a fresh thread with an installed role plugin"
+          "command": "/agent <plugin-id> --new",
+          "description": "Start a fresh thread with an installed agent"
         }
       ],
       "intent_keywords": [
@@ -340,17 +340,63 @@
       "subcommands": [
         {
           "name": "developer",
-          "summary": "the default developer role (full native engineering capabilities)",
+          "summary": "the default developer agent (full native engineering capabilities)",
           "effect": "mutation"
         },
         {
           "name": "approve",
-          "summary": "approve an installed role plugin's content digest",
+          "summary": "approve an installed agent's content digest",
           "effect": "mutation"
         },
         {
           "name": "revoke",
-          "summary": "revoke admission for an installed role plugin",
+          "summary": "revoke admission for an installed agent",
+          "effect": "mutation"
+        }
+      ]
+    },
+    {
+      "name": "/memory",
+      "summary": "Inspect or update the active agent's personal memory",
+      "usage": [
+        "/memory",
+        "/memory pin|set <key> <value>",
+        "/memory forget <key>",
+        "/memory clear confirm"
+      ],
+      "examples": [
+        {
+          "command": "/memory pin language 默认用中文",
+          "description": "Save a response preference"
+        }
+      ],
+      "intent_keywords": [
+        "memory",
+        "preferences",
+        "profile"
+      ],
+      "category": "Agent",
+      "effect": "reading",
+      "verb_effect": "mutation",
+      "subcommands": [
+        {
+          "name": "pin",
+          "summary": "save an instruction",
+          "effect": "mutation"
+        },
+        {
+          "name": "set",
+          "summary": "save a fact",
+          "effect": "mutation"
+        },
+        {
+          "name": "forget",
+          "summary": "erase a slot and linked exchanges",
+          "effect": "mutation"
+        },
+        {
+          "name": "clear",
+          "summary": "erase current scope with confirmation",
           "effect": "mutation"
         }
       ]

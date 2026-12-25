@@ -22,7 +22,8 @@ pub enum ServerBuiltin {
     Fork,
     Models,
     Permissions,
-    Role,
+    Agent,
+    Memory,
     Search,
     Stats,
     Threads,
@@ -82,9 +83,14 @@ impl ServerBuiltin {
             "Manage installed Provider Plugins and WASM admission",
         ),
         (
-            "/role",
-            Self::Role,
-            "Switch agent role in place (identity and capability)",
+            "/memory",
+            Self::Memory,
+            "Inspect or update the active agent's personal memory",
+        ),
+        (
+            "/agent",
+            Self::Agent,
+            "Switch agent definition in place (identity and capability)",
         ),
         (
             "/search",
@@ -149,6 +155,7 @@ impl ServerBuiltin {
     /// server's own alias table: an alias the dispatcher does not resolve must
     /// never be advertised here.
     pub const ALIASES: &'static [(&'static str, Self)] = &[
+        ("/role", Self::Agent),
         ("/unattended", Self::AutoApprove),
         ("/auto", Self::AutoApprove),
         ("/delegate", Self::AutoApprove),

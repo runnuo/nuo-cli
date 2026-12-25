@@ -192,10 +192,10 @@ fn canonical_role_id_client(role_id: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Ok("developer".to_string());
     }
-    if let Some(builtin) = nuo_protocol::MainAgentRole::parse(trimmed) {
+    if let Some(builtin) = nuo_protocol::AgentSelection::parse(trimmed) {
         return Ok(builtin.as_str().to_string());
     }
-    if nuo_protocol::is_valid_role_id(trimmed) {
+    if nuo_protocol::is_valid_agent_definition_id(trimmed) {
         return Ok(trimmed.to_string());
     }
     Err(format!(

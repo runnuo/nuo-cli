@@ -163,13 +163,13 @@ fn completions_intent_keywords_suggest_canonical_command() {
     let doc = threads_cand.doc.as_ref().unwrap();
     assert_eq!(doc.name, "/threads");
 
-    // /switch suggests /models and /role
+    // /switch suggests /models and /agent
     app.composer.input = "/switch".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     let completions = app.completions();
     let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
     assert!(labels.contains(&"/models"));
-    assert!(labels.contains(&"/role"));
+    assert!(labels.contains(&"/agent"));
 }
 
 #[test]

@@ -113,7 +113,7 @@ pub use attach::{
     ServerLink, send_control_over_link,
 };
 use attach::{AttachResult, ServerLinkResult};
-pub use control::ControlOutcome;
+pub use control::{ControlOutcome, extension_action, owner_extension};
 
 pub use lifecycle::{
     ServerDiagnostics, diagnose_server, discover, ensure_server, is_process_alive, list_threads,

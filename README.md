@@ -6,6 +6,21 @@ Standalone pure-protocol terminal client (CLI + interactive TUI) for [`runnuo/nu
 
 [Local verification](docs/dev/guides/local-verification.md)
 
+## Agents
+
+Use `/agent` to list definitions, `/agent NAME` to switch in place, or
+`/agent NAME --new` to start a fresh thread. The headless form is
+`nuo thread open --agent NAME`. Thread filters also accept `--agent`.
+Older scripts can keep using `/role` and `--role`.
+
+## Server plugin actions
+
+Use `nuo action list` to discover actions on the local daemon. Run
+`nuo action PLAN ACTION [EVENT_ID] [--json]`. Only triggers take an event
+ID. For a network connection use `nuo action --remote ADDR list` with
+NUO_TOKEN set. The owner chooses which actions to share per schedule.
+Local UI extensions remain separate.
+
 ## Project setup
 
 Run `nuo init [DIR]` to create missing skills, instructions, an example skill,

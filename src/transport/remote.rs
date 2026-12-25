@@ -8,7 +8,7 @@ pub enum ClientTarget {
 }
 
 impl ClientTarget {
-    async fn dial(&self) -> Result<(BoxWireSink, BoxWireStream), AttachError> {
+    pub(super) async fn dial(&self) -> Result<(BoxWireSink, BoxWireStream), AttachError> {
         tokio::time::timeout(Duration::from_secs(10), async {
             match self {
                 Self::Local(info) => dial_local_wire(info).await,

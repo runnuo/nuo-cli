@@ -42,7 +42,7 @@ use std::collections::HashMap;
 pub(crate) fn test_command_catalog() -> nuo_protocol::CommandCatalog {
     // Generated from the server's wire catalog:
     //
-    //   cargo run -p nuo-server --example dump_command_catalog
+    //   NUO_HOME="$(mktemp -d)" cargo run -p nuo-server --example dump_command_catalog
     //
     // The catalog is server-owned (the client only renders it), so this fixture
     // is a checked-in projection of `nuo_server::composition::startup::command_catalog(&[])`.

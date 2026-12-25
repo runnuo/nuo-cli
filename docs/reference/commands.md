@@ -11,6 +11,11 @@ nuo [OPTIONS] [PROMPT]             # interactive fresh thread (or positional pro
 nuo [OPTIONS] <COMMAND>
 
 Commands:
+  action [--remote ADDR] list [--json]
+  action --setup [DIGEST PLAN SESSION [--prompt TEXT] [--set KEY=VALUE]... [--apply REVIEW_ID]] [--json]
+  action --manage PLAN [pause|edit|resume|archive] [--set KEY=VALUE]... [--apply REVIEW_ID] [--json]
+  action --inspect PLAN [--json]
+  action [--remote ADDR] PLAN ACTION [EVENT_ID] [--json]
   thread [open|ls|stop|rm]         browse, resume, stop, or delete threads
   status [--watch|--json|--all|--diagnostic]
   status [--check|--info|--ping] [--remote ADDR] [--json]
@@ -22,6 +27,45 @@ Commands:
 
 Interactive-only entrypoints are also accepted (through the TUI parser):
 `nuo attach [ID]`, `nuo dashboard`, and `nuo settings [CATEGORY]`.
+
+### Workflow lifecycle
+
+Use `nuo action --manage PLAN` locally for current settings, charges and
+retained reports. Add `pause`, `edit`, `resume` or `archive` to preview that
+operation. Repeat the same arguments with the returned `--apply REVIEW_ID`.
+Edit only while paused. Supply repeated `--set KEY=VALUE` options, including
+`plan.prompt` for the objective. Set `plan.every_secs` before the first run
+with `plan.max_cost_nano_usd` to opt into periodic work. Resume may dispatch
+immediately. Archive retains existing history and server-wide grants.
+
+### Workflow diagnostics
+
+Run `nuo action list` to find the schedule and its declared actions.
+Run `nuo action --setup` locally to list installed workflow presets with
+a trigger, including the declared keys and defaults. Use repeated
+`--set KEY=VALUE` options to override them on both preview and apply.
+For example, `--set ttl_secs=7200 --set plan.notify=high` changes Scout's
+evidence lifetime and the server notification policy. Record indices start
+at 1. Use `--json` to read `manifest.inputs` and `input_defaults`.
+
+Supply a workflow digest, unused plan ID and saved thread ID
+to preview a manual plan. Review server-wide grants and costs. Repeat the
+same arguments with `--apply REVIEW_ID` to save. In JSON, a null `confirm`
+on an unapplied preview means prerequisites need attention. The review
+includes private plan inputs. Keep it local. Use a separate trigger action
+to run the workflow.
+
+Use `nuo action --inspect PLAN` on the owner's machine for timing,
+usage and recent task results. With `--json` the result is one binding
+with a `runtime` field. Read `runtime.readiness` for the parent status,
+default route and actionable dependency findings. A saved parent needs
+to be opened before the live tool check. Remote action sharing excludes
+these diagnostics. The exit code indicates whether inspection succeeded.
+Check the reported findings separately.
+
+If the plan offers a run action, give each new request a unique event ID.
+Reuse that ID when retrying delivery. A pending signal waits for eligibility.
+Refreshing inspection is safe and does not start a task.
 
 ### Project skills
 

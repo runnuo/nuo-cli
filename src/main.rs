@@ -40,6 +40,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     match mode {
         Mode::Interactive(args) => run_interactive(args).await,
+        Mode::Action(args, json) => commands::action::run(args, json).await,
         Mode::Extension(args) => Ok(nuo_host::extensions::manage(
             &nuo_host::paths::for_app(nuo_host::paths::CLI_APP_NAME)
                 .config_dir

@@ -1,12 +1,32 @@
 use super::*;
 
 fn install_pricing_fixture() {
-    let manifest: nuo_protocol::ProviderPluginManifest = toml::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../providers/deepseek-api/provider.toml"
-    )))
+    // Keep display tests deterministic and independent of external provider checkouts.
+    let price: nuo_protocol::provider_plugin::ProviderPluginPricing = toml::from_str(
+        r#"
+models = ["deepseek-v4.1-flash"]
+[card]
+currency = "USD"
+[[card.tiers]]
+input_standard_nano_per_m = 300000000
+cache_read_nano_per_m = 6000000
+cache_write_nano_per_m = 0
+output_standard_nano_per_m = 1200000000
+[[card.off_peak.tiers]]
+input_standard_nano_per_m = 150000000
+cache_read_nano_per_m = 3000000
+cache_write_nano_per_m = 0
+output_standard_nano_per_m = 600000000
+[card.off_peak.schedule]
+anchor_offset_minutes = 480
+[[card.off_peak.schedule.peak_windows]]
+days = 31
+start_minute = 540
+end_minute = 720
+"#,
+    )
     .unwrap();
-    nuo_protocol::pricing::set_declared_pricing([(manifest.id, manifest.pricing)].into());
+    nuo_protocol::pricing::set_declared_pricing([("deepseek-api".into(), vec![price])].into());
 }
 
 #[test]
