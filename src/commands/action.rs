@@ -25,6 +25,14 @@ pub async fn run(args: Vec<String>, json: bool) -> Result<(), Box<dyn std::error
         }
         return manage(args, json).await;
     }
+    if let [flag, args @ ..] = words
+        && matches!(flag.as_str(), "--history" | "--diff" | "--export")
+    {
+        if remote.is_some() {
+            return Err("workflow history requires local IPC".into());
+        }
+        return history(flag, args, json).await;
+    }
     let catalog = extension_action(remote.as_ref(), None).await?;
     let bindings: Vec<Binding> = serde_json::from_str(&catalog)?;
     match words {
@@ -112,7 +120,11 @@ pub async fn run(args: Vec<String>, json: bool) -> Result<(), Box<dyn std::error
             let view: UiView = serde_json::from_str(&payload)?;
             println!("{}", if json { payload } else { view.fallback });
         }
-        _ => return Err("expected list, --inspect PLAN or PLAN ACTION [EVENT_ID] [--json]".into()),
+        _ => {
+            return Err(
+                "expected list, --inspect PLAN, --setup ..., --manage PLAN ..., --history PLAN ..., --diff PLAN [FROM TO], --export PLAN ... or PLAN ACTION [EVENT_ID] [--json]".into(),
+            );
+        }
     }
     Ok(())
 }
@@ -282,6 +294,160 @@ async fn manage(args: &[String], json: bool) -> Result<(), Box<dyn std::error::E
         }
         if review.applied {
             println!("{operation:?} applied to {schedule}.");
+        }
+    }
+    Ok(())
+}
+
+fn parse_status(raw: &str) -> Result<nuo_protocol::plugin::report::EvidenceStatus, String> {
+    use nuo_protocol::plugin::report::EvidenceStatus;
+    match raw {
+        "verified" => Ok(EvidenceStatus::Verified),
+        "conflict" => Ok(EvidenceStatus::Conflict),
+        "expired" => Ok(EvidenceStatus::Expired),
+        "truncated" => Ok(EvidenceStatus::Truncated),
+        "unverified" => Ok(EvidenceStatus::Unverified),
+        "missing" => Ok(EvidenceStatus::Missing),
+        _ => Err(
+            "invalid status; expected verified, conflict, expired, truncated, unverified or missing"
+                .into(),
+        ),
+    }
+}
+
+async fn history(
+    flag: &str,
+    args: &[String],
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use nuo_protocol::{
+        ControlRequest,
+        plugin::history::{ExportFormat, HistoryOperation, HistoryQuery, HistoryResponse},
+    };
+    let [schedule, rest @ ..] = args else {
+        return Err(format!("expected {flag} PLAN [OPTIONS]").into());
+    };
+    let mut out_path: Option<String> = None;
+    let operation = match flag {
+        "--history" => {
+            let mut key = None;
+            let mut status = None;
+            let mut from_cycle = None;
+            let mut to_cycle = None;
+            let mut limit = None;
+            for pair in rest.chunks(2) {
+                let [opt, val] = pair else {
+                    return Err("missing history option value".into());
+                };
+                match opt.as_str() {
+                    "--key" if key.is_none() && !val.trim().is_empty() => key = Some(val.clone()),
+                    "--status" if status.is_none() => status = Some(parse_status(val)?),
+                    "--from" if from_cycle.is_none() => {
+                        from_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --from cycle")?)
+                    }
+                    "--to" if to_cycle.is_none() => {
+                        to_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --to cycle")?)
+                    }
+                    "--limit" if limit.is_none() => {
+                        limit = Some(val.parse::<usize>().map_err(|_| "invalid --limit")?)
+                    }
+                    _ => return Err("invalid or duplicate history option".into()),
+                }
+            }
+            HistoryOperation::Search {
+                key,
+                status,
+                from_cycle,
+                to_cycle,
+                limit,
+            }
+        }
+        "--diff" => match rest {
+            [] => HistoryOperation::Diff {
+                from_cycle: None,
+                to_cycle: None,
+            },
+            [from, to] => HistoryOperation::Diff {
+                from_cycle: Some(from.parse::<u64>().map_err(|_| "invalid FROM cycle")?),
+                to_cycle: Some(to.parse::<u64>().map_err(|_| "invalid TO cycle")?),
+            },
+            _ => return Err("expected --diff PLAN [FROM TO]".into()),
+        },
+        "--export" => {
+            let mut format = ExportFormat::Markdown;
+            let mut format_set = false;
+            let mut cycle = None;
+            let mut from_cycle = None;
+            let mut to_cycle = None;
+            for pair in rest.chunks(2) {
+                let [opt, val] = pair else {
+                    return Err("missing export option value".into());
+                };
+                match opt.as_str() {
+                    "--format" if !format_set => {
+                        format = match val.as_str() {
+                            "markdown" | "md" => ExportFormat::Markdown,
+                            "json" => ExportFormat::Json,
+                            _ => return Err("invalid --format; expected markdown or json".into()),
+                        };
+                        format_set = true;
+                    }
+                    "--cycle" if cycle.is_none() => {
+                        cycle = Some(val.parse::<u64>().map_err(|_| "invalid --cycle")?)
+                    }
+                    "--from" if from_cycle.is_none() => {
+                        from_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --from cycle")?)
+                    }
+                    "--to" if to_cycle.is_none() => {
+                        to_cycle = Some(val.parse::<u64>().map_err(|_| "invalid --to cycle")?)
+                    }
+                    "--out" if out_path.is_none() && !val.trim().is_empty() => {
+                        out_path = Some(val.clone())
+                    }
+                    _ => return Err("invalid or duplicate export option".into()),
+                }
+            }
+            HistoryOperation::Export {
+                format,
+                cycle,
+                from_cycle,
+                to_cycle,
+            }
+        }
+        _ => return Err("unknown history mode".into()),
+    };
+    let request = HistoryQuery {
+        schedule: schedule.clone(),
+        operation,
+    };
+    let payload =
+        nuo::transport::owner_extension(ControlRequest::QueryWorkflowHistory { request }).await?;
+    let response: HistoryResponse = serde_json::from_str(&payload)?;
+    if let Some(path) = out_path {
+        let export = response.export.as_ref().ok_or("missing export payload")?;
+        std::fs::write(&path, &export.content)?;
+        if json {
+            println!("{payload}");
+        } else {
+            println!(
+                "Exported {} cycles ({:?}) to {path} · redacted: {}",
+                export.cycles.len(),
+                export.format,
+                export.redacted.join(", ")
+            );
+        }
+        return Ok(());
+    }
+    if json {
+        println!("{payload}");
+    } else if let Some(export) = response.export {
+        print!("{}", export.content);
+        if !export.content.ends_with('\n') {
+            println!();
+        }
+    } else {
+        for line in response.lines() {
+            println!("{}", line.replace(char::is_control, " "));
         }
     }
     Ok(())
