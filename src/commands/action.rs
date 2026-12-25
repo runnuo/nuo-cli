@@ -303,13 +303,14 @@ fn parse_status(raw: &str) -> Result<nuo_protocol::plugin::report::EvidenceStatu
     use nuo_protocol::plugin::report::EvidenceStatus;
     match raw {
         "verified" => Ok(EvidenceStatus::Verified),
+        "reported" => Ok(EvidenceStatus::Reported),
         "conflict" => Ok(EvidenceStatus::Conflict),
         "expired" => Ok(EvidenceStatus::Expired),
         "truncated" => Ok(EvidenceStatus::Truncated),
         "unverified" => Ok(EvidenceStatus::Unverified),
         "missing" => Ok(EvidenceStatus::Missing),
         _ => Err(
-            "invalid status; expected verified, conflict, expired, truncated, unverified or missing"
+            "invalid status; expected verified, reported, conflict, expired, truncated, unverified or missing"
                 .into(),
         ),
     }
