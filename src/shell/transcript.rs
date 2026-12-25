@@ -79,6 +79,8 @@ pub(super) fn transcript_message_from_core(message: Message) -> Option<Transcrip
             .filter(|effort| !effort.is_empty() && !effort.eq_ignore_ascii_case("none"));
         msg.sent_at_ms = sent_at_ms;
         msg.injection_origin = message.origin;
+        msg.speaker_id = message.speaker_id;
+        msg.speaker_name = message.speaker_name;
         // Infer the turn origin for restored user messages. There is no slash
         // case: a command is a ledger row, never a message, so nothing to
         // classify here.
@@ -370,6 +372,8 @@ fn transcript_from_core_inner(
                 thinking.provider = provider.clone();
                 thinking.model = model.clone();
                 thinking.effort = effort.clone();
+                thinking.speaker_id = message.speaker_id.clone();
+                thinking.speaker_name = message.speaker_name.clone();
                 // The trace is a component of *this* assistant message's turn, so
                 // it carries that message's send time. Without this the restored
                 // band header lost its `HH:MM` whenever thinking was the turn's
@@ -408,6 +412,8 @@ fn transcript_from_core_inner(
                     step.provider = provider.clone();
                     step.model = model.clone();
                     step.effort = effort.clone();
+                    step.speaker_id = message.speaker_id.clone();
+                    step.speaker_name = message.speaker_name.clone();
                     if track_rounds {
                         step.round = Some(restored_round);
                         step.turn = Some(restored_turn);

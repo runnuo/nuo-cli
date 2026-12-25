@@ -1353,14 +1353,28 @@ pub(crate) fn begin_stream(messages: &mut [TranscriptMessage]) {
 /// primary stream and the subagent folding path share one accumulation
 /// mechanism: `content` and the rendered `blocks` advance together or not at
 /// all.
+#[cfg(test)]
 pub(crate) fn append_reasoning_delta(
     messages: &mut [TranscriptMessage],
     round: Option<u64>,
     turn: Option<u64>,
     delta: &str,
 ) -> Option<u64> {
+    append_reasoning_delta_for_speaker(messages, round, turn, None, delta)
+}
+
+pub(crate) fn append_reasoning_delta_for_speaker(
+    messages: &mut [TranscriptMessage],
+    round: Option<u64>,
+    turn: Option<u64>,
+    speaker_id: Option<&str>,
+    delta: &str,
+) -> Option<u64> {
     let target = messages.iter_mut().rfind(|message| {
-        message.is_reasoning() && message.round == round && message.turn == turn
+        message.is_reasoning()
+            && message.round == round
+            && message.turn == turn
+            && message.speaker_id.as_deref() == speaker_id
     })?;
     target.push_reasoning_delta(delta);
     Some(target.id)
@@ -1375,10 +1389,21 @@ pub(crate) fn append_reasoning_delta(
 /// by scanning backwards for the entry matching `(round, turn)`, **not** by
 /// "is the last message". Command entries and local notices appended between
 /// text deltas must not fork the stream into a second entry.
+#[cfg(test)]
 pub(crate) fn append_stream_text_delta(
     messages: &mut [TranscriptMessage],
     round: Option<u64>,
     turn: Option<u64>,
+    delta: &str,
+) -> Option<u64> {
+    append_stream_text_delta_for_speaker(messages, round, turn, None, delta)
+}
+
+pub(crate) fn append_stream_text_delta_for_speaker(
+    messages: &mut [TranscriptMessage],
+    round: Option<u64>,
+    turn: Option<u64>,
+    speaker_id: Option<&str>,
     delta: &str,
 ) -> Option<u64> {
     let message = messages.iter_mut().rfind(|message| {
@@ -1386,6 +1411,7 @@ pub(crate) fn append_stream_text_delta(
             && matches!(&message.kind, MessageKind::Text)
             && message.round == round
             && message.turn == turn
+            && message.speaker_id.as_deref() == speaker_id
     })?;
     message.push_stream(delta);
     Some(message.id)
@@ -1483,6 +1509,40 @@ mod streaming_appends_tests {
             messages.iter().filter(|m| m.raw.contains("world")).count(),
             1,
             "the delta must not fork a second text entry"
+        );
+    }
+
+    #[test]
+    fn room_speakers_sharing_round_and_turn_do_not_fuse_stream_deltas() {
+        use nuo_protocol::Role;
+        let mut dev = TranscriptMessage::new(Role::Assistant, "dev says ")
+            .with_speaker(Some("developer".into()), Some("Developer".into()));
+        dev.round = Some(1);
+        dev.turn = Some(1);
+        let mut messages = vec![dev];
+
+        assert!(
+            append_stream_text_delta_for_speaker(
+                &mut messages,
+                Some(1),
+                Some(1),
+                Some("developer"),
+                "hi"
+            )
+            .is_some()
+        );
+        assert_eq!(messages[0].raw, "dev says hi");
+
+        assert!(
+            append_stream_text_delta_for_speaker(
+                &mut messages,
+                Some(1),
+                Some(1),
+                Some("auditor"),
+                "audit"
+            )
+            .is_none(),
+            "different speaker in same round/turn must start a fresh message"
         );
     }
 }

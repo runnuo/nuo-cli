@@ -359,6 +359,9 @@ fn plan_turn_band(
                 if offset > 0 {
                     height += default_boundary_gap(&messages[index + offset - 1], message);
                 }
+                if speaker_badge_for(messages, index + offset).is_some() {
+                    height += 1;
+                }
                 match cached_height(cache, message) {
                     Some(h) => height += h,
                     None => {
@@ -372,6 +375,9 @@ fn plan_turn_band(
             }
             index = end;
         } else {
+            if speaker_badge_for(messages, index).is_some() {
+                height += 1;
+            }
             match cached_height(cache, &messages[index]) {
                 Some(h) => height += h,
                 None => break,
@@ -392,6 +398,74 @@ fn plan_turn_band(
 
 fn cached_height(cache: &HeightCache, message: &TranscriptMessage) -> Option<usize> {
     cache.get_with_rev(message.id, message.rev)
+}
+
+/// Speaker label painted above `messages[index]` in a multi-agent Room thread.
+///
+/// Returns `None` for single-agent threads (zero height, zero visual diff) and
+/// suppresses duplicate badges on consecutive components from the same speaker
+/// in the same round.
+pub(crate) fn speaker_badge_for(messages: &[TranscriptMessage], index: usize) -> Option<&str> {
+    let msg = messages.get(index)?;
+    if msg.role != nuo_protocol::Role::Assistant {
+        return None;
+    }
+    let label = msg
+        .speaker_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if index > 0 {
+        let prev = &messages[index - 1];
+        if prev.role == nuo_protocol::Role::Assistant
+            && prev.round == msg.round
+            && prev.speaker_id.as_deref() == msg.speaker_id.as_deref()
+            && prev.speaker_name.as_deref() == msg.speaker_name.as_deref()
+        {
+            return None;
+        }
+    }
+    Some(label)
+}
+
+fn speaker_tone(key: &str) -> nuo_ui_primitives::components::meta_strip::MetaTone {
+    use nuo_ui_primitives::components::meta_strip::MetaTone;
+    let hash = key.bytes().fold(0u32, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(u32::from(b))
+    });
+    match hash % 3 {
+        0 => MetaTone::Accent,
+        1 => MetaTone::Status,
+        _ => MetaTone::Warn,
+    }
+}
+
+#[cfg(test)]
+mod speaker_badge_tests {
+    use super::speaker_badge_for;
+    use crate::model::document::TranscriptMessage;
+    use nuo_protocol::Role;
+
+    #[test]
+    fn speaker_badge_is_silent_for_single_agent_and_deduplicates_same_speaker_run() {
+        let plain = TranscriptMessage::new(Role::Assistant, "hello");
+        assert_eq!(speaker_badge_for(&[plain], 0), None);
+
+        let mut dev_tool = TranscriptMessage::new(Role::Assistant, "checking")
+            .with_speaker(Some("developer".into()), Some("Developer".into()));
+        dev_tool.round = Some(1);
+        let mut dev_reply = TranscriptMessage::new(Role::Assistant, "done")
+            .with_speaker(Some("developer".into()), Some("Developer".into()));
+        dev_reply.round = Some(1);
+        let mut auditor_reply = TranscriptMessage::new(Role::Assistant, "lgtm")
+            .with_speaker(Some("auditor".into()), Some("Release Auditor".into()));
+        auditor_reply.round = Some(1);
+
+        let msgs = vec![dev_tool, dev_reply, auditor_reply];
+        assert_eq!(speaker_badge_for(&msgs, 0), Some("Developer"));
+        assert_eq!(speaker_badge_for(&msgs, 1), None);
+        assert_eq!(speaker_badge_for(&msgs, 2), Some("Release Auditor"));
+    }
 }
 
 /// Whether a message participates in an assistant model-request group. A group
@@ -553,12 +627,41 @@ pub struct Stream<'a, 'f> {
 }
 
 impl<'a, 'f> Stream<'a, 'f> {
-    /// No-op. The per-turn model attribution badge (`provider | model`) was
-    /// removed — the turn-band header already labels the producing model and
-    /// the compact layout needs no per-turn heading. Layouts still call this
-    /// unconditionally at the top of each message; keeping the call site means
-    /// a future per-turn label can be reintroduced in one place.
-    pub fn badge(&mut self, _mi: usize) {}
+    /// Paint the multi-agent Room speaker attribution badge (`◆ <Speaker>`) at
+    /// the start of each speaker run (ADR-0050).
+    ///
+    /// Strictly a zero-height no-op for single-agent threads (`speaker_name == None`),
+    /// preserving every existing single-agent layout invariant.
+    pub fn badge(&mut self, mi: usize) {
+        let Some(label) = speaker_badge_for(self.messages, mi) else {
+            return;
+        };
+        self.content_lines += 1;
+        if self.skip_rows > 0 {
+            self.skip_rows -= 1;
+            return;
+        }
+        if self.current_y >= self.viewport_bottom() {
+            return;
+        }
+        let msg = &self.messages[mi];
+        let tone = speaker_tone(msg.speaker_id.as_deref().unwrap_or(label));
+        let mut strip = nuo_ui_primitives::components::meta_strip::MetaStrip::new()
+            .separator("  ")
+            .lead("◆ ", tone)
+            .anchor(label);
+        if let Some(id) = msg
+            .speaker_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case(label))
+        {
+            strip = strip.detail(format!("@{id}"));
+        }
+        let rect = Rect::new(self.band.x, self.current_y, self.band.width, 1);
+        strip.render(self.frame, rect, self.theme);
+        self.current_y += 1;
+    }
 
     /// Dispatch a single message to its per-kind drawer, honoring the
     /// height-cache fast path for every settled message. Running tool/subagent/

@@ -88,6 +88,8 @@ pub struct ThreadInstance {
     /// Human-readable display name for the active agent on this thread
     /// (e.g. `"Software Developer"`, `"Article scout"`), from `HarnessSnapshot`.
     pub current_agent_name: Option<String>,
+    /// Multi-agent group chat room roster attached to this thread, if any (ADR-0050).
+    pub current_room: Option<nuo_protocol::RoomConfig>,
     pub loop_status: LoopStatus,
     pub harness_retry_pending: bool,
     pub phase: Option<nuo_view::phase::Phase>,
@@ -157,6 +159,7 @@ impl ThreadInstance {
             current_workspace: String::new(),
             current_role: None,
             current_agent_name: None,
+            current_room: None,
             loop_status: LoopStatus::Idle,
             harness_retry_pending: false,
             phase: None,

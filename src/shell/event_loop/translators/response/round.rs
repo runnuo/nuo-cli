@@ -54,6 +54,7 @@ impl TranslatorState {
             | RoundEvent::RoundInterrupted(_)
             | RoundEvent::Text(_)
             | RoundEvent::Activity(_)
+            | RoundEvent::SpeakerStarted { .. }
             | RoundEvent::TurnStarted
             | RoundEvent::StreamStart
             | RoundEvent::StreamDelta(_)
@@ -127,7 +128,9 @@ impl TranslatorState {
                 // The retry episode is over; retire any transient state,
                 // retain the authoritative round summary for `/trace`, and
                 // publish the terminal success outcome for background tabs.
-                self.thread_mut(&session_id).retry_progress = None;
+                let ts = self.thread_mut(&session_id);
+                ts.retry_progress = None;
+                ts.active_speaker = None;
                 self.chrome(
                     &session_id,
                     event_loop::mutations::ChromeEdit::RoundCompleted(summary),
@@ -147,7 +150,9 @@ impl TranslatorState {
                     },
                     (detail, _) => nuo_protocol::RoundInterrupt { detail, ..record },
                 };
-                self.thread_mut(&session_id).retry_progress = None;
+                let ts = self.thread_mut(&session_id);
+                ts.retry_progress = None;
+                ts.active_speaker = None;
                 let chrome_edit = match record.reason {
                     nuo_protocol::RoundInterruptReason::Error
                     | nuo_protocol::RoundInterruptReason::Terminated => {
@@ -167,9 +172,11 @@ impl TranslatorState {
                 self.thread_mut(&session_id).retry_progress = None;
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
+                let (speaker_id, speaker_name) = self.active_speaker_for(&session_id);
                 let mut message = TranscriptMessage::new(Role::Assistant, t)
                     .with_attribution(provider, model)
                     .with_effort(effort)
+                    .with_speaker(speaker_id, speaker_name)
                     .with_sent_at_ms(ctx.turn_sent_at.unwrap_or_else(now_ms));
                 if let Some((round, turn)) = ctx.turn_position {
                     message.round = Some(round);
@@ -201,6 +208,12 @@ impl TranslatorState {
                         event_loop::mutations::ChromeEdit::ActivityFolded(folded),
                     );
                 }
+            }
+            RoundEvent::SpeakerStarted {
+                agent_id,
+                agent_name,
+            } => {
+                self.thread_mut(&session_id).active_speaker = Some((agent_id, agent_name));
             }
             RoundEvent::TurnStarted => {
                 let Some(context) = ctx.turn_context else {
@@ -237,9 +250,11 @@ impl TranslatorState {
                 let turn = position.map(|(_, turn)| turn);
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
+                let (speaker_id, speaker_name) = self.active_speaker_for(&session_id);
                 let mut created = TranscriptMessage::new(Role::Assistant, delta.clone())
                     .with_attribution(provider, model)
                     .with_effort(effort)
+                    .with_speaker(speaker_id, speaker_name)
                     .with_sent_at_ms(sent_at_ms);
                 if let Some((r, t)) = position {
                     created.round = Some(r);
@@ -273,10 +288,12 @@ impl TranslatorState {
                 let created = if !final_content.is_empty() {
                     let (provider, model) = self.attribution_for(&session_id);
                     let effort = self.thread_effort_for(&session_id);
+                    let (speaker_id, speaker_name) = self.active_speaker_for(&session_id);
                     let mut message =
                         TranscriptMessage::new(Role::Assistant, final_content.clone())
                             .with_attribution(provider, model)
                             .with_effort(effort)
+                            .with_speaker(speaker_id, speaker_name)
                             .with_sent_at_ms(sent_at_ms);
                     if let Some((r, t)) = position {
                         message.round = Some(r);
@@ -331,9 +348,11 @@ impl TranslatorState {
                 let round = position.map(|(round, _)| round);
                 let turn = position.map(|(_, turn)| turn);
                 let effort = self.thread_effort_for(&session_id);
+                let (speaker_id, speaker_name) = self.active_speaker_for(&session_id);
                 let mut created = TranscriptMessage::reasoning(delta.clone())
                     .with_attribution(provider, model)
                     .with_effort(effort)
+                    .with_speaker(speaker_id, speaker_name)
                     .with_sent_at_ms(sent_at_ms);
                 if let Some((r, t)) = position {
                     created.round = Some(r);

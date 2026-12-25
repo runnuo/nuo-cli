@@ -455,13 +455,21 @@ fn draw_stage_surface(
         active_tab: app.surfaces.surfaces.active_tab_index(),
         ..tab_hover
     };
+    let room_header_label = app
+        .threads
+        .current_room
+        .as_ref()
+        .map(nuo_protocol::RoomConfig::header_label);
     let thread_context_props = render::ThreadContext {
-        agent: app
-            .threads
-            .current_agent_name
+        agent: room_header_label
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                app.threads
+                    .current_agent_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .or_else(|| {
                 app.threads
                     .current_role

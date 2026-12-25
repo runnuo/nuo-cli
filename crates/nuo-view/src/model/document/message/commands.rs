@@ -78,6 +78,8 @@ impl TranscriptMessage {
             turn: None,
             sent_at_ms: None,
             injection_origin: None,
+            speaker_id: None,
+            speaker_name: None,
             rev: 0,
             resume_byte: 0,
             live_blocks: 0,

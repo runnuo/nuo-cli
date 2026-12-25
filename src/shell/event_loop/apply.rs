@@ -542,6 +542,7 @@ fn apply_harness_snapshot(
     } else if let Some(name) = snapshot.agent_name.filter(|n| !n.trim().is_empty()) {
         inst.current_agent_name = Some(name);
     }
+    inst.current_room = snapshot.room;
     if let Some(ws) = snapshot.workspace {
         inst.current_workspace = nuo_view::chrome::tilde_home(std::path::Path::new(&ws));
     } else if inst.current_role.is_some() {

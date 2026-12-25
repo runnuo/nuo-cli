@@ -134,6 +134,26 @@ pub async fn run_headless(
         }
         match resp {
             AgentResponse::Round { scope, .. } => match scope.into_event() {
+                RoundEvent::SpeakerStarted {
+                    agent_id,
+                    agent_name,
+                } => {
+                    if json {
+                        let event_obj = serde_json::json!({
+                            "type": "speaker_started",
+                            "agent_id": agent_id,
+                            "agent_name": agent_name,
+                        });
+                        println!("{}", serde_json::to_string(&event_obj)?);
+                        io::stdout().flush()?;
+                    } else {
+                        if !accumulated_text.is_empty() && !accumulated_text.ends_with('\n') {
+                            println!();
+                        }
+                        println!("\n[{agent_name}]");
+                        io::stdout().flush()?;
+                    }
+                }
                 RoundEvent::Text(delta) => {
                     if json {
                         accumulated_text.push_str(&delta);

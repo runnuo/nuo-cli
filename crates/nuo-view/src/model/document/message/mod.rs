@@ -98,6 +98,9 @@ pub struct TranscriptMessage {
     pub sent_at_ms: Option<u64>,
     /// Durable provenance / injection origin stamped by the harness.
     pub injection_origin: Option<nuo_protocol::InjectionOrigin>,
+    /// Multi-agent room speaker attribution (ADR-0050). `None` for single-agent threads.
+    pub speaker_id: Option<String>,
+    pub speaker_name: Option<String>,
     /// Component state revision. Incremented on mutations so the cascade
     /// layout cache instantly detects if remeasurement is required.
     pub rev: u64,
@@ -163,6 +166,8 @@ impl TranscriptMessage {
             turn: None,
             sent_at_ms: None,
             injection_origin: None,
+            speaker_id: None,
+            speaker_name: None,
             rev: 0,
             resume_byte: resume.resume_offset,
             live_blocks: resume.live_len,
@@ -269,6 +274,16 @@ impl TranscriptMessage {
     /// call) when the channel exposes no effort.
     pub fn with_effort(mut self, effort: Option<impl Into<String>>) -> Self {
         self.effort = effort.map(Into::into);
+        self
+    }
+
+    pub fn with_speaker(
+        mut self,
+        speaker_id: Option<String>,
+        speaker_name: Option<String>,
+    ) -> Self {
+        self.speaker_id = speaker_id;
+        self.speaker_name = speaker_name;
         self
     }
 

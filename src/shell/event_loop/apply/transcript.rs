@@ -273,7 +273,10 @@ fn apply_stream_text_delta(
     created: Option<TranscriptMessage>,
     apply: &mut TranscriptApply<'_>,
 ) {
-    match crate::shell::append_stream_text_delta(messages, round, turn, &delta) {
+    let speaker_id = created.as_ref().and_then(|m| m.speaker_id.as_deref());
+    match crate::shell::append_stream_text_delta_for_speaker(
+        messages, round, turn, speaker_id, &delta,
+    ) {
         Some(id) => apply.invalidate(id),
         None => {
             if let Some(mut message) = created {
@@ -292,11 +295,13 @@ fn apply_stream_text_finalize(
     created: Option<TranscriptMessage>,
     apply: &mut TranscriptApply<'_>,
 ) {
+    let speaker_id = created.as_ref().and_then(|m| m.speaker_id.as_deref());
     let target = messages.iter_mut().rfind(|message| {
         message.role == Role::Assistant
             && matches!(&message.kind, MessageKind::Text)
             && message.round == round
             && message.turn == turn
+            && message.speaker_id.as_deref() == speaker_id
     });
     match target {
         Some(message) => {
@@ -380,7 +385,10 @@ fn apply_reasoning_delta(
 ) {
     // Reasoning traces carry no height-cache entry while
     // streaming; their deltas need no invalidation.
-    match crate::shell::append_reasoning_delta(messages, round, turn, &delta) {
+    let speaker_id = created.as_ref().and_then(|m| m.speaker_id.as_deref());
+    match crate::shell::append_reasoning_delta_for_speaker(
+        messages, round, turn, speaker_id, &delta,
+    ) {
         Some(_) => {}
         None => {
             if let Some(mut message) = created {

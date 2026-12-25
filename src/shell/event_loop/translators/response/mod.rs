@@ -76,6 +76,7 @@ struct ThreadTranslatorState {
     effort: Option<String>,
     thinking: Option<bool>,
     harness: nuo_protocol::HarnessSnapshot,
+    active_speaker: Option<(String, String)>,
     retry_progress: Option<nuo_view::retry::RetryProgress>,
     reasoning_start: Option<std::time::Instant>,
 }
@@ -98,8 +99,10 @@ impl ThreadTranslatorState {
                 retry_pending: false,
                 role: None,
                 agent_name: None,
+                room: None,
                 workspace: None,
             },
+            active_speaker: None,
             retry_progress: None,
             reasoning_start: None,
         }
@@ -202,6 +205,16 @@ impl TranslatorState {
             return ts.effort.clone();
         }
         self.current_effort.clone()
+    }
+
+    /// Active multi-agent Room speaker attribution for `thread_id`, if any.
+    fn active_speaker_for(&self, thread_id: &str) -> (Option<String>, Option<String>) {
+        if let Some(ts) = self.threads.get(thread_id)
+            && let Some((id, name)) = &ts.active_speaker
+        {
+            return (Some(id.clone()), Some(name.clone()));
+        }
+        (None, None)
     }
 
     fn transcript(&mut self, thread_id: &str, edit: E) {

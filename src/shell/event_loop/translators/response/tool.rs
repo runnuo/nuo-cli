@@ -37,6 +37,7 @@ impl TranslatorState {
                 );
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
+                let (speaker_id, speaker_name) = self.active_speaker_for(&session_id);
                 let Some(context) = ctx.turn_context else {
                     return;
                 };
@@ -46,6 +47,7 @@ impl TranslatorState {
                     .with_tool_catalog(&catalog)
                     .with_attribution(provider, model)
                     .with_effort(effort)
+                    .with_speaker(speaker_id, speaker_name)
                     // A tool-only turn has no text or thinking to own
                     // the band header: this announced step does. It
                     // carries the turn's send time so the live band
@@ -94,6 +96,7 @@ impl TranslatorState {
 
                 let (provider, model) = self.attribution_for(&session_id);
                 let effort = self.thread_effort_for(&session_id);
+                let (speaker_id, speaker_name) = self.active_speaker_for(&session_id);
                 self.thread_mut(&session_id).retry_progress = None;
                 let Some(context) = ctx.turn_context else {
                     return;
@@ -112,6 +115,7 @@ impl TranslatorState {
                     .with_tool_catalog(&catalog)
                     .with_attribution(provider, model)
                     .with_effort(effort)
+                    .with_speaker(speaker_id, speaker_name)
                     .with_sent_at_ms(sent_at_ms);
                 if let Some((round, turn)) = position {
                     message = message.with_round(round).with_turn(turn);

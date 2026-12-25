@@ -323,7 +323,11 @@ impl TranslatorState {
                     let ts = self.thread_mut(&session_id);
                     ts.harness.loop_status = snapshot.loop_status;
                     ts.harness.round_counter = snapshot.round_counter;
+                    ts.harness.room = snapshot.room.clone();
                     ts.harness.workspace_security = snapshot.workspace_security.clone();
+                    if snapshot.room.is_none() {
+                        ts.active_speaker = None;
+                    }
                 }
                 let running = !snapshot.loop_status.is_idle();
                 // View-scoped chrome: the authoritative
