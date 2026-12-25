@@ -221,7 +221,7 @@ pub fn draw_diff_scene(
         tab_bar: props.tab_bar,
         hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Diff,
-            role: None,
+            agent: None,
             context: Some(scene_context),
             context_warn: scene_warn,
             breadcrumbs: None,

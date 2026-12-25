@@ -5,15 +5,15 @@
 use super::*;
 
 #[test]
-fn thread_bar_untitled_reads_role_posture_and_workspace_silently() {
+fn thread_bar_untitled_reads_agent_posture_and_workspace_silently() {
     let context = ThreadContext {
         workspace: "~/projects/xx",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
     let row = render_thread_row(80, None, context);
-    assert!(row.starts_with("  DEVELOPER  auto  open  "), "{row}");
+    assert!(row.starts_with("  Developer  auto  open  "), "{row}");
     assert!(
         !row.contains("thread"),
         "untitled thread SceneBar must not emit a dummy thread/UUID token: {row}"
@@ -25,7 +25,7 @@ fn thread_bar_untitled_reads_role_posture_and_workspace_silently() {
 fn thread_bar_title_arrival_causes_zero_displacement_of_governance_or_workspace() {
     let context = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
@@ -34,9 +34,9 @@ fn thread_bar_title_arrival_causes_zero_displacement_of_governance_or_workspace(
 
     // Governance cluster stays at identical columns across the title lifecycle.
     assert_eq!(
-        untitled.find("DEVELOPER"),
-        titled.find("DEVELOPER"),
-        "role position must not move:\nuntitled: {untitled}\ntitled:   {titled}"
+        untitled.find("Developer"),
+        titled.find("Developer"),
+        "agent position must not move:\nuntitled: {untitled}\ntitled:   {titled}"
     );
     assert_eq!(
         untitled.find("auto  open"),
@@ -44,7 +44,7 @@ fn thread_bar_title_arrival_causes_zero_displacement_of_governance_or_workspace(
         "posture position must not move:\nuntitled: {untitled}\ntitled:   {titled}"
     );
     assert!(
-        titled.starts_with("  DEVELOPER  auto  open  Fix retry loop"),
+        titled.starts_with("  Developer  auto  open  Fix retry loop"),
         "title lands directly after the governance cluster: {titled}"
     );
     // Right-anchored workspace stays pinned at identical columns.
@@ -59,14 +59,14 @@ fn thread_bar_title_arrival_causes_zero_displacement_of_governance_or_workspace(
 fn thread_bar_reports_only_deviations_from_the_safe_default() {
     let context = ThreadContext {
         workspace: "~/projects/xx",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: false,
         confined: true,
     };
     let row = render_thread_row(80, None, context);
     assert!(
-        row.starts_with("  DEVELOPER  "),
-        "bare role token with no posture tokens in safe default: {row}"
+        row.starts_with("  Developer  "),
+        "bare agent token with no posture tokens in safe default: {row}"
     );
     assert!(!row.contains("auto"), "{row}");
     assert!(!row.contains("open"), "{row}");
@@ -90,13 +90,13 @@ fn thread_bar_posture_tokens_are_lowercase_and_unbracketed() {
 fn thread_bar_posture_tokens_join_with_pure_whitespace_no_punctuation_soup() {
     let context = ThreadContext {
         workspace: "",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
     let row = render_thread_row(80, Some("Audit auth"), context);
     assert!(
-        row.contains("DEVELOPER  auto  open  Audit auth"),
+        row.contains("Developer  auto  open  Audit auth"),
         "peer tokens use a plain two-column gap, no glyph: {row}"
     );
     assert!(!row.contains('\u{00B7}') && !row.contains('|'), "{row}");
@@ -106,12 +106,12 @@ fn thread_bar_posture_tokens_join_with_pure_whitespace_no_punctuation_soup() {
 fn thread_bar_workspace_free_hides_workspace_and_keeps_role_and_title() {
     let context = ThreadContext {
         workspace: "",
-        role: Some("philosophist"),
+        agent: Some("Philosophist"),
         unattended: false,
         confined: true,
     };
     let row = render_thread_row(80, Some("Discuss ethics"), context);
-    assert!(row.starts_with("  PHILOSOPHIST  Discuss ethics"), "{row}");
+    assert!(row.starts_with("  Philosophist  Discuss ethics"), "{row}");
     assert!(!row.contains("~/"), "{row}");
 }
 
@@ -119,14 +119,14 @@ fn thread_bar_workspace_free_hides_workspace_and_keeps_role_and_title() {
 fn thread_bar_shows_custom_user_role_token_and_framed_bracket_fallback() {
     let context = ThreadContext {
         workspace: "~/projects/xx",
-        role: Some("security-auditor"),
+        agent: Some("Security Auditor"),
         unattended: false,
         confined: true,
     };
     let chromatic = render_thread_row(80, None, context);
     assert!(
-        chromatic.starts_with("  SECURITY-AUDITOR  "),
-        "chromatic surface renders bare uppercase role: {chromatic}"
+        chromatic.starts_with("  Security Auditor  "),
+        "chromatic surface renders authentic bare agent display name: {chromatic}"
     );
     assert!(!chromatic.contains('['), "{chromatic}");
 
@@ -136,7 +136,7 @@ fn thread_bar_shows_custom_user_role_token_and_framed_bracket_fallback() {
     };
     let framed = render_thread_row_with_theme(80, None, context, &framed_theme);
     assert!(
-        framed.starts_with("  [SECURITY-AUDITOR]  "),
+        framed.starts_with("  [Security Auditor]  "),
         "non-chromatic framed surface preserves structural brackets: {framed}"
     );
 }
@@ -149,13 +149,13 @@ fn thread_bar_framed_truncation_preserves_intact_brackets() {
     };
     let context = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("security-auditor"),
+        agent: Some("Security Auditor"),
         unattended: true,
         confined: false,
     };
     let row = render_thread_row_with_theme(30, Some("Fix auth"), context, &framed_theme);
     assert!(
-        row.trim_end() == "  [SECURITY-AU…]  auto  open",
+        row.trim_end() == "  [Security Au…]  auto  open",
         "framed truncation must keep intact brackets: {row:?}"
     );
 }
@@ -166,7 +166,7 @@ fn thread_bar_framed_truncation_preserves_intact_brackets() {
 fn thread_bar_toggling_posture_never_reflows_the_workspace_path() {
     let quiet = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: false,
         confined: true,
     };
@@ -194,7 +194,7 @@ fn thread_bar_toggling_posture_never_reflows_the_workspace_path() {
 fn thread_bar_fair_share_preserves_both_title_and_workspace_leaf() {
     let context = ThreadContext {
         workspace: "~/projects/company/team/services/nuo-tui",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
@@ -204,7 +204,7 @@ fn thread_bar_fair_share_preserves_both_title_and_workspace_leaf() {
         context,
     );
     assert!(
-        row.starts_with("  DEVELOPER  auto  open  Refactor"),
+        row.starts_with("  Developer  auto  open  Refactor"),
         "{row}"
     );
     assert!(
@@ -224,15 +224,12 @@ fn thread_bar_fair_share_preserves_both_title_and_workspace_leaf() {
 fn thread_bar_untitled_gives_full_slack_to_workspace() {
     let context = ThreadContext {
         workspace: "~/projects/nuo/crates/nuo-tui",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
-    // At 50 columns (46 text): gov = `DEVELOPER  auto  open` (21), gap = 2,
-    // shared = 23 -> workspace gets all 23 cols (`.../crates/nuo-tui`) instead
-    // of being squeezed by a dummy `thread b3c4`.
     let row = render_thread_row(50, None, context);
-    assert!(row.starts_with("  DEVELOPER  auto  open  "), "{row}");
+    assert!(row.starts_with("  Developer  auto  open  "), "{row}");
     assert!(
         row.contains("nuo-tui"),
         "workspace gets full remaining slack: {row}"
@@ -249,14 +246,12 @@ fn thread_bar_untitled_gives_full_slack_to_workspace() {
 fn thread_bar_short_title_flows_slack_to_workspace() {
     let context = ThreadContext {
         workspace: "~/projects/nuo/crates/nuo-tui",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
-    // At 50 columns (46 text): gov=21, gap=2, shared=23, usable=21.
-    // `Fix auth` uses 8 < title_share(14), so 13 cols go to workspace -> `.../nuo-tui`.
     let row = render_thread_row(50, Some("Fix auth"), context);
-    assert!(row.contains("DEVELOPER  auto  open  Fix auth"), "{row}");
+    assert!(row.contains("Developer  auto  open  Fix auth"), "{row}");
     assert!(row.contains("nuo-tui"), "leaf survives from slack: {row}");
     assert!(
         !row.contains("~/projects/nuo/crates"),
@@ -271,14 +266,12 @@ fn thread_bar_short_title_flows_slack_to_workspace() {
 fn thread_bar_extreme_pressure_prefers_workspace_over_title() {
     let context = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
-    // Width 36 -> 32 text cols. gov=21, gap=2 -> shared=9, usable=7 < 4+6=10.
-    // Only workspace can fit honestly -> `nuo` (or `~/p/nuo`) survives, title omitted.
     let row = render_thread_row(36, Some("Long conversation title"), context);
-    assert!(row.starts_with("  DEVELOPER  auto  open"), "{row}");
+    assert!(row.starts_with("  Developer  auto  open"), "{row}");
     assert!(row.contains("nuo"), "workspace leaf survives: {row}");
     assert!(
         !row.contains("Long"),
@@ -291,7 +284,7 @@ fn thread_bar_extreme_pressure_prefers_workspace_over_title() {
 fn thread_bar_never_paints_beyond_the_row_width() {
     let context = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
@@ -308,39 +301,82 @@ fn thread_bar_never_paints_beyond_the_row_width() {
 }
 
 /// Below the honesty floor both title and workspace are dropped wholesale:
-/// posture and role keep the row.
+/// posture and agent keep the row.
 #[test]
 fn thread_bar_drops_optional_elements_rather_than_lying() {
     let context = ThreadContext {
         workspace: "~/projects/nuo/crates/nuo-tui",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
-    // 28 columns -> 24 text columns. Governance cluster is 21 wide, leaving
-    // 1 column after the 2-col gap — below both floors, so both drop cleanly.
     let row = render_thread_row(28, Some("Fix auth"), context);
-    assert!(row.contains("DEVELOPER  auto  open"), "{row}");
+    assert!(row.contains("Developer  auto  open"), "{row}");
     assert!(!row.contains('~'), "no fake path: {row}");
     assert!(!row.contains('…'), "no fake fragment: {row}");
 }
 
 /// Posture is safety state, so it outranks every other element on the row
-/// (`[INV-HEAD-10]`): a role token long enough to crowd it must yield.
+/// (`[INV-HEAD-10]`): an agent token long enough to crowd it must yield.
 #[test]
 fn thread_bar_posture_outranks_a_long_role_token() {
     let context = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("a-very-long-custom-user-role-name"),
+        agent: Some("Senior Enterprise Security & Compliance Auditor"),
         unattended: true,
         confined: false,
     };
     let row = render_thread_row(44, Some("Fix auth"), context);
     assert!(row.contains("auto  open"), "posture intact: {row}");
-    assert!(row.contains('…'), "role token elided instead: {row}");
+    assert!(row.contains('…'), "agent token elided instead: {row}");
     assert!(
-        !row.contains("A-VERY-LONG-CUSTOM-USER-ROLE-NAME"),
-        "full role must yield to safety state: {row}"
+        !row.contains("Senior Enterprise Security & Compliance Auditor"),
+        "full agent name must yield to safety state and cap: {row}"
+    );
+}
+
+#[test]
+fn thread_bar_caps_verbose_agent_name_and_preserves_mixed_case_and_cjk() {
+    let verbose = render_thread_row(
+        80,
+        Some("Audit"),
+        ThreadContext {
+            workspace: "~/projects/nuo",
+            agent: Some("Senior Enterprise Security & Compliance Auditor"),
+            unattended: false,
+            confined: true,
+        },
+    );
+    assert!(
+        verbose.contains('…') && verbose.contains("Audit") && verbose.contains("~/projects/nuo"),
+        "verbose agent name caps cleanly so title and workspace survive: {verbose:?}"
+    );
+
+    let cjk_cells = render_row2_cells(
+        60,
+        ViewHints {
+            kind: SceneKind::Thread,
+            context: Some("审查 PR"),
+            ..hints(SceneKind::Thread)
+        },
+        Some(ThreadContext {
+            workspace: "~/projects/nuo",
+            agent: Some("安全审计员"),
+            unattended: false,
+            confined: true,
+        }),
+        &Theme::default(),
+    );
+    let mut cjk = String::new();
+    let mut idx = 0usize;
+    while idx < cjk_cells.len() {
+        let sym = cjk_cells[idx].symbol.as_str();
+        cjk.push_str(sym);
+        idx += sym.width().max(1);
+    }
+    assert!(
+        cjk.contains("安全审计员  审查 PR") && cjk.trim_end().ends_with("~/projects/nuo"),
+        "CJK agent display names render verbatim without corruption: {cjk:?}"
     );
 }
 
@@ -351,7 +387,7 @@ fn thread_bar_never_emits_a_truncated_posture_token() {
     for width in 8u16..=80 {
         let context = ThreadContext {
             workspace: "~/projects/nuo",
-            role: Some("security-auditor"),
+            agent: Some("Security Auditor"),
             unattended: true,
             confined: false,
         };
@@ -366,7 +402,7 @@ fn thread_bar_never_emits_a_truncated_posture_token() {
     }
 }
 
-/// A non-Unicode terminal must never receive `…` from role, title, or path
+/// A non-Unicode terminal must never receive `…` from agent, title, or path
 /// truncation; all three take their marker from `theme.glyphs.ellipsis`.
 #[test]
 fn thread_bar_degrades_all_ellipsis_markers_under_ascii_glyphs() {
@@ -375,10 +411,10 @@ fn thread_bar_degrades_all_ellipsis_markers_under_ascii_glyphs() {
         ..Theme::default()
     };
 
-    // 1. Elided role token
+    // 1. Elided agent token
     let role_ctx = ThreadContext {
         workspace: "~/projects/nuo/crates/nuo-tui",
-        role: Some("security-auditor"),
+        agent: Some("Security Auditor"),
         unattended: true,
         confined: false,
     };
@@ -390,7 +426,7 @@ fn thread_bar_degrades_all_ellipsis_markers_under_ascii_glyphs() {
     // 2. Elided title
     let title_ctx = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: false,
         confined: true,
     };
@@ -406,7 +442,7 @@ fn thread_bar_degrades_all_ellipsis_markers_under_ascii_glyphs() {
     // 3. Elided single-segment path ladder
     let path_ctx = ThreadContext {
         workspace: "a-really-long-single-directory-name-with-no-nesting",
-        role: None,
+        agent: None,
         unattended: false,
         confined: true,
     };
@@ -448,7 +484,7 @@ fn thread_bar_paints_scenebar_bg_across_the_full_row_width() {
     let theme = Theme::default();
     let context = ThreadContext {
         workspace: "~/projects/xx",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: false,
         confined: true,
     };
@@ -474,12 +510,10 @@ fn thread_bar_paints_scenebar_bg_across_the_full_row_width() {
 fn thread_bar_preserves_short_root_workspace_without_dropping() {
     let context = ThreadContext {
         workspace: "/",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: false,
         confined: true,
     };
-    // Even when exact slack leaves < SCENE_BAR_WORKSPACE_MIN_COLS for "/",
-    // the full root path fits verbatim without truncation and must survive.
     let row = render_thread_row(34, Some("Fix auth"), context);
     assert!(
         row.trim_end().ends_with('/'),
@@ -501,7 +535,7 @@ fn thread_bar_preserves_short_root_workspace_without_dropping() {
 fn thread_bar_handles_cjk_title_widths_without_overflow() {
     let context = ThreadContext {
         workspace: "~/projects/nuo/crates/nuo-view",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
@@ -518,8 +552,6 @@ fn thread_bar_handles_cjk_title_widths_without_overflow() {
             &Theme::default(),
         );
         assert_eq!(cells.len(), width as usize);
-        // Reconstruct logical text skipping each wide glyph's trailing
-        // continuation cell in graticule's cell grid.
         let mut text = String::new();
         let mut idx = 0usize;
         while idx < cells.len() {
@@ -546,13 +578,13 @@ fn thread_bar_tolerates_none_context_and_empty_title() {
         Some("   "),
         ThreadContext {
             workspace: "~/projects/nuo",
-            role: Some("developer"),
+            agent: Some("Developer"),
             unattended: false,
             confined: true,
         },
     );
     assert!(
-        empty_title.starts_with("  DEVELOPER  "),
+        empty_title.starts_with("  Developer  "),
         "whitespace-only title treated as untitled/silent: {empty_title:?}"
     );
     assert!(
@@ -580,7 +612,7 @@ fn thread_bar_styles_role_brand_bold_and_title_heading_bold() {
     let theme = Theme::default();
     let context = ThreadContext {
         workspace: "~/projects/nuo",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: false,
         confined: true,
     };
@@ -595,15 +627,15 @@ fn thread_bar_styles_role_brand_bold_and_title_heading_bold() {
         &theme,
     );
     let titled_row: String = titled_cells.iter().map(|c| c.symbol.as_str()).collect();
-    let role_col = titled_row.find("DEVELOPER").expect("role token present");
+    let role_col = titled_row.find("Developer").expect("agent token present");
     assert_eq!(
         titled_cells[role_col].style.fg,
         theme.brand(),
-        "role token must use brand foreground"
+        "agent token must use brand foreground"
     );
     assert!(
         titled_cells[role_col].style.add.contains(Modifier::BOLD),
-        "role token must be bold"
+        "agent token must be bold"
     );
 
     let title_col = titled_row
@@ -630,7 +662,7 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
                 None,
                 ThreadContext {
                     workspace: "~/projects/nuo",
-                    role: Some("developer"),
+                    agent: Some("Developer"),
                     unattended: false,
                     confined: true,
                 },
@@ -643,7 +675,7 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
                 Some("Fix retry loop"),
                 ThreadContext {
                     workspace: "~/projects/nuo",
-                    role: Some("developer"),
+                    agent: Some("Developer"),
                     unattended: true,
                     confined: false,
                 },
@@ -656,7 +688,7 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
                 Some("Refactor database migration layer for multi-tenant isolation"),
                 ThreadContext {
                     workspace: "~/projects/nuo/crates/nuo-tui",
-                    role: Some("developer"),
+                    agent: Some("Developer"),
                     unattended: true,
                     confined: false,
                 },
@@ -669,7 +701,7 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
                 None,
                 ThreadContext {
                     workspace: "~/projects/nuo/crates/nuo-tui",
-                    role: Some("developer"),
+                    agent: Some("Developer"),
                     unattended: true,
                     confined: false,
                 },
@@ -682,7 +714,7 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
                 Some("Fix auth"),
                 ThreadContext {
                     workspace: "~/projects/nuo",
-                    role: Some("security-auditor"),
+                    agent: Some("Security Auditor"),
                     unattended: true,
                     confined: false,
                 },
@@ -695,7 +727,7 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
                 Some("Fix auth"),
                 ThreadContext {
                     workspace: "~/projects/nuo/crates/nuo-tui",
-                    role: Some("developer"),
+                    agent: Some("Developer"),
                     unattended: true,
                     confined: false,
                 },
@@ -705,27 +737,27 @@ fn thread_bar_golden_baselines_lock_exact_columns() {
     let expected = [
         (
             "untitled_default_posture_is_silent",
-            "  DEVELOPER                                             ~/projects/nuo",
+            "  Developer                                             ~/projects/nuo",
         ),
         (
             "titled_full_deviation_places_title_in_place",
-            "  DEVELOPER  auto  open  Fix retry loop                 ~/projects/nuo",
+            "  Developer  auto  open  Fix retry loop                 ~/projects/nuo",
         ),
         (
             "fair_share_elides_ancestors_and_long_title_before_posture_yields",
-            "  DEVELOPER  auto  open  Refactor database migra…  .../nuo-tui",
+            "  Developer  auto  open  Refactor database migra…  .../nuo-tui",
         ),
         (
             "untitled_flows_all_slack_to_workspace",
-            "  DEVELOPER  auto  open       .../crates/nuo-tui",
+            "  Developer  auto  open       .../crates/nuo-tui",
         ),
         (
             "long_role_elides_before_posture_yields",
-            "  SECURITY-AUDI…  auto  open",
+            "  Security Audi…  auto  open",
         ),
         (
             "narrow_row_drops_optional_elements_but_keeps_posture",
-            "  DEVELOPER  auto  open",
+            "  Developer  auto  open",
         ),
     ];
     for ((name, actual), (exp_name, exp_row)) in cases.iter().zip(expected.iter()) {

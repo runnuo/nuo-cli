@@ -267,7 +267,7 @@ pub fn draw_dashboard(
         tab_bar,
         hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Dashboard,
-            role: None,
+            agent: None,
             context: Some(scene_context),
             context_warn: scene_warn,
             breadcrumbs: None,

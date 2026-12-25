@@ -1327,6 +1327,7 @@ fn subagent_scene_esc_interrupts_only_the_viewed_child() {
     task.push_subagent_event(
         &nuo_protocol::SubagentEvent::Started {
             profile: "reviewer".into(),
+            agent_name: Some("Evidence reviewer".into()),
         },
         &nuo_view::tui_config::TuiConfig::default(),
     );
@@ -1378,6 +1379,7 @@ fn finished_viewed_child_advertises_no_subagent_interrupt() {
     task.push_subagent_event(
         &nuo_protocol::SubagentEvent::Started {
             profile: "reviewer".into(),
+            agent_name: Some("Evidence reviewer".into()),
         },
         &nuo_view::tui_config::TuiConfig::default(),
     );

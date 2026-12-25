@@ -354,6 +354,7 @@ fn subagent_scene_projects_focused_subagent_description_as_tab_title() {
     subagent_msg.push_subagent_event(
         &nuo_protocol::SubagentEvent::Started {
             profile: "reviewer".into(),
+            agent_name: Some("Evidence reviewer".into()),
         },
         &nuo_view::tui_config::TuiConfig::default(),
     );
@@ -529,7 +530,8 @@ fn subagent_scene_renders_role_token_in_brand_bold_end_to_end() {
     );
     subagent_msg.push_subagent_event(
         &nuo_protocol::SubagentEvent::Started {
-            profile: "reviewer".to_string(),
+            profile: "nx-reviewer-0f2ef97cb718bf12d003681dc1cab29e".to_string(),
+            agent_name: Some("Evidence reviewer".to_string()),
         },
         &app.session.tui_config,
     );
@@ -553,10 +555,12 @@ fn subagent_scene_renders_role_token_in_brand_bold_end_to_end() {
     let row1_cells = &terminal.buffer().cells()[80..160];
     let row1: String = row1_cells.iter().map(|c| c.symbol.as_str()).collect();
     assert!(
-        row1.contains("REVIEWER  Audit SQL indexes") && !row1.contains("[REVIEWER]"),
-        "chromatic Subagent SceneBar renders bare role token: {row1:?}"
+        row1.contains("Evidence reviewer  Audit SQL indexes")
+            && !row1.contains("[Evidence reviewer]")
+            && !row1.contains("nx-reviewer"),
+        "chromatic Subagent SceneBar renders human agent display name instead of opaque ID: {row1:?}"
     );
-    let role_col = row1.find("REVIEWER").unwrap();
+    let role_col = row1.find("Evidence reviewer").unwrap();
     assert_eq!(
         row1_cells[role_col].style.fg,
         app.surfaces.theme.brand(),

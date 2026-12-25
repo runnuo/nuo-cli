@@ -63,7 +63,7 @@ pub(crate) fn draw_help_scene(
         tab_bar,
         hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Help,
-            role: None,
+            agent: None,
             context: scene_context,
             context_warn,
             breadcrumbs: None,

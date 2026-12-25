@@ -42,13 +42,13 @@ fn render_bar(width: u16, title: Option<&str>, context: &ThreadContext<'_>) -> S
 
 fn head<'a>(
     workspace: &'a str,
-    role: Option<&'a str>,
+    agent: Option<&'a str>,
     unattended: bool,
     confined: bool,
 ) -> ThreadContext<'a> {
     ThreadContext {
         workspace,
-        role,
+        agent,
         unattended,
         confined,
     }
@@ -56,13 +56,13 @@ fn head<'a>(
 
 #[test]
 fn untitled_default_posture_is_silent() {
-    let h = head("~/projects/nuo", Some("developer"), false, true);
+    let h = head("~/projects/nuo", Some("Developer"), false, true);
     insta::assert_snapshot!(render_bar(72, None, &h));
 }
 
 #[test]
 fn titled_full_deviation_places_title_in_place() {
-    let h = head("~/projects/nuo", Some("developer"), true, false);
+    let h = head("~/projects/nuo", Some("Developer"), true, false);
     insta::assert_snapshot!(render_bar(72, Some("Fix retry loop"), &h));
 }
 
@@ -70,7 +70,7 @@ fn titled_full_deviation_places_title_in_place() {
 fn fair_share_elides_ancestors_and_long_title_before_posture_yields() {
     let h = head(
         "~/projects/nuo/crates/nuo-tui",
-        Some("developer"),
+        Some("Developer"),
         true,
         false,
     );
@@ -85,7 +85,7 @@ fn fair_share_elides_ancestors_and_long_title_before_posture_yields() {
 fn untitled_flows_all_slack_to_workspace() {
     let h = head(
         "~/projects/nuo/crates/nuo-tui",
-        Some("developer"),
+        Some("Developer"),
         true,
         false,
     );
@@ -96,22 +96,23 @@ fn untitled_flows_all_slack_to_workspace() {
 fn short_title_flows_slack_to_workspace_leaf() {
     let h = head(
         "~/projects/nuo/crates/nuo-tui",
-        Some("developer"),
+        Some("Developer"),
         true,
         false,
     );
     insta::assert_snapshot!(render_bar(50, Some("Fix auth"), &h));
 }
 
-/// Width 30 is the first width at which the role must yield: `SECURITY-AUDITOR`
-/// is 16 columns and the posture block `auto  open` is 10 columns plus a 2-col
-/// gap (28 > 26 text columns), so the role elides while posture stays intact.
+/// Width 30 is the first width at which the agent display name must yield:
+/// `Security Auditor` is 16 columns and the posture block `auto  open` is 10
+/// columns plus a 2-col gap (28 > 26 text columns), so the agent name elides
+/// while posture stays intact.
 #[test]
 fn long_role_elides_before_posture_yields() {
-    let h = head("~/projects/nuo", Some("security-auditor"), true, false);
+    let h = head("~/projects/nuo", Some("Security Auditor"), true, false);
     let row = render_bar(30, Some("Fix auth"), &h);
     assert!(row.contains("auto  open"), "posture intact: {row:?}");
-    assert!(row.contains('…'), "role must actually elide: {row:?}");
+    assert!(row.contains('…'), "agent must actually elide: {row:?}");
     assert!(!row.contains("~/"), "path yielded entirely: {row:?}");
     insta::assert_snapshot!(row);
 }
@@ -120,7 +121,7 @@ fn long_role_elides_before_posture_yields() {
 fn narrow_row_drops_optional_elements_but_keeps_posture() {
     let h = head(
         "~/projects/nuo/crates/nuo-tui",
-        Some("developer"),
+        Some("Developer"),
         true,
         false,
     );
@@ -129,7 +130,7 @@ fn narrow_row_drops_optional_elements_but_keeps_posture() {
 
 #[test]
 fn framed_surface_preserves_role_brackets() {
-    let h = head("~/projects/nuo", Some("developer"), true, false);
+    let h = head("~/projects/nuo", Some("Developer"), true, false);
     let framed = Theme {
         elevation: nuo_ui_primitives::elevation::ElevationArchetype::Structured,
         ..Theme::default()

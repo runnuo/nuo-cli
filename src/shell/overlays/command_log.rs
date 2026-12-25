@@ -116,7 +116,7 @@ pub fn draw_command_log_scene(
         tab_bar,
         hints: Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::CommandLog,
-            role: None,
+            agent: None,
             context: scene_context,
             context_warn: scene_warn,
             breadcrumbs: None,

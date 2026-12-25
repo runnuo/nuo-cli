@@ -60,8 +60,15 @@ pub fn draw_subagent_inline_step(
     // summary (R2 same-rank peers on the join ladder).
     let badge = msg
         .subagent_profile()
-        .map(|role| format!("[{}]", role.to_uppercase()))
-        .unwrap_or_else(|| "[SUBAGENT]".to_string());
+        .map(|label| {
+            let clean: String = label
+                .trim()
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            format!("[{clean}]")
+        })
+        .unwrap_or_else(|| "[Subagent]".to_string());
     let summary_row = {
         let base = Style::default().bg(bg);
         let mut spans: Vec<Span<'static>> = Vec::with_capacity(4);

@@ -97,6 +97,7 @@ impl ThreadTranslatorState {
                 workspace_security: nuo_protocol::WorkspaceSecuritySnapshot::default(),
                 retry_pending: false,
                 role: None,
+                agent_name: None,
                 workspace: None,
             },
             retry_progress: None,

@@ -532,7 +532,15 @@ fn apply_harness_snapshot(
     inst.confined = snapshot.confined;
     inst.harness_retry_pending = snapshot.retry_pending;
     if let Some(role) = snapshot.role {
+        let changed = inst.current_role.as_deref() != Some(role.as_str());
         inst.current_role = Some(role);
+        if let Some(name) = snapshot.agent_name.filter(|n| !n.trim().is_empty()) {
+            inst.current_agent_name = Some(name);
+        } else if changed {
+            inst.current_agent_name = None;
+        }
+    } else if let Some(name) = snapshot.agent_name.filter(|n| !n.trim().is_empty()) {
+        inst.current_agent_name = Some(name);
     }
     if let Some(ws) = snapshot.workspace {
         inst.current_workspace = nuo_view::chrome::tilde_home(std::path::Path::new(&ws));

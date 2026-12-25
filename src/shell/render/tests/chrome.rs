@@ -1327,7 +1327,7 @@ fn main_view_shows_the_thread_scene_row() {
         &[],
         Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Thread,
-            role: None,
+            agent: None,
             context: Some("Fix the retry loop"),
             context_warn: false,
             breadcrumbs: None,
@@ -1342,8 +1342,8 @@ fn main_view_shows_the_thread_scene_row() {
     );
     let row1 = grid_row(&terminal, 1);
     assert!(
-        row1.contains("DEVELOPER") && !row1.contains("[DEVELOPER]"),
-        "chromatic single-row thread scene bar carries bare role token on row 1: {row1:?}"
+        row1.contains("Developer") && !row1.contains("[Developer]"),
+        "chromatic single-row thread scene bar carries bare agent token on row 1: {row1:?}"
     );
     assert!(
         row1.contains("Fix the retry loop"),
@@ -1363,20 +1363,20 @@ fn main_view_shows_the_thread_scene_row() {
     );
     let row2 = grid_row(&terminal, 2);
     assert!(
-        !row2.contains("~/projects/xx") && !row2.contains("DEVELOPER"),
+        !row2.contains("~/projects/xx") && !row2.contains("Developer"),
         "Tier 3 ThreadContextBar is retired — row 2 belongs to the transcript viewport: {row2:?}"
     );
 }
 
 /// `[INV-HEAD-09]`, `[INV-HEAD-10]` `[INV-HEAD-11]`,
 /// `[INV-HEAD-12]`: on an untitled `Thread` viewport, row 1 carries bare
-/// `ROLE`, silent-by-default lowercase posture tokens, an empty title slot
-/// (no UUID tail), and right-anchored workspace on a single row.
+/// agent display name, silent-by-default lowercase posture tokens, an empty
+/// title slot (no UUID tail), and right-anchored workspace on a single row.
 #[test]
 fn main_view_thread_governance_row_carries_posture_tokens() {
     let context = ThreadContext {
         workspace: "~/projects/xx",
-        role: Some("developer"),
+        agent: Some("Developer"),
         unattended: true,
         confined: false,
     };
@@ -1386,7 +1386,7 @@ fn main_view_thread_governance_row_carries_posture_tokens() {
         &[],
         Some(ViewHints {
             kind: crate::shell::surfaces::SceneKind::Thread,
-            role: None,
+            agent: None,
             context: None,
             context_warn: false,
             breadcrumbs: None,
@@ -1399,8 +1399,8 @@ fn main_view_thread_governance_row_carries_posture_tokens() {
     assert!(!row0.contains("F1"), "client menu on row 0: {row0:?}");
     let row1 = grid_row(&terminal, 1);
     assert!(
-        row1.contains("DEVELOPER") && !row1.contains("[DEVELOPER]"),
-        "chromatic bare role token on row 1: {row1:?}"
+        row1.contains("Developer") && !row1.contains("[Developer]"),
+        "chromatic bare agent token on row 1: {row1:?}"
     );
     assert!(
         row1.contains("auto"),

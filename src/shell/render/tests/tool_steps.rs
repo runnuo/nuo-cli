@@ -75,7 +75,7 @@ fn subagent_view_groups_children_into_turn_bands() {
                     // scene.
                     page_hints: Some(ViewHints {
                         kind: ViewKind::Subagent,
-                        role: Some("explore"),
+                        agent: Some("Explore"),
                         context: Some("the codebase (1/2)"),
                         context_warn: false,
                         breadcrumbs: None,
@@ -257,7 +257,7 @@ fn subagent_step_and_view_render_without_panicking() {
                     // scene.
                     page_hints: Some(ViewHints {
                         kind: ViewKind::Subagent,
-                        role: Some("explore"),
+                        agent: Some("Explore"),
                         context: Some("the codebase (1/2)"),
                         context_warn: false,
                         breadcrumbs: None,
@@ -267,7 +267,7 @@ fn subagent_step_and_view_render_without_panicking() {
                     tab_bar: Some(TabBarProps::default()),
                     thread_context: Some(ThreadContext {
                         workspace: "~/projects/nuo",
-                        role: None,
+                        agent: None,
                         unattended: false,
                         confined: true,
                     }),
@@ -301,8 +301,8 @@ fn subagent_step_and_view_render_without_panicking() {
         "scene name leads row 2: {scene_row:?}"
     );
     assert!(
-        scene_row.contains("EXPLORE  the codebase (1/2)"),
-        "chromatic bare role token, title and sibling index on the scene row: {scene_row:?}"
+        scene_row.contains("Explore  the codebase (1/2)"),
+        "chromatic bare agent display name, title and sibling index on the scene row: {scene_row:?}"
     );
     assert!(
         !scene_row.contains("C-x menu") && !scene_row.contains("C-x"),
@@ -672,7 +672,7 @@ fn footer_stack_places_rows_where_the_legacy_offsets_did() {
 fn subagent_scene_row_draws_the_scene_name_and_namespace() {
     let hints = ViewHints {
         kind: ViewKind::Subagent,
-        role: Some("explore"),
+        agent: Some("Explore"),
         context: Some("inspect the renderer (1/2)"),
         context_warn: false,
         breadcrumbs: None,
@@ -691,8 +691,8 @@ fn subagent_scene_row_draws_the_scene_name_and_namespace() {
         "scene name leads row 1: {row1:?}"
     );
     assert!(
-        row1.contains("EXPLORE  inspect the renderer (1/2)"),
-        "chromatic bare role token and task context follow on row 1: {row1:?}"
+        row1.contains("Explore  inspect the renderer (1/2)"),
+        "chromatic bare agent display name and task context follow on row 1: {row1:?}"
     );
     assert!(
         !row1.contains("C-x menu") && !row1.contains("C-x"),

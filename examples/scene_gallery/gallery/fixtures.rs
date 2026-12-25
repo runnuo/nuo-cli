@@ -267,7 +267,7 @@ impl StageFixture {
             interrupt_key: Some(Key::ESC),
             page_hints: Some(ViewHints {
                 kind: SceneKind::Thread,
-                role: None,
+                agent: None,
                 context: Some(SCENE_CONTEXT),
                 context_warn,
                 breadcrumbs: None,
@@ -276,7 +276,7 @@ impl StageFixture {
             }),
             tab_bar: Some(self.tab_bar(spinner_phase)),
             thread_context: Some(ThreadContext {
-                role: Some("developer"),
+                agent: Some("Developer"),
                 workspace: WORKSPACE,
                 unattended,
                 confined: !unattended,

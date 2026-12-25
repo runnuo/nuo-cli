@@ -161,7 +161,7 @@ fn calculate_composer_height_matches_actual_rendered_transcript_rect() {
                         interrupt_key: None,
                         page_hints: Some(ViewHints {
                             kind: ViewKind::Thread,
-                            role: None,
+                            agent: None,
                             context: None,
                             context_warn: false,
                             breadcrumbs: None,
@@ -171,7 +171,7 @@ fn calculate_composer_height_matches_actual_rendered_transcript_rect() {
                         tab_bar: Some(TabBarProps::default()),
                         thread_context: Some(ThreadContext {
                             workspace: "~/test",
-                            role: None,
+                            agent: None,
                             unattended: false,
                             confined: true,
                         }),

@@ -53,12 +53,15 @@ impl TranscriptMessage {
             _ => {}
         }
         match event {
-            // The subagent announced its role — stamp it on the step so the
-            // renderer can draw an `[explore]` / `[debug]` role badge in front
-            // of the summary instead of a generic `[SUBAGENT]`.
-            // No child message is produced.
-            SubagentEvent::Started { profile: name } => {
-                *profile = Some(name.clone());
+            // The subagent announced its agent identity — prefer its human-readable
+            // display name (`agent_name`) and fall back to the runtime `profile` ID
+            // so extension agents (with opaque `nx-*` IDs) render cleanly.
+            SubagentEvent::Started {
+                profile: name,
+                agent_name,
+            } => {
+                *profile =
+                    Some(SubagentEvent::started_label(name, agent_name.as_deref()).to_string());
             }
             SubagentEvent::StreamStart { round, turn } => {
                 children.push(

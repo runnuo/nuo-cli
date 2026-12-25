@@ -40,7 +40,7 @@ fn render_full_view_with_context(
     let hints = page_hints;
     let context = thread_context.or({
         Some(ThreadContext {
-            role: Some("developer"),
+            agent: Some("Developer"),
             workspace: "~/projects/xx",
             unattended: false,
             confined: true,

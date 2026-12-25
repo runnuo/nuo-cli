@@ -14,16 +14,16 @@ fn row2_renders_titled_thread_with_governance_and_workspace() {
             ..hints(SceneKind::Thread)
         },
         Some(ThreadContext {
-            role: Some("developer"),
+            agent: Some("Developer"),
             workspace: "~/projects/nuo",
             unattended: false,
             confined: true,
         }),
     );
-    assert!(row.starts_with("  DEVELOPER  Fix the retry loop"), "{row}");
+    assert!(row.starts_with("  Developer  Fix the retry loop"), "{row}");
     assert!(
-        !row.contains("[DEVELOPER]") && !row.contains("THREAD"),
-        "chromatic titled thread uses bare role token and no thread prefix: {row}"
+        !row.contains("[Developer]") && !row.contains("THREAD"),
+        "chromatic titled thread uses bare agent display name and no thread prefix: {row}"
     );
     assert!(row.trim_end().ends_with("~/projects/nuo"), "{row}");
 }
@@ -34,13 +34,13 @@ fn row2_untitled_thread_keeps_title_slot_silent() {
         80,
         hints(SceneKind::Thread),
         Some(ThreadContext {
-            role: Some("developer"),
+            agent: Some("Developer"),
             workspace: "~/projects/nuo",
             unattended: false,
             confined: true,
         }),
     );
-    assert!(row.starts_with("  DEVELOPER  "), "{row}");
+    assert!(row.starts_with("  Developer  "), "{row}");
     assert!(
         !row.contains("thread"),
         "untitled thread SceneBar must stay silent rather than printing a thread/UUID fallback: {row}"
@@ -110,7 +110,7 @@ fn row2_renders_right_aligned_drill_in_stack() {
         80,
         ViewHints {
             kind: SceneKind::Subagent,
-            role: Some("explore"),
+            agent: Some("Explore"),
             context: Some("inspect codebase"),
             context_warn: false,
             breadcrumbs: Some(&crumbs),
@@ -122,18 +122,18 @@ fn row2_renders_right_aligned_drill_in_stack() {
     );
     let row: String = cells.iter().map(|c| c.symbol.as_str()).collect();
     assert!(
-        row.contains("EXPLORE  inspect codebase"),
-        "shows chromatic bare role token and scene context: {row}"
+        row.contains("Explore  inspect codebase"),
+        "shows chromatic bare agent token and scene context: {row}"
     );
-    let role_col = row.find("EXPLORE").unwrap();
+    let role_col = row.find("Explore").unwrap();
     assert_eq!(
         cells[role_col].style.fg,
         theme.brand(),
-        "subagent role token must paint in brand tone"
+        "subagent agent token must paint in brand tone"
     );
     assert!(
         cells[role_col].style.add.contains(Modifier::BOLD),
-        "subagent role token must be bold"
+        "subagent agent token must be bold"
     );
     let ctx_col = row.find("inspect codebase").unwrap();
     assert_eq!(
@@ -141,7 +141,7 @@ fn row2_renders_right_aligned_drill_in_stack() {
         theme.fg(),
         "subagent task description stays in foreground tone"
     );
-    // Framed fallback preserves brackets around the role token.
+    // Framed fallback preserves brackets around the agent token.
     let framed_theme = Theme {
         elevation: nuo_ui_primitives::elevation::ElevationArchetype::Structured,
         ..Theme::default()
@@ -150,7 +150,7 @@ fn row2_renders_right_aligned_drill_in_stack() {
         80,
         ViewHints {
             kind: SceneKind::Subagent,
-            role: Some("explore"),
+            agent: Some("Explore"),
             context: Some("inspect codebase"),
             context_warn: false,
             breadcrumbs: Some(&crumbs),
@@ -164,7 +164,7 @@ fn row2_renders_right_aligned_drill_in_stack() {
     .map(|c| c.symbol.as_str())
     .collect();
     assert!(
-        framed_row.contains("[EXPLORE]  inspect codebase"),
+        framed_row.contains("[Explore]  inspect codebase"),
         "framed subagent SceneBar retains structural brackets: {framed_row}"
     );
     // The affordances are navigation controls, not keycaps: the chord text
@@ -184,7 +184,7 @@ fn row2_renders_right_aligned_drill_in_stack() {
         !row.contains("< thread >"),
         "no pseudo-tag delimiter artifact: {row}"
     );
-    let ctx_pos = row.find("EXPLORE").unwrap();
+    let ctx_pos = row.find("Explore").unwrap();
     let stack_pos = row.find('‹').unwrap();
     assert!(ctx_pos < stack_pos, "context left, stack right: {row}");
 
@@ -193,7 +193,7 @@ fn row2_renders_right_aligned_drill_in_stack() {
         80,
         ViewHints {
             kind: SceneKind::Subagent,
-            role: Some("explore"),
+            agent: Some("Explore"),
             context: Some("inspect codebase"),
             context_warn: false,
             breadcrumbs: Some(&crumbs),
@@ -220,7 +220,7 @@ fn row2_computes_nav_hit_rects_accurately() {
             frame.area(),
             &ViewHints {
                 kind: SceneKind::Subagent,
-                role: None,
+                agent: None,
                 context: Some("task 1"),
                 context_warn: false,
                 breadcrumbs: Some(&crumbs),
@@ -297,7 +297,7 @@ fn row2_subagent_keeps_gap_before_breadcrumbs_under_width_pressure() {
         48,
         ViewHints {
             kind: SceneKind::Subagent,
-            role: Some("explore"),
+            agent: Some("Explore"),
             context: Some("a very long subagent task description that must truncate"),
             context_warn: false,
             breadcrumbs: Some(&crumbs),

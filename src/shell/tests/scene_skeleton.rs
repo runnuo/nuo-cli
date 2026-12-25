@@ -284,7 +284,7 @@ fn the_thread_stage_shares_the_terminal_top_edge_skeleton() {
                     interrupt_key: None,
                     page_hints: Some(ViewHints {
                         kind: SceneKind::Thread,
-                        role: None,
+                        agent: None,
                         context: Some("THREADTITLE"),
                         context_warn: false,
                         breadcrumbs: None,
@@ -293,7 +293,7 @@ fn the_thread_stage_shares_the_terminal_top_edge_skeleton() {
                     }),
                     tab_bar: Some(tab_bar(&items)),
                     thread_context: Some(ThreadContext {
-                        role: Some("developer"),
+                        agent: Some("Developer"),
                         workspace: "~/projects/nuo",
                         unattended: false,
                         confined: true,

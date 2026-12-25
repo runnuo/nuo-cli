@@ -404,7 +404,7 @@ fn draw_stage_surface(
     };
     let page_hints = render::ViewHints {
         kind: scene_kind,
-        role: scene_role.as_deref(),
+        agent: scene_role.as_deref(),
         context: scene_context.as_deref(),
         context_warn: scene_context_warn,
         breadcrumbs,
@@ -456,7 +456,19 @@ fn draw_stage_surface(
         ..tab_hover
     };
     let thread_context_props = render::ThreadContext {
-        role: app.threads.current_role.as_deref(),
+        agent: app
+            .threads
+            .current_agent_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                app.threads
+                    .current_role
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            }),
         workspace: &app.threads.current_workspace,
         unattended: app.threads.unattended,
         confined: app.threads.confined,

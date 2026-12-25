@@ -296,7 +296,7 @@ pub fn draw_settings_view(frame: &mut Frame, mut props: SettingsProps<'_>) -> Co
         tab_bar: props.tab_bar,
         hints: Some(ViewHints {
             kind: ViewKind::Settings,
-            role: None,
+            agent: None,
             context: scene_context,
             context_warn: scene_warn,
             breadcrumbs: None,

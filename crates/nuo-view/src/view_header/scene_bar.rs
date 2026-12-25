@@ -2,7 +2,7 @@
 
 use super::*;
 
-use super::thread_bar::{draw_thread_scene_bar, truncate_role_token, truncate_with};
+use super::thread_bar::{draw_thread_scene_bar, truncate_agent_token, truncate_with};
 use crate::view_header::SceneKind;
 
 /// Interactive bounding boxes for Tier 2 SceneBar navigation elements ( [INV-INTERACT-01]).
@@ -164,15 +164,15 @@ pub fn draw_scene_bar(
         0
     };
 
-    if let Some(role) = hints.role.map(str::trim).filter(|r| !r.is_empty()) {
+    if let Some(agent) = hints.agent.map(str::trim).filter(|a| !a.is_empty()) {
         let sep_w = if left_width > 0 {
             JOIN_ENUMERATE_COLS
         } else {
             0
         };
         let budget = text_width.saturating_sub(left_width + sep_w + right_reserve);
-        let token = truncate_role_token(
-            role,
+        let token = truncate_agent_token(
+            agent,
             budget,
             theme.elevation.is_chromatic(),
             theme.glyphs.ellipsis,

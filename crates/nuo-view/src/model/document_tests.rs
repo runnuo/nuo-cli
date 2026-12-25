@@ -458,11 +458,12 @@ fn subagent_started_event_labels_step_by_role() {
     assert_eq!(task.subagent_role(), None);
     assert!(task.push_subagent_event(
         &nuo_protocol::SubagentEvent::Started {
-            profile: "explore".to_string()
+            profile: "nx-scout-7b80d0fa0688679ddd8281f8b45c21bd".to_string(),
+            agent_name: Some("Article scout".to_string()),
         },
         &no_overrides()
     ));
-    assert_eq!(task.subagent_role().as_deref(), Some("explore"));
+    assert_eq!(task.subagent_role().as_deref(), Some("Article scout"));
     assert_eq!(task.subagent_description(), "write the plan");
     // The collapsed header carries only the description — the role is
     // shown by the renderer's `[PROFILE]` badge in front of it.

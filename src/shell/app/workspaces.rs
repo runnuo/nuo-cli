@@ -85,6 +85,9 @@ pub struct ThreadInstance {
     pub current_thinking: Option<bool>,
     pub current_workspace: String,
     pub current_role: Option<String>,
+    /// Human-readable display name for the active agent on this thread
+    /// (e.g. `"Software Developer"`, `"Article scout"`), from `HarnessSnapshot`.
+    pub current_agent_name: Option<String>,
     pub loop_status: LoopStatus,
     pub harness_retry_pending: bool,
     pub phase: Option<nuo_view::phase::Phase>,
@@ -153,6 +156,7 @@ impl ThreadInstance {
             current_thinking: None,
             current_workspace: String::new(),
             current_role: None,
+            current_agent_name: None,
             loop_status: LoopStatus::Idle,
             harness_retry_pending: false,
             phase: None,

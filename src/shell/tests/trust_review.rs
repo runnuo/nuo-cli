@@ -44,6 +44,7 @@ fn harness(snapshot: WorkspaceSecuritySnapshot) -> crate::shell::event_loop::App
             unattended: false,
             confined: false,
             role: None,
+            agent_name: None,
             workspace: Some("/tmp/proj".to_string()),
             workspace_security: snapshot,
         },

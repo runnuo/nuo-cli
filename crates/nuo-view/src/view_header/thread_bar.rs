@@ -74,43 +74,74 @@ fn fit_posture_tokens(candidates: Vec<PostureToken>, budget: usize) -> (Vec<Post
     (admitted, used)
 }
 
-/// Truncate a role token to fit `budget` ( `[INV-HEAD-11]`).
+/// Maximum column budget for the agent display-name badge so verbose names
+/// never crowd out the thread title and workspace path.
+pub(super) const AGENT_TOKEN_MAX_COLS: usize = 24;
+
+fn sanitize_agent_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = false;
+    for ch in raw.trim().chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+/// Truncate an agent display-name token to fit `budget` ( `[INV-HEAD-11]`).
 ///
-/// On chromatic surfaces, roles render bare (`DEVELOPER` → `SECURITY-AU…`) with
-/// a 4-column legible floor (`DEV…`). On framed surfaces, intact brackets
-/// preserve structural demarcation (`[DEVELOPER]` → `[SECURITY-AU…]`) with a
-/// 5-column floor (`[DEV…]`). Below the legible floor the token is dropped
-/// completely rather than emitting a single-letter fragment that names nobody.
-pub(super) fn truncate_role_token(
-    role: &str,
+/// Preserves the agent's authentic display casing (e.g. `"Software Developer"`,
+/// `"Article scout"`, `"Developer"`) rather than uppercasing machine IDs.
+/// On chromatic surfaces, agents render bare with a 4-column legible floor
+/// (`Dev…`). On framed surfaces, intact brackets preserve structural
+/// demarcation (`[Developer]` → `[Software Develop…]`) with a 5-column floor
+/// (`[Dev…]`). Below the legible floor the token is dropped completely rather
+/// than emitting a single-letter fragment that names nobody.
+pub(super) fn truncate_agent_token(
+    agent: &str,
     budget: usize,
     chromatic: bool,
     ellipsis: &str,
 ) -> String {
-    /// Minimum legible inner prefix before the ellipsis (`DEV…` / `[DEV…]`).
+    /// Minimum legible inner prefix before the ellipsis (`Dev…` / `[Dev…]`).
     const INNER_MIN_COLS: usize = 3;
     const BRACKETS: usize = 2;
 
-    let upper = role.to_uppercase();
+    let clean = sanitize_agent_label(agent);
+    if clean.is_empty() {
+        return String::new();
+    }
     if chromatic {
+        let cap = budget.min(AGENT_TOKEN_MAX_COLS);
         let min_cols = INNER_MIN_COLS + 1;
-        if upper.width() <= budget {
-            return upper;
+        if clean.width() <= cap {
+            return clean;
         }
-        if budget < min_cols {
+        if cap < min_cols {
             return String::new();
         }
-        truncate_with(&upper, budget, ellipsis)
+        truncate_with(&clean, cap, ellipsis)
     } else {
+        let cap = budget.min(AGENT_TOKEN_MAX_COLS + BRACKETS);
         let min_cols = BRACKETS + INNER_MIN_COLS;
-        let full = format!("[{upper}]");
-        if full.width() <= budget {
+        let full = format!("[{clean}]");
+        if full.width() <= cap {
             return full;
         }
-        if budget < min_cols {
+        if cap < min_cols {
             return String::new();
         }
-        format!("[{}]", truncate_with(&upper, budget - BRACKETS, ellipsis))
+        format!("[{}]", truncate_with(&clean, cap - BRACKETS, ellipsis))
     }
 }
 
@@ -161,11 +192,11 @@ pub(super) fn draw_thread_scene_bar(
     } else {
         JOIN_ENUMERATE_COLS
     };
-    let role_token = context
-        .and_then(|c| c.role)
-        .map_or_else(String::new, |role| {
-            truncate_role_token(
-                role,
+    let agent_token = context
+        .and_then(|c| c.agent)
+        .map_or_else(String::new, |agent| {
+            truncate_agent_token(
+                agent,
                 text_width.saturating_sub(posture_w + role_gap),
                 chromatic,
                 theme.glyphs.ellipsis,
@@ -174,9 +205,9 @@ pub(super) fn draw_thread_scene_bar(
 
     let mut left_spans: Vec<Span<'static>> = Vec::new();
     let mut left_width = 0usize;
-    if !role_token.is_empty() {
-        left_width += role_token.width();
-        left_spans.push(Span::styled(role_token, role_style));
+    if !agent_token.is_empty() {
+        left_width += agent_token.width();
+        left_spans.push(Span::styled(agent_token, role_style));
     }
     for token in &tokens {
         let label = token.label();

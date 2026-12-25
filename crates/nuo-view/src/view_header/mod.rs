@@ -66,11 +66,11 @@ pub(crate) const MAX_TAB_TITLE_WIDTH: usize = 20;
 pub struct ViewHints<'a> {
     /// Which scene the row describes — decides the leading scene label.
     pub kind: ViewKind,
-    /// Optional staffed role token for non-thread scenes that carry an agent
-    /// role (e.g. `SceneKind::Subagent`), painted in brand bold via the same
-    /// capability-adaptive rule as `Thread` (`EXPLORE` chromatic / `[EXPLORE]`
-    /// framed `[INV-HEAD-11]`).
-    pub role: Option<&'a str>,
+    /// Optional active agent display name for non-thread scenes that carry an
+    /// agent identity (e.g. `SceneKind::Subagent`), painted in brand bold via
+    /// the same capability-adaptive rule as `Thread` (`Explore` chromatic /
+    /// `[Explore]` framed `[INV-HEAD-11]`).
+    pub agent: Option<&'a str>,
     /// Scene context shown: the thread's authentic chat title, a subagent's
     /// task label, the dashboard's fleet summary, or the settings breadcrumb.
     pub context: Option<&'a str>,
@@ -90,7 +90,7 @@ impl<'a> ViewHints<'a> {
     pub fn simple(kind: ViewKind) -> Self {
         Self {
             kind,
-            role: None,
+            agent: None,
             context: None,
             context_warn: false,
             breadcrumbs: None,
@@ -242,8 +242,9 @@ impl TabBarHover {
 /// workspace on `SceneKind::Thread` viewports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct ThreadContext<'a> {
-    /// Active staffing role for this thread (e.g. "developer").
-    pub role: Option<&'a str>,
+    /// Human-readable display name for the active agent on this thread
+    /// (e.g. `"Developer"`, `"Software Developer"`, `"Article scout"`).
+    pub agent: Option<&'a str>,
     /// Tilde-shortened workspace path (e.g. `~/projects/xx`), or empty when unbound.
     pub workspace: &'a str,
     /// `true` while the thread runs unattended (`--unattended` / `/unattended on`).

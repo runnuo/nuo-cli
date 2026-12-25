@@ -87,7 +87,7 @@ pub(crate) fn draw_home_scene(
         tab_bar,
         hints: Some(ViewHints {
             kind: SceneKind::Home,
-            role: None,
+            agent: None,
             // The desk's context is the project it belongs to, not a thread.
             context: scene_context,
             context_warn,
