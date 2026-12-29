@@ -207,30 +207,6 @@ pub(crate) fn resolve_modal_key(
                 KeyCode::Esc => return Some(InputAction::CloseModal),
                 _ => return None,
             },
-            OverlaySurface::Dialog(DialogKind::Help) => {
-                if key.code == KeyCode::F(1)
-                    || key.code == KeyCode::Esc
-                    || (key.modifiers.contains(KeyModifiers::ALT)
-                        && (key.code == KeyCode::Char('h') || key.code == KeyCode::Char('H')))
-                {
-                    return Some(InputAction::CloseModal);
-                }
-                match key.code {
-                    // The two views are a horizontal pair, and the arrow says
-                    // which way the card moves. `Tab` stays inert here: it is
-                    // the composer's steer/follow-up verb, and the card prints it.
-                    KeyCode::Right => {
-                        return Some(InputAction::OpenHelpReference);
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => return Some(InputAction::ScrollUp),
-                    KeyCode::Down | KeyCode::Char('j') => return Some(InputAction::ScrollDown),
-                    KeyCode::PageUp => return Some(InputAction::ScrollPageUp),
-                    KeyCode::PageDown => return Some(InputAction::ScrollPageDown),
-                    KeyCode::Home => return Some(InputAction::ScrollTop),
-                    KeyCode::End => return Some(InputAction::ScrollBottom),
-                    _ => return None,
-                }
-            }
             OverlaySurface::Dialog(DialogKind::Notices) => match key.code {
                 KeyCode::Char('y') | KeyCode::Char('c') | KeyCode::Char('C') => {
                     return Some(InputAction::NoticesCopy);
@@ -307,9 +283,9 @@ pub(crate) fn resolve_modal_key(
                     OverlaySurface::Sheet(SheetKind::CustomProvider) => {
                         InputAction::ScrollCustomProvider { forward: false }
                     }
-                    OverlaySurface::Dialog(
-                        DialogKind::UsageStats | DialogKind::ThreadStats | DialogKind::Help,
-                    ) => InputAction::ScrollUp,
+                    OverlaySurface::Dialog(DialogKind::UsageStats | DialogKind::ThreadStats) => {
+                        InputAction::ScrollUp
+                    }
                     _ => return None,
                 }
             } else {
@@ -349,9 +325,9 @@ pub(crate) fn resolve_modal_key(
                     OverlaySurface::Sheet(SheetKind::CustomProvider) => {
                         InputAction::ScrollCustomProvider { forward: true }
                     }
-                    OverlaySurface::Dialog(
-                        DialogKind::UsageStats | DialogKind::ThreadStats | DialogKind::Help,
-                    ) => InputAction::ScrollDown,
+                    OverlaySurface::Dialog(DialogKind::UsageStats | DialogKind::ThreadStats) => {
+                        InputAction::ScrollDown
+                    }
                     _ => return None,
                 }
             } else {
@@ -447,12 +423,7 @@ pub(crate) fn resolve_modal_key(
         let is_f1 = key.code == KeyCode::F(1);
         let is_alt_help = key.modifiers.contains(KeyModifiers::ALT)
             && (key.code == KeyCode::Char('?') || key.code == KeyCode::Char('/'));
-        if (is_f1 || is_alt_help)
-            && matches!(
-                overlay,
-                OverlaySurface::Dialog(kind) if kind != DialogKind::Help
-            )
-        {
+        if (is_f1 || is_alt_help) && matches!(overlay, OverlaySurface::Dialog(_)) {
             return Some(InputAction::ToggleDialogKeys);
         }
     }
@@ -469,10 +440,7 @@ pub(crate) fn resolve_modal_key(
 
     if let Some(overlay) = overlay {
         if c == '?'
-            && matches!(
-                overlay,
-                OverlaySurface::Dialog(kind) if kind != DialogKind::Help
-            )
+            && matches!(overlay, OverlaySurface::Dialog(_))
             && !modal_claims_composer_line(Some(overlay), scene, keys)
         {
             return Some(InputAction::ToggleDialogKeys);

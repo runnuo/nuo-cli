@@ -318,7 +318,7 @@ fn the_review_owns_the_keyboard_only_while_it_is_the_painted_surface() {
         .surfaces
         .switch_scene(crate::shell::surfaces::SceneKind::Thread);
 
-    app.open_dialog(crate::shell::surfaces::DialogKind::Help);
+    app.open_dialog(crate::shell::surfaces::DialogKind::Models);
     assert!(
         !app.trust_review_owns_keyboard(),
         "an overlay renders above the body, so it takes the keyboard"

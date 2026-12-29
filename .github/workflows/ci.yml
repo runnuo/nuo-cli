@@ -77,6 +77,16 @@ jobs:
       - run: cargo nextest run --locked --workspace --profile unit
       - run: cargo nextest run --locked --workspace --profile integration
       - run: cargo nextest run --locked --workspace --profile e2e
+      - name: Check CLI views and workflow review compatibility
+        id: conformance
+        working-directory: nuo-lib
+        run: python3 -B -m conformance --suite cli --output target/client-conformance
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.conformance.outcome != 'skipped' }}
+        with:
+          name: nuo-cli-conformance
+          path: nuo-lib/target/client-conformance/
+          if-no-files-found: error
       - run: cargo test --locked --workspace --doc
       - run: cargo test --locked -p nuo-cli --no-default-features
       - run: cargo doc --locked --workspace --no-deps

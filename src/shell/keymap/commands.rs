@@ -85,10 +85,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::NewThread,
         target: None,
-        // The verb is **new thread**: the tab is only the container it is
-        // mounted in. `New Tab` named the side effect and taught the wrong
-        // concept (a tab with no thread is not something the user can create).
-        label: "New Thread",
+        label: "New Tab",
         hint: "Alt-t",
         category: CommandCategory::Global,
         scope: Scope::Global,
@@ -96,7 +93,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Start a fresh thread in a new tab",
+        description: "Open a new blank tab",
     },
     CommandSpec {
         id: CommandId::SwitchTab,
@@ -144,29 +141,16 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: CommandId::OpenHelp,
-        target: Some(SurfaceTarget::Dialog(DialogKind::Help)),
-        label: "Help",
-        hint: "F1",
-        category: CommandCategory::Global,
-        scope: Scope::Global,
-        bindings: &[Binding::Exact(Key::F1), Binding::Exact(Key::ALT_H)],
-        availability: avail_always,
-        disclosure: DisclosurePriority::L3Reference,
-        danger: DangerLevel::Safe,
-        description: "Show what the keys do right now, or list every shortcut",
-    },
-    CommandSpec {
-        id: CommandId::OpenHelpReference,
         target: Some(SurfaceTarget::Scene(SceneKind::Help)),
         label: "Help",
-        hint: "",
+        hint: "F1",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
-        bindings: &[],
+        bindings: &[Binding::Exact(Key::F1), Binding::Exact(Key::ALT_H)],
         availability: avail_help_reference,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Open the complete shortcut reference",
+        description: "Open the interactive Vim-style Help manual tab",
     },
     CommandSpec {
         id: CommandId::KillThread,

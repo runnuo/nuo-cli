@@ -165,6 +165,25 @@ pub async fn owner_extension(request: ControlRequest) -> Result<String, String> 
     extension_request(None, request).await
 }
 
+/// Sensitive owner operations must never fall back to a TCP listener.
+pub(super) async fn owner_channel(
+    timeout: Duration,
+) -> Result<(BoxWireSink, BoxWireStream), String> {
+    // The IPC connect below is the liveness check. General discovery could
+    // probe the TCP port even when this operation cannot use that transport.
+    let info = tokio::task::spawn_blocking(nuo_host::discovery::read_live_record)
+        .await
+        .ok()
+        .flatten()
+        .ok_or("no running local server")?;
+    let endpoint = info.local_endpoint.as_ref().ok_or("local IPC required")?;
+    let stream = tokio::time::timeout(timeout, nuo_host::ipc::connect(endpoint))
+        .await
+        .map_err(|_| "IPC connection timed out")?
+        .map_err(|e| e.to_string())?;
+    Ok(native_framed_split(stream))
+}
+
 async fn extension_request(
     remote: Option<&RemoteServer>,
     request: ControlRequest,
@@ -176,17 +195,10 @@ async fn extension_request(
             .await
             .map_err(|_| "remote connection failed")?
     } else {
-        let info = super::discover().await.ok_or("no running local server")?;
-        let endpoint = info.local_endpoint.as_ref().ok_or("local IPC required")?;
-
-        let stream = tokio::time::timeout(timeout, nuo_host::ipc::connect(endpoint))
-            .await
-            .map_err(|_| "IPC connection timed out")?
-            .map_err(|e| e.to_string())?;
-        native_framed_split(stream)
+        owner_channel(timeout).await?
     };
     finish_control_with_budgets((sink, source), request, ready::INIT_HARD_CAP, timeout)
         .await?
         .payload
-        .ok_or_else(|| "missing extension reply".into())
+        .ok_or_else(|| "missing control reply".into())
 }

@@ -350,12 +350,12 @@ fn f1_on_chat_surface_triggers_open_help() {
 }
 
 #[test]
-fn f1_and_alt_h_in_help_dialog_toggle_closed() {
+fn f1_and_alt_h_in_help_scene_toggle_help_tab() {
     let mut input = String::new();
     let mut cursor = 0;
     let mut drag = SelectionDrag::default();
     let dispatch = Dispatch {
-        overlay: Some(OverlaySurface::Dialog(DialogKind::Help)),
+        scene: crate::shell::surfaces::SceneKind::Help,
         ..Default::default()
     };
     let action_f1 = route_event(
@@ -368,7 +368,7 @@ fn f1_and_alt_h_in_help_dialog_toggle_closed() {
         &SceneKeys::default(),
         &mut drag,
     );
-    assert_eq!(action_f1, InputAction::CloseModal);
+    assert_eq!(action_f1, InputAction::OpenHelp);
 
     let action_alt_h = route_event(
         Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT)),
@@ -380,33 +380,51 @@ fn f1_and_alt_h_in_help_dialog_toggle_closed() {
         &SceneKeys::default(),
         &mut drag,
     );
-    assert_eq!(action_alt_h, InputAction::CloseModal);
+    assert_eq!(action_alt_h, InputAction::OpenHelp);
 }
 
 #[test]
-fn help_dialog_keyboard_navigation_and_scrolling() {
+fn help_scene_vim_keyboard_navigation_and_scrolling() {
     let mut input = String::new();
     let mut cursor = 0;
     let mut drag = SelectionDrag::default();
     let dispatch = Dispatch {
-        overlay: Some(OverlaySurface::Dialog(DialogKind::Help)),
+        scene: crate::shell::surfaces::SceneKind::Help,
         ..Default::default()
     };
 
     for (key, expected) in [
         (
-            KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
-            InputAction::OpenHelpReference,
-        ),
-        // `Tab` is the composer's steer/follow-up verb and the card prints it,
-        // so inside the card it must stay inert.
-        (
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
-            InputAction::None,
+            InputAction::HelpLinkNext,
         ),
         (
             KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
-            InputAction::None,
+            InputAction::HelpLinkPrev,
+        ),
+        (
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            InputAction::HelpFollowLink,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL),
+            InputAction::HelpFollowLink,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            InputAction::HelpJumpBack,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            InputAction::HelpJumpBack,
+        ),
+        (
+            KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            InputAction::HelpJumpBack,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE),
+            InputAction::HelpJumpForward,
         ),
         (
             KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
@@ -437,37 +455,35 @@ fn help_dialog_keyboard_navigation_and_scrolling() {
             InputAction::ScrollTop,
         ),
         (
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+            InputAction::ScrollTop,
+        ),
+        (
             KeyEvent::new(KeyCode::End, KeyModifiers::NONE),
             InputAction::ScrollBottom,
         ),
-        // [INV-PLANE-02]: Help dialog is a pure reference modal.
-        // Bare printable characters do not dispatch modal actions.
         (
-            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
-            InputAction::None,
+            KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+            InputAction::ScrollBottom,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+            InputAction::HelpSearchOpen,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+            InputAction::HelpSearchNext,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT),
+            InputAction::HelpSearchPrev,
+        ),
+        (
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            InputAction::CloseHelpScene,
         ),
         (
             KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE),
-            InputAction::None,
-        ),
-        (
-            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
-            InputAction::None,
-        ),
-        (
-            KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE),
-            InputAction::None,
-        ),
-        (
-            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
-            InputAction::None,
-        ),
-        (
-            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
-            InputAction::None,
-        ),
-        (
-            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
             InputAction::None,
         ),
     ] {
@@ -481,8 +497,54 @@ fn help_dialog_keyboard_navigation_and_scrolling() {
             &SceneKeys::default(),
             &mut drag,
         );
-        assert_eq!(action, expected);
+        assert_eq!(action, expected, "key={key:?}");
     }
+
+    // While live `/` search is open, typing feeds the search input and Esc cancels.
+    let search_dispatch = Dispatch {
+        scene: crate::shell::surfaces::SceneKind::Help,
+        help_searching: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        route_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)),
+            &mut input,
+            &mut cursor,
+            search_dispatch.clone(),
+            &ModalKeys::default(),
+            &SheetKeys::default(),
+            &SceneKeys::default(),
+            &mut drag,
+        ),
+        InputAction::HelpSearchChar('t')
+    );
+    assert_eq!(
+        route_event(
+            Event::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)),
+            &mut input,
+            &mut cursor,
+            search_dispatch.clone(),
+            &ModalKeys::default(),
+            &SheetKeys::default(),
+            &SceneKeys::default(),
+            &mut drag,
+        ),
+        InputAction::HelpSearchBackspace
+    );
+    assert_eq!(
+        route_event(
+            Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            &mut input,
+            &mut cursor,
+            search_dispatch,
+            &ModalKeys::default(),
+            &SheetKeys::default(),
+            &SceneKeys::default(),
+            &mut drag,
+        ),
+        InputAction::CloseHelpScene
+    );
 }
 
 #[test]
@@ -718,7 +780,7 @@ fn every_canonical_global_chord_reaches_its_action() {
         (alt('0'), InputAction::NavigateDashboard),
         (alt(','), InputAction::NavigateSettings),
         (alt('w'), InputAction::CloseTab),
-        (alt('t'), InputAction::CreateNewSession),
+        (alt('t'), InputAction::OpenBlankTab),
         (alt('o'), InputAction::OpenNotices),
         (alt('s'), InputAction::OpenSessions),
         (ctrl('q'), InputAction::OpenQueue),

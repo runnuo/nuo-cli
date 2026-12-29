@@ -28,7 +28,10 @@ fn config_view_reopen_keeps_pane_and_category() {
     // The deliberate exit verb leaves.
     app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Detail;
     app.close_scene();
-    assert_eq!(app.current_scene(), crate::shell::surfaces::SceneKind::Home);
+    assert_eq!(
+        app.current_scene(),
+        crate::shell::surfaces::SceneKind::Blank
+    );
 
     // Reopen: the pane/category survived.
     app.switch_scene(crate::shell::surfaces::SceneKind::Settings);
@@ -99,7 +102,7 @@ fn esc_never_leaves_a_scene_anywhere_in_the_dispatch() {
         //   from, so leaving it returns to that thread.
         let expected = match scene {
             SceneKind::Subagent => SceneKind::Thread,
-            _ => SceneKind::Home,
+            _ => SceneKind::Blank,
         };
         app.close_scene();
         assert_eq!(
@@ -142,12 +145,18 @@ fn close_scene_on_the_empty_desk_is_a_spent_gesture() {
         Some("Only"),
     ));
     let _ = app.close_tab(0);
-    assert_eq!(app.current_scene(), crate::shell::surfaces::SceneKind::Home);
-    assert!(!app.close_scene(), "the desk has nothing to leave either");
     assert_eq!(
         app.current_scene(),
-        crate::shell::surfaces::SceneKind::Home,
-        "a spent gesture must not promote the desk back into a thread"
+        crate::shell::surfaces::SceneKind::Blank
+    );
+    assert!(
+        !app.close_scene(),
+        "the blank tab has nothing to leave either"
+    );
+    assert_eq!(
+        app.current_scene(),
+        crate::shell::surfaces::SceneKind::Blank,
+        "a spent gesture must not promote the blank tab back into a thread"
     );
 }
 
@@ -174,9 +183,12 @@ fn close_scene_spends_itself_on_a_foreground_dialog_first() {
     );
 
     // Press 2: now the scene itself leaves. It was the only tab, so the client
-    // lands on the empty desk.
+    // lands on a Blank Tab.
     app.close_scene();
-    assert_eq!(app.current_scene(), crate::shell::surfaces::SceneKind::Home);
+    assert_eq!(
+        app.current_scene(),
+        crate::shell::surfaces::SceneKind::Blank
+    );
 }
 
 #[test]
@@ -239,8 +251,8 @@ fn config_view_navigation_and_theme_preview() {
     app.close_scene();
     assert_eq!(
         app.current_scene(),
-        crate::shell::surfaces::SceneKind::Home,
-        "the only workspace tab leaves the empty desk"
+        crate::shell::surfaces::SceneKind::Blank,
+        "closing the only workspace tab lands on a Blank Tab"
     );
 }
 

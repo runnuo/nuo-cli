@@ -44,8 +44,8 @@ mod dialogs;
 
 pub use dialogs::{
     ConnectionDetailDialog, ConnectionsDialog, ContextPlanDialog, DialogOutcome, DialogRenderCtx,
-    DialogView, Dialogs, HelpDialog, HistoryPreviewState, HistorySearchDialog, McpDialog,
-    ModelsDialog, NoticesDialog, NoticesFilter, NoticesViewMode, PaletteDialog, PermissionsDialog,
+    DialogView, Dialogs, HistoryPreviewState, HistorySearchDialog, McpDialog, ModelsDialog,
+    NoticesDialog, NoticesFilter, NoticesViewMode, PaletteDialog, PermissionsDialog,
     PortShareDialog, QueueDialog, QuotasDialog, SessionTraceDialog, SessionTreeDialog,
     SessionsDialog, SkillsDialog, ThreadStatsDialog, ThreadsDialog, ToolsDialog, TraceAttemptKey,
     TraceView, UsageStatsDialog, WorkspaceTrustDialog,
@@ -77,7 +77,6 @@ pub enum DialogKind {
     SessionTree,
     Palette,
     PortShare,
-    Help,
     Notices,
 }
 
@@ -87,7 +86,7 @@ impl DialogKind {
     pub const Sessions: DialogKind = DialogKind::Threads;
 
     /// Every dialog id that appears in the switcher's reference/discovery list.
-    pub const ALL: [DialogKind; 20] = [
+    pub const ALL: [DialogKind; 19] = [
         DialogKind::Tools,
         DialogKind::Mcp,
         DialogKind::Skills,
@@ -106,7 +105,6 @@ impl DialogKind {
         DialogKind::SessionTree,
         DialogKind::WorkspaceTrust,
         DialogKind::PortShare,
-        DialogKind::Help,
         DialogKind::Notices,
     ];
 
@@ -135,7 +133,6 @@ impl DialogKind {
             DialogKind::SessionTree => "Session tree",
             DialogKind::Palette => "Command palette",
             DialogKind::PortShare => "Port & sharing",
-            DialogKind::Help => "Help",
             DialogKind::Notices => "Notices",
         }
     }
@@ -173,9 +170,6 @@ impl DialogKind {
             DialogKind::HistorySearch | DialogKind::Queue | DialogKind::ConnectionDetail => {
                 DialogScope::Scene(SceneKind::Thread)
             }
-            // CurrentScene: the F1 card projects the shortcuts of whatever is
-            // in view, so it is about that view and no other.
-            DialogKind::Help => DialogScope::CurrentScene,
         }
     }
 
@@ -199,10 +193,9 @@ impl DialogKind {
     /// for thread dialogs, through [`Dialogs::switch_session`]).
     pub fn retention_policy(self) -> RetentionPolicy {
         match self {
-            DialogKind::Palette
-            | DialogKind::PortShare
-            | DialogKind::Help
-            | DialogKind::ConnectionDetail => RetentionPolicy::Ephemeral,
+            DialogKind::Palette | DialogKind::PortShare | DialogKind::ConnectionDetail => {
+                RetentionPolicy::Ephemeral
+            }
             _ => RetentionPolicy::Retained,
         }
     }
@@ -466,6 +459,8 @@ pub struct SurfaceRouter {
     active_tab: usize,
     /// MRU history of activated tabs (most recently active at the end).
     tab_mru_history: Vec<TabKind>,
+    /// Monotonic id generator for browser-style Blank Tabs (`TabKind::Blank`).
+    next_blank_id: u64,
     /// Retained state for every dialog that is not currently open.
     pub dialogs: Dialogs,
 }
@@ -499,28 +494,25 @@ impl SurfaceRouter {
         }
     }
 
-    /// Boot directly into a root scene (e.g. dashboard or settings).
-    ///
-    /// A scene that stands on a tab gets that tab; a scene that does not — a
-    /// thread, which is mounted by subscribing, or `Home`, which stands on
-    /// nothing — normalises to `Home` (`[INV-HOME-01]`). Without that
-    /// normalisation this constructor would be a second way to build a
-    /// tabless `Thread`, i.e. exactly the state deletes.
+    /// Boot directly into a root scene (e.g. dashboard, settings, help, or blank).
     pub fn with_scene(scene: SceneKind) -> Self {
+        let mut next_blank_id = 0u64;
         let tab = match scene {
             SceneKind::Dashboard => Some(ClientTab::dashboard()),
             SceneKind::Settings => Some(ClientTab::settings()),
             SceneKind::Help => Some(ClientTab::help()),
-            SceneKind::Thread
-            | SceneKind::Subagent
-            | SceneKind::CommandLog
-            | SceneKind::Diff
-            | SceneKind::Home => None,
+            SceneKind::Blank => {
+                next_blank_id = 1;
+                Some(ClientTab::blank(1))
+            }
+            SceneKind::Thread | SceneKind::Subagent | SceneKind::CommandLog | SceneKind::Diff => {
+                None
+            }
         };
         let scene = if tab.is_some() {
             scene
         } else {
-            SceneKind::Home
+            SceneKind::Blank
         };
         let tab_mru_history = tab
             .as_ref()
@@ -536,7 +528,59 @@ impl SurfaceRouter {
             tabs,
             active_tab: 0,
             tab_mru_history,
+            next_blank_id,
             dialogs: Dialogs::default(),
+        }
+    }
+
+    /// Allocate and focus a fresh browser-style Blank Tab (`TabKind::Blank`).
+    pub fn open_blank_tab(&mut self) -> usize {
+        self.next_blank_id = self.next_blank_id.saturating_add(1);
+        let id = self.next_blank_id;
+        self.open_tab(ClientTab::blank(id))
+    }
+
+    /// Open `tab` using browser New Tab navigation semantics:
+    /// - If `tab` already exists in the strip: focus it; if we were leaving a
+    ///   Blank Tab, close that Blank Tab so no orphan launcher stays behind.
+    /// - Otherwise, if the active tab is a Blank Tab: replace it in-place.
+    /// - Otherwise: append and focus `tab`.
+    pub fn open_or_replace_blank_tab(&mut self, tab: ClientTab) -> usize {
+        let existing = self
+            .tabs
+            .iter()
+            .position(|t| Self::same_tab_slot(&t.kind, &tab.kind));
+        let active_is_blank = self.active_tab().is_some_and(ClientTab::is_blank);
+        if let Some(pos) = existing {
+            if active_is_blank {
+                let blank_idx = self.active_tab;
+                if blank_idx != pos {
+                    let _ = self.close_tab(blank_idx);
+                    let adjusted = if pos > blank_idx { pos - 1 } else { pos };
+                    self.select_tab(adjusted);
+                    return adjusted;
+                }
+            }
+            return self.open_tab(tab);
+        }
+        if active_is_blank {
+            let idx = self.active_tab;
+            if idx < self.tabs.len() {
+                let _ = self.replace_tab(idx, tab);
+                return idx;
+            }
+        }
+        self.open_tab(tab)
+    }
+
+    fn same_tab_slot(a: &TabKind, b: &TabKind) -> bool {
+        match (a, b) {
+            (TabKind::Thread(x), TabKind::Thread(y)) => x == y,
+            (TabKind::Dashboard, TabKind::Dashboard) => true,
+            (TabKind::Settings, TabKind::Settings) => true,
+            (TabKind::Help, TabKind::Help) => true,
+            (TabKind::Blank(x), TabKind::Blank(y)) => x == y,
+            _ => false,
         }
     }
 
@@ -604,13 +648,14 @@ impl SurfaceRouter {
     /// Open or focus a tab in this viewport ( [INV-TAB-02]).
     pub fn open_tab(&mut self, tab: ClientTab) -> usize {
         let departing = self.departure();
-        if let Some(pos) = self.tabs.iter().position(|t| match (&t.kind, &tab.kind) {
-            (TabKind::Thread(a), TabKind::Thread(b)) => a == b,
-            (TabKind::Dashboard, TabKind::Dashboard) => true,
-            (TabKind::Settings, TabKind::Settings) => true,
-            (TabKind::Help, TabKind::Help) => true,
-            _ => false,
-        }) {
+        if let TabKind::Blank(id) = tab.kind {
+            self.next_blank_id = self.next_blank_id.max(id);
+        }
+        if let Some(pos) = self
+            .tabs
+            .iter()
+            .position(|t| Self::same_tab_slot(&t.kind, &tab.kind))
+        {
             self.active_tab = pos;
             self.sync_scene_to_active_tab();
             self.record_active_tab();
@@ -832,7 +877,7 @@ impl SurfaceRouter {
         if let Some(tab) = self.tabs.get(self.active_tab) {
             self.scene = tab.current_scene();
         } else {
-            self.scene = SceneKind::Home;
+            self.scene = SceneKind::Blank;
         }
     }
 
@@ -1354,25 +1399,22 @@ impl SurfaceRouter {
         }
         match scene {
             SceneKind::Dashboard => {
-                self.open_tab(ClientTab::dashboard());
+                self.open_or_replace_blank_tab(ClientTab::dashboard());
                 return;
             }
             SceneKind::Settings => {
-                self.open_tab(ClientTab::settings());
+                self.open_or_replace_blank_tab(ClientTab::settings());
                 return;
             }
             SceneKind::Help => {
-                self.open_tab(ClientTab::help());
+                self.open_or_replace_blank_tab(ClientTab::help());
                 return;
             }
-            // The empty desk stands on no tab, so it is the one scene that is
-            // *entered by having no tab* rather than by allocating one
-            // ( `[INV-HOME-01]`). Refused while a tab is mounted: a tab
-            // always shows a workspace, and a `Home` behind a live tab would be
-            // a scene the user cannot see and cannot leave.
-            SceneKind::Home => {
-                if self.tabs.is_empty() {
-                    self.scene = SceneKind::Home;
+            SceneKind::Blank => {
+                if self.active_tab().is_some_and(ClientTab::is_blank) {
+                    self.scene = SceneKind::Blank;
+                } else {
+                    self.open_blank_tab();
                 }
                 return;
             }
@@ -1403,9 +1445,15 @@ impl SurfaceRouter {
                 TabKind::Dashboard => SceneKind::Dashboard,
                 TabKind::Settings => SceneKind::Settings,
                 TabKind::Help => SceneKind::Help,
+                TabKind::Blank(_) => SceneKind::Blank,
             })
-        } else {
+        } else if matches!(
+            leaving,
+            SceneKind::Subagent | SceneKind::CommandLog | SceneKind::Diff
+        ) {
             SceneKind::Thread
+        } else {
+            SceneKind::Blank
         };
         self.unwind_scene(leaving);
         self.app_overlays
@@ -1418,15 +1466,15 @@ impl SurfaceRouter {
     pub fn reset_to_thread(&mut self) {
         self.unwind_all();
         match self.tabs.get_mut(self.active_tab) {
-            Some(tab) => {
+            Some(tab) if tab.is_thread() => {
                 tab.history = vec![SceneKind::Thread];
                 tab.cursor = 0;
                 self.scene = SceneKind::Thread;
             }
-            // A thread home needs a thread tab ( `[INV-HOME-01]`):
-            // "reset to the thread view" on a client that has no thread is the
-            // empty desk, not a thread-shaped blank.
-            None => self.scene = SceneKind::Home,
+            Some(tab) => {
+                self.scene = tab.current_scene();
+            }
+            None => self.scene = SceneKind::Blank,
         }
     }
 

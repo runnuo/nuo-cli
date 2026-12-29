@@ -53,7 +53,7 @@ async fn switching_sessions_resets_navigation_and_backfill() {
 /// restoring the stashed draft past the newest entry. Regression: the two
 /// directions were swapped and ↑ was pinned at the newest entry (its
 /// `saturating_sub(1)` clamped at 0), so a second ↑ never moved — exactly
-/// "只能往上翻一个，再继续按上没效果；按下有效果但不总是".
+/// "can only step up once, pressing Up again does nothing; Down works only sometimes".
 #[tokio::test]
 async fn inline_history_arrows_walk_old_then_new() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);

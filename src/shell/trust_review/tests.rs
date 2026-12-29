@@ -260,7 +260,7 @@ fn the_acceptance_fixture_lists_every_domain() {
     assert!(state.acceptance());
     let labels: Vec<&str> = state.rows().iter().map(|row| row.label).collect();
     assert!(labels.contains(&".nuo/mcp.json"));
-    assert!(labels.contains(&".nuo/skills/"));
+    assert!(labels.contains(&".nuo/skills/ and .agents/skills/"));
     assert!(labels.contains(&".nuo/hooks/"));
     assert!(labels.contains(&"Project instructions"));
     assert!(labels.contains(&".nuo/config.toml"));

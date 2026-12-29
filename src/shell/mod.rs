@@ -39,6 +39,7 @@ pub mod headless;
 pub mod input;
 pub mod interaction;
 pub mod keymap;
+pub mod last_conversation;
 pub mod modal_keys;
 pub mod opener;
 pub mod overlays;
@@ -549,6 +550,11 @@ pub(crate) fn build_app(mut boot: AppBoot<'_>) -> App {
             // rather than pretending a cold boot is switching sessions.
             switching_session: None,
             replace_empty_thread: None,
+            replace_blank_tab: None,
+            pending_room_create: None,
+            pending_room_commands: std::collections::HashMap::new(),
+            last_conversation: crate::shell::last_conversation::LastConversationStore::load_default(
+            ),
             persistence_health: None,
             server_phase: boot.server_phase_init,
             server_phase_since: std::time::Instant::now(),
@@ -687,6 +693,8 @@ pub(crate) fn build_app(mut boot: AppBoot<'_>) -> App {
             config_detail_index: 0,
             config_hover_index: None,
             config_detail_scroll: 0,
+            blank_selected: 0,
+            blank_hover: None,
             tab_hover: None,
             tab_hover_since: None,
             tab_reveal_active: false,
@@ -980,6 +988,17 @@ pub(crate) async fn run_tui_with_input(
             app.surfaces
                 .surfaces
                 .open_tab(crate::shell::surfaces::ClientTab::settings());
+        } else if app.surfaces.surfaces.tabs().is_empty()
+            && !matches!(startup_overlay, StartupOverlay::SessionsPicker)
+        {
+            app.surfaces.surfaces.open_blank_tab();
+            if app.session.pending_initial_subscribe.is_some() {
+                app.session.replace_blank_tab = app
+                    .surfaces
+                    .surfaces
+                    .active_tab()
+                    .and_then(|t| t.blank_id());
+            }
         }
     }
 
@@ -1191,6 +1210,22 @@ pub(crate) async fn run_supervised_tui(
                 &thread_id,
                 None::<String>,
             ));
+    }
+
+    // Browser New Tab model: when no tab has been mounted yet (bare cold start
+    // or waiting for an explicit initial subscribe), mount a real Blank Tab so
+    // the Tier 1 strip always holds a tab pill from the first frame.
+    if app.surfaces.surfaces.tabs().is_empty()
+        && !matches!(startup_overlay, StartupOverlay::SessionsPicker)
+    {
+        app.surfaces.surfaces.open_blank_tab();
+        if app.session.pending_initial_subscribe.is_some() {
+            app.session.replace_blank_tab = app
+                .surfaces
+                .surfaces
+                .active_tab()
+                .and_then(|t| t.blank_id());
+        }
     }
 
     // `[INV-UPD-07]`: a rate-limited, opt-outable, off-the-critical-path

@@ -47,16 +47,13 @@ pub struct Dispatch {
     pub scene_blocked: bool,
     /// Whether the `Ctrl+F` transcript search bar is active.
     pub transcript_searching: bool,
+    /// Whether the Help tab's `/` search bar is actively capturing characters.
+    pub help_searching: bool,
 }
 
 impl Default for Dispatch {
     /// The **ordinary chat surface**: a thread scene, no overlay, no sheet, the
     /// composer plane, nothing blocked.
-    ///
-    /// Written out rather than derived, because `SceneKind::default()` is the
-    /// empty desk: a derived default quietly turned every `Dispatch
-    /// ::default()` from "a client on a thread" into "a client with no subject",
-    /// which would have made the whole editing suite assert the wrong surface.
     fn default() -> Self {
         Self {
             overlay: None,
@@ -67,6 +64,7 @@ impl Default for Dispatch {
             focus: Default::default(),
             scene_blocked: false,
             transcript_searching: false,
+            help_searching: false,
         }
     }
 }
@@ -544,7 +542,7 @@ pub(crate) fn registered_global_action(
     match resolved.id {
         // ---- WorkspaceShell chords: live under None and TabBody, blocked under Frame ----
         crate::shell::keymap::CommandId::NewThread if allow_workspace => {
-            Some(InputAction::CreateNewSession)
+            Some(InputAction::OpenBlankTab)
         }
         crate::shell::keymap::CommandId::SwitchTab if allow_workspace => match resolved.key.code {
             crate::shell::keymap::KeyCode::Char(c) if ('1'..='9').contains(&c) => {
@@ -579,11 +577,7 @@ pub(crate) fn registered_global_action(
         crate::shell::keymap::CommandId::TabHistoryForward if allow_scene => {
             Some(InputAction::TabHistoryForward)
         }
-        crate::shell::keymap::CommandId::OpenHelp
-            if allow_scene && dispatch.scene != crate::shell::surfaces::SceneKind::Help =>
-        {
-            Some(InputAction::OpenHelp)
-        }
+        crate::shell::keymap::CommandId::OpenHelp if allow_scene => Some(InputAction::OpenHelp),
         crate::shell::keymap::CommandId::ToggleFocusPlane => {
             // `Shift-Tab` crosses the chat scene's peer focus planes.
             // Top level only: an overlay traps the keyboard, and
@@ -672,36 +666,92 @@ fn trust_review_action(code: KeyCode) -> InputAction {
 /// arbitration rule): the modal renders above it (visual order),
 /// so with both up the modal's own scheme is consulted first and
 /// the sheet's verbs are suspended until the modal closes.
-/// The Help reference tab's own key scheme.
+/// The Blank Tab's own key scheme (`SceneKind::Blank`).
 ///
-/// The page is a reading surface, so arrows/Page/Home/End scroll, `/` focuses
-/// the filter, printable characters type into it, `Tab` cycles the facet, and
-/// `Esc` steps back out (query, facet, tab). Global `Alt` chords resolve before
-/// this scheme, so `Alt-w` still closes the tab.
-fn help_scene_action(key: crate::shell::keymap::Key) -> Option<InputAction> {
-    use crate::shell::keymap::KeyCode;
+/// Supports `↑`/`↓` (`j`/`k`) selection, `Enter`/`Space` activation, and direct
+/// `1`..`4` quick-launch digits.
+fn blank_scene_action(key: crate::shell::keymap::Key) -> Option<InputAction> {
+    use crate::shell::keymap::{KeyCode, KeyModifiers};
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return None;
+    }
     match key.code {
-        KeyCode::Esc => Some(InputAction::CloseHelpScene),
-        KeyCode::Up => Some(InputAction::HelpSelectPrev),
-        KeyCode::Down => Some(InputAction::HelpSelectNext),
-        KeyCode::PageUp => Some(InputAction::HelpSelectPagePrev),
-        KeyCode::PageDown => Some(InputAction::HelpSelectPageNext),
-        KeyCode::Home => Some(InputAction::HelpSelectFirst),
-        KeyCode::End => Some(InputAction::HelpSelectLast),
-        KeyCode::Tab => Some(InputAction::HelpFacetNext),
-        KeyCode::Backspace => Some(InputAction::HelpFilterBackspace),
-        KeyCode::Enter => Some(InputAction::HelpToggleDetail),
-        KeyCode::Char('/') => Some(InputAction::HelpFilterOpen),
-        KeyCode::Char(c)
-            if !key
-                .modifiers
-                .contains(crate::shell::keymap::KeyModifiers::CONTROL)
-                && !key
-                    .modifiers
-                    .contains(crate::shell::keymap::KeyModifiers::ALT) =>
-        {
-            Some(InputAction::HelpFilterChar(c))
-        }
+        KeyCode::Up | KeyCode::Char('k') => Some(InputAction::BlankSelectPrev),
+        KeyCode::Down | KeyCode::Char('j') => Some(InputAction::BlankSelectNext),
+        KeyCode::Enter | KeyCode::Char(' ') => Some(InputAction::BlankActivate),
+        KeyCode::Char('1') => Some(InputAction::BlankActivateIndex(0)),
+        KeyCode::Char('2') => Some(InputAction::BlankActivateIndex(1)),
+        KeyCode::Char('3') => Some(InputAction::BlankActivateIndex(2)),
+        KeyCode::Char('4') => Some(InputAction::BlankActivateIndex(3)),
+        _ => None,
+    }
+}
+
+/// The Vim-style hyperlinked Help manual tab's own key scheme (`SceneKind::Help`).
+///
+/// While `/` search input is open, printable keys edit the query, `Enter`
+/// confirms, `Backspace` deletes, and `Esc` cancels. In reading mode, Vim
+/// navigation applies:
+/// - `Tab` / `l` / `→` and `Shift-Tab` / `h` / `←` walk `|link|` focus
+/// - `Enter` / `Ctrl-]` follow the focused `|link|`
+/// - `Ctrl-o` / `Ctrl-t` / `Backspace` jump back; `]` jumps forward
+/// - `↑`/`↓` / `j`/`k`, `PgUp`/`PgDn`/`Ctrl-u`/`Ctrl-d`/`Ctrl-b`/`Ctrl-f`,
+///   `Home`/`End`/`g`/`G` scroll
+/// - `/` starts search; `n`/`N` step matches; `q`/`Esc` clear search or close.
+fn help_scene_action(key: crate::shell::keymap::Key, searching: bool) -> Option<InputAction> {
+    use crate::shell::keymap::{KeyCode, KeyModifiers};
+    if searching {
+        return match key.code {
+            KeyCode::Esc => Some(InputAction::CloseHelpScene),
+            KeyCode::Enter => Some(InputAction::HelpFollowLink),
+            KeyCode::Backspace => Some(InputAction::HelpSearchBackspace),
+            KeyCode::Char(c)
+                if !key.modifiers.intersects(
+                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                ) =>
+            {
+                Some(InputAction::HelpSearchChar(c))
+            }
+            _ => Some(InputAction::None),
+        };
+    }
+
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char(']') => Some(InputAction::HelpFollowLink),
+            KeyCode::Char('o' | 'O' | 't' | 'T') => Some(InputAction::HelpJumpBack),
+            KeyCode::Char('u' | 'U' | 'b' | 'B') => Some(InputAction::ScrollPageUp),
+            KeyCode::Char('d' | 'D' | 'f' | 'F') => Some(InputAction::ScrollPageDown),
+            _ => None,
+        };
+    }
+
+    if key
+        .modifiers
+        .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return None;
+    }
+
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => Some(InputAction::CloseHelpScene),
+        KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => Some(InputAction::HelpLinkNext),
+        KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => Some(InputAction::HelpLinkPrev),
+        KeyCode::Enter => Some(InputAction::HelpFollowLink),
+        KeyCode::Backspace => Some(InputAction::HelpJumpBack),
+        KeyCode::Char(']') => Some(InputAction::HelpJumpForward),
+        KeyCode::Up | KeyCode::Char('k') => Some(InputAction::ScrollUp),
+        KeyCode::Down | KeyCode::Char('j') => Some(InputAction::ScrollDown),
+        KeyCode::PageUp => Some(InputAction::ScrollPageUp),
+        KeyCode::PageDown => Some(InputAction::ScrollPageDown),
+        KeyCode::Home | KeyCode::Char('g') => Some(InputAction::ScrollTop),
+        KeyCode::End | KeyCode::Char('G') => Some(InputAction::ScrollBottom),
+        KeyCode::Char('/') => Some(InputAction::HelpSearchOpen),
+        KeyCode::Char('n') => Some(InputAction::HelpSearchNext),
+        KeyCode::Char('N') => Some(InputAction::HelpSearchPrev),
         KeyCode::F(1) => None,
         _ => None,
     }
@@ -711,10 +761,15 @@ fn resolve_surface_action(
     router: &mut MotionRouter<'_>,
     physical_key: crate::shell::keymap::Key,
 ) -> Option<InputAction> {
+    if router.dispatch.scene == crate::shell::surfaces::SceneKind::Blank
+        && router.dispatch.overlay.is_none()
+    {
+        return blank_scene_action(physical_key);
+    }
     if router.dispatch.scene == crate::shell::surfaces::SceneKind::Help
         && router.dispatch.overlay.is_none()
     {
-        return help_scene_action(physical_key);
+        return help_scene_action(physical_key, router.dispatch.help_searching);
     }
     if bare_chat_surface(&router.dispatch)
         && let Some(action) = crate::shell::session::resolve_scene_key_motion(

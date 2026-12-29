@@ -223,14 +223,6 @@ pub(super) fn handle_dialog_scroll(view: &mut dyn DialogView, delta: ScrollDelta
             apply_delta(&mut e.scroll, delta);
             DialogOutcome::Consumed
         }
-        DialogKind::Help => {
-            let e = view
-                .as_any_mut()
-                .downcast_mut::<HelpDialog>()
-                .expect("kind");
-            apply_delta(&mut e.scroll, delta);
-            DialogOutcome::Consumed
-        }
         DialogKind::Notices => {
             let e = view
                 .as_any_mut()
@@ -697,7 +689,6 @@ pub(super) fn handle_dialog_click(
             }
             DialogOutcome::Consumed
         }
-        DialogKind::Help => DialogOutcome::Consumed,
         _ => DialogOutcome::Consumed,
     }
 }

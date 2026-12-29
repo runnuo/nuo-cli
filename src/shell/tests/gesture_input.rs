@@ -88,136 +88,130 @@ async fn every_single_click_switches() {
 /// actions between the two strokes and disarm the namespace, which is why
 /// `C-x w` sometimes needed two attempts.
 #[tokio::test]
-async fn f1_and_alt_h_open_help_dialog() {
+async fn f1_and_alt_h_toggle_help_tab() {
+    use crate::shell::surfaces::SceneKind;
+
     let (mut app, _tmp) = seeded_app();
     let mut terminal = graticule::TestTerminal::new(80, 24);
     paint(&mut app, &mut terminal);
+    assert_eq!(app.current_scene(), SceneKind::Thread);
 
-    // F1 toggles open
+    // F1 toggles Help tab open
     send(
         &mut app,
         &mut terminal,
         key(KeyCode::F(1), KeyModifiers::NONE),
     )
     .await;
-    assert_eq!(
-        app.active_dialog(),
-        Some(crate::shell::surfaces::DialogKind::Help)
-    );
-
-    // F1 toggles closed
-    send(
-        &mut app,
-        &mut terminal,
-        key(KeyCode::F(1), KeyModifiers::NONE),
-    )
-    .await;
+    assert_eq!(app.current_scene(), SceneKind::Help);
     assert_eq!(app.active_dialog(), None);
 
-    // Alt-h toggles open
+    // F1 toggles Help tab closed and returns to the previous tab
+    send(
+        &mut app,
+        &mut terminal,
+        key(KeyCode::F(1), KeyModifiers::NONE),
+    )
+    .await;
+    assert_eq!(app.current_scene(), SceneKind::Thread);
+
+    // Alt-h toggles Help tab open
     send(
         &mut app,
         &mut terminal,
         key(KeyCode::Char('h'), KeyModifiers::ALT),
     )
     .await;
-    assert_eq!(
-        app.active_dialog(),
-        Some(crate::shell::surfaces::DialogKind::Help)
-    );
+    assert_eq!(app.current_scene(), SceneKind::Help);
 
-    // Alt-h toggles closed
+    // Alt-h toggles Help tab closed
     send(
         &mut app,
         &mut terminal,
         key(KeyCode::Char('h'), KeyModifiers::ALT),
     )
     .await;
-    assert_eq!(app.active_dialog(), None);
+    assert_eq!(app.current_scene(), SceneKind::Thread);
 
-    // Esc dismisses when open
+    // `q` closes Help tab when open
     send(
         &mut app,
         &mut terminal,
         key(KeyCode::F(1), KeyModifiers::NONE),
     )
     .await;
-    assert_eq!(
-        app.active_dialog(),
-        Some(crate::shell::surfaces::DialogKind::Help)
-    );
+    assert_eq!(app.current_scene(), SceneKind::Help);
     send(
         &mut app,
         &mut terminal,
-        key(KeyCode::Esc, KeyModifiers::NONE),
+        key(KeyCode::Char('q'), KeyModifiers::NONE),
     )
     .await;
-    assert_eq!(app.active_dialog(), None);
+    assert_eq!(app.current_scene(), SceneKind::Thread);
 }
 
-/// `[INV-PLANE-02]`: the Help modal is a pure read-only reference
-/// card. Clicking a body row selects nothing and launches nothing, while the
-/// footer band still dismisses.
+/// Clicking a `|link|` hyperlink in the Vim-style Help tab jumps directly to
+/// its target `*tag*`, and `Ctrl-o` pops the jump stack back.
 #[tokio::test]
-async fn help_dialog_body_click_is_inert_and_footer_dismisses() {
+async fn help_tab_hyperlink_click_jumps_and_ctrl_o_returns() {
     let (mut app, _tmp) = seeded_app();
-    let mut terminal = graticule::TestTerminal::new(80, 24);
+    let mut terminal = graticule::TestTerminal::new(100, 30);
     paint(&mut app, &mut terminal);
 
-    // Open Help via F1
+    // Open Help via F1 and paint so UiKey::HelpLink rects are mounted.
     send(
         &mut app,
         &mut terminal,
         key(KeyCode::F(1), KeyModifiers::NONE),
     )
     .await;
-    assert_eq!(
-        app.active_dialog(),
-        Some(crate::shell::surfaces::DialogKind::Help)
-    );
-
-    // Paint Help so UI tree and bounds are live
+    assert_eq!(app.current_scene(), crate::shell::surfaces::SceneKind::Help);
     paint(&mut app, &mut terminal);
 
-    let modal_key = UiKey::Overlay(crate::shell::surfaces::OverlaySurface::Dialog(
-        crate::shell::surfaces::DialogKind::Help,
-    ));
-    let bounds = app
-        .viewport
-        .ui
-        .bounds(modal_key)
-        .expect("help modal mounted");
+    // Find a mounted link that jumps further down the manual (e.g. keybindings).
+    let (link_idx, rect) = (0..app.surfaces.help_reference.links.len())
+        .find_map(|idx| {
+            let (_line, target) = &app.surfaces.help_reference.links[idx];
+            if target == "keybindings" {
+                app.viewport
+                    .ui
+                    .bounds(UiKey::HelpLink(idx))
+                    .map(|r| (idx, r))
+            } else {
+                None
+            }
+        })
+        .expect("mounted |keybindings| hyperlink in the TOC");
 
-    // A body row (body_top is `bounds.y + 3`) is inert: the dialog stays open
-    // and no other surface is launched behind the user's back.
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
+    let expected_line = *app
+        .surfaces
+        .help_reference
+        .tags
+        .get("keybindings")
+        .expect("*keybindings* tag registered");
+
     send(
         &mut app,
         &mut terminal,
-        mouse(
-            MouseEventKind::Down(MouseButton::Left),
-            bounds.x + 5,
-            bounds.y + 4,
-        ),
+        mouse(MouseEventKind::Down(MouseButton::Left), rect.x, rect.y),
     )
     .await;
     assert_eq!(
-        app.active_dialog(),
-        Some(crate::shell::surfaces::DialogKind::Help),
-        "clicking a Help body row must not dismiss or dispatch"
+        app.surfaces.help_reference.scroll, expected_line,
+        "clicking HelpLink({link_idx}) must jump directly to *keybindings*"
     );
+    assert_eq!(app.surfaces.help_reference.jump_back.len(), 1);
 
-    // The footer band dismisses.
+    // Ctrl-o pops the jump stack back to the top.
     send(
         &mut app,
         &mut terminal,
-        mouse(
-            MouseEventKind::Down(MouseButton::Left),
-            bounds.x + 5,
-            bounds.y + bounds.height.saturating_sub(1),
-        ),
+        key(KeyCode::Char('o'), KeyModifiers::CONTROL),
     )
     .await;
-    assert_eq!(app.active_dialog(), None, "footer click closes Help");
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
+    assert_eq!(app.surfaces.help_reference.jump_forward.len(), 1);
 }
 
 /// A mounted keyboard-modal component (`ConfigDropdown`) has no claim on the

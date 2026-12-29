@@ -872,6 +872,8 @@ pub fn thread_context_snapshot() -> ThreadContextSnapshot {
                 enabled: true,
                 source: "repo".to_string(),
                 quarantined: false,
+                session_disabled: false,
+                allow_implicit_invocation: true,
                 tags: vec!["release".to_string(), "docs".to_string()],
             },
             SkillInfo {
@@ -881,22 +883,22 @@ pub fn thread_context_snapshot() -> ThreadContextSnapshot {
                 enabled: true,
                 source: "user".to_string(),
                 quarantined: false,
+                session_disabled: false,
+                allow_implicit_invocation: true,
                 tags: vec!["theme".to_string(), "contrast".to_string()],
             },
         ],
         mcp: vec![
             McpServerInfo {
                 name: "playwright".to_string(),
-                connected: true,
-                disabled: false,
-                failure: None,
+                state: nuo_protocol::McpServerState::Connected,
                 tool_names: vec!["fetch_screenshot".to_string(), "click_element".to_string()],
             },
             McpServerInfo {
                 name: "linear".to_string(),
-                connected: false,
-                disabled: false,
-                failure: Some("handshake timed out after 10s".to_string()),
+                state: nuo_protocol::McpServerState::Failed(
+                    nuo_protocol::McpConnectionFailure::Timeout,
+                ),
                 tool_names: Vec::new(),
             },
         ],

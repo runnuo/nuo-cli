@@ -122,10 +122,7 @@ pub enum CommandId {
     Quit,
     KillThread,
     CloseTab,
-    /// Create a fresh **thread** and mount it in a new tab.
-    ///
-    /// The verb names the entity, not the container: `Alt-w` closes a tab
-    /// (detach), `Alt-t` creates a thread.
+    /// Open a new browser-style Blank Tab (`Alt-t`).
     NewThread,
     /// Jump to a tab by ordinal (`Alt-1..9`), a declared range binding.
     SwitchTab,
@@ -138,10 +135,8 @@ pub enum CommandId {
     /// Open the notice log viewer: every disclosure this client surfaced,
     /// retained after its bubble faded.
     OpenNotices,
-    /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h).
+    /// Open or focus the Vim-style hyperlinked Help manual tab (`F1` / `Alt-h`).
     OpenHelp,
-    /// Open or focus the sovereign Help reference tab.
-    OpenHelpReference,
 
     // Session & Composer
     SendPrompt,

@@ -69,53 +69,31 @@ pub fn draw_mcp_modal(
             let is_sel = i == modal_index;
             let style = row_style(is_sel, theme);
 
-            // Glyph + status detail derive from the connection tri-state. A
-            // disabled server reads "off"; connected and failed are both
-            // enabled intents, distinguished by glyph and detail.
-            let (glyph, glyph_color, state, detail) = if server.disabled {
-                (
-                    if !theme.elevation.is_chromatic() {
-                        " "
-                    } else {
-                        "○"
-                    },
+            use nuo_protocol::McpServerState;
+            let color = theme.elevation.is_chromatic();
+            let (glyph, glyph_color, state, detail) = match server.state {
+                McpServerState::Disabled => (
+                    if color { "○" } else { " " },
                     theme.muted(),
                     "off",
                     "disabled".to_string(),
-                )
-            } else if server.connected {
-                (
-                    if !theme.elevation.is_chromatic() {
-                        "*"
-                    } else {
-                        "●"
-                    },
-                    theme.ok(),
-                    "on",
-                    format!(
-                        "{} tool{}",
-                        server.tool_names.len(),
-                        if server.tool_names.len() == 1 {
-                            ""
-                        } else {
-                            "s"
-                        }
-                    ),
-                )
-            } else {
-                (
-                    if !theme.elevation.is_chromatic() {
-                        "x"
-                    } else {
-                        "✕"
-                    },
+                ),
+                McpServerState::Connected => {
+                    let count = server.tool_names.len();
+                    (
+                        if color { "●" } else { "*" },
+                        theme.ok(),
+                        "on",
+                        format!("{count} tool{}", if count == 1 { "" } else { "s" }),
+                    )
+                }
+                McpServerState::Connecting => ("…", theme.muted(), "on", "connecting".into()),
+                McpServerState::Failed(reason) => (
+                    if color { "✕" } else { "x" },
                     theme.err(),
                     "on",
-                    format!(
-                        "failed: {}",
-                        server.failure.as_deref().unwrap_or("not connected")
-                    ),
-                )
+                    format!("failed: {reason}"),
+                ),
             };
             let glyph_color = if is_sel { style.fg } else { glyph_color };
 
@@ -188,16 +166,12 @@ mod tests {
             mcp: vec![
                 nuo_protocol::McpServerInfo {
                     name: "github".to_string(),
-                    connected: true,
-                    disabled: false,
-                    failure: None,
+                    state: nuo_protocol::McpServerState::Connected,
                     tool_names: vec!["create_issue".to_string()],
                 },
                 nuo_protocol::McpServerInfo {
                     name: "slack".to_string(),
-                    connected: false,
-                    disabled: true,
-                    failure: None,
+                    state: nuo_protocol::McpServerState::Disabled,
                     tool_names: vec![],
                 },
             ],

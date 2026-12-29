@@ -491,6 +491,29 @@ fn resolve_initial_target(
     }
 }
 
+/// Whether a cold launch should start on a browser-style Blank Tab instead of
+/// eagerly creating a thread on the server.
+///
+/// Bare `nuo` (no explicit thread target, `--new`, `--resume`, initial prompt,
+/// startup overlay, or `/restart` handoff ticket) opens a Blank Tab so the user
+/// can launch with their last conversation mode, browse threads, open settings,
+/// or read the Help manual.
+fn should_start_on_blank_tab(
+    initial_overlay: &crate::shell::StartupOverlay,
+    session_id: Option<&str>,
+    fresh: bool,
+    resume: bool,
+    initial_prompt: Option<&str>,
+    restore_focus: Option<&str>,
+) -> bool {
+    matches!(initial_overlay, crate::shell::StartupOverlay::None)
+        && session_id.is_none()
+        && !fresh
+        && !resume
+        && initial_prompt.is_none()
+        && restore_focus.is_none()
+}
+
 /// Whether a bare remote launch should land directly on the remote Dashboard
 /// instead of silently spawning a fresh thread without a workspace.
 fn should_land_on_remote_dashboard(
@@ -570,18 +593,28 @@ pub async fn run_attached(
         initial_overlay = crate::shell::StartupOverlay::Dashboard;
     }
 
-    let initial_subscribe = if dashboard_only_launch || remote_dashboard_landing {
-        None
-    } else {
-        let target = resolve_initial_target(
-            restore.focus_thread(),
-            session_id,
-            fresh,
-            wants_picker,
-            &init_options,
-        );
-        Some((target, project_scope.clone()))
-    };
+    let blank_tab_landing = should_start_on_blank_tab(
+        &initial_overlay,
+        session_id.as_deref(),
+        fresh,
+        resume,
+        initial_prompt.as_deref(),
+        restore.focus_thread(),
+    );
+
+    let initial_subscribe =
+        if dashboard_only_launch || remote_dashboard_landing || blank_tab_landing {
+            None
+        } else {
+            let target = resolve_initial_target(
+                restore.focus_thread(),
+                session_id,
+                fresh,
+                wants_picker,
+                &init_options,
+            );
+            Some((target, project_scope.clone()))
+        };
 
     let profile = crate::shell::terminal::detect_terminal_profile();
     let mut session_guard = crate::shell::terminal::enter_terminal(&profile)?;
@@ -978,6 +1011,91 @@ mod tests {
             None,
             None,
             Some("th_restored"),
+        ));
+    }
+
+    #[test]
+    fn bare_launch_starts_on_blank_tab_while_explicit_targets_do_not() {
+        use crate::shell::StartupOverlay;
+
+        // Bare `nuo` launch opens a Blank Tab without creating a server thread.
+        assert!(should_start_on_blank_tab(
+            &StartupOverlay::None,
+            None,
+            false,
+            false,
+            None,
+            None,
+        ));
+        // Explicit `-t <id>` attaches directly.
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::None,
+            Some("th_1"),
+            false,
+            false,
+            None,
+            None,
+        ));
+        // Explicit `--new` opens a fresh thread directly.
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::None,
+            None,
+            true,
+            false,
+            None,
+            None,
+        ));
+        // Explicit `--resume` resumes directly.
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::None,
+            None,
+            false,
+            true,
+            None,
+            None,
+        ));
+        // Explicit initial prompt starts a thread directly.
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::None,
+            None,
+            false,
+            false,
+            Some("hello"),
+            None,
+        ));
+        // `/restart` handoff restores the previous desk directly.
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::None,
+            None,
+            false,
+            false,
+            None,
+            Some("th_restored"),
+        ));
+        // Explicit startup overlays (Dashboard, Settings, SessionsPicker) go straight there.
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::Dashboard,
+            None,
+            false,
+            false,
+            None,
+            None,
+        ));
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::Settings { category: None },
+            None,
+            false,
+            false,
+            None,
+            None,
+        ));
+        assert!(!should_start_on_blank_tab(
+            &StartupOverlay::SessionsPicker,
+            None,
+            false,
+            false,
+            None,
+            None,
         ));
     }
 }

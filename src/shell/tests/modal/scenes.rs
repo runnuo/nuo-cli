@@ -285,8 +285,8 @@ fn dashboard_reopen_keeps_selection_and_log() {
     app.close_scene();
     assert_eq!(
         app.current_scene(),
-        crate::shell::surfaces::SceneKind::Home,
-        "the panel was the only tab, so leaving it lands on the empty desk"
+        crate::shell::surfaces::SceneKind::Blank,
+        "the panel was the only tab, so leaving it lands on a Blank Tab"
     );
 
     app.switch_scene(crate::shell::surfaces::SceneKind::Dashboard);
@@ -373,12 +373,13 @@ async fn closing_sole_dashboard_tab_lands_on_the_empty_desk() {
     .await;
 
     // `[INV-HOME-02]`: closing the last view is not leaving the
-    // client. It lands on the empty desk, which stands on no tab.
+    // client. Under the browser tab model, it opens a fresh Blank Tab.
     assert_eq!(flow, crate::shell::event_loop::actions::ActionFlow::Handled);
-    assert!(app.surfaces.surfaces.tabs().is_empty());
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 1);
+    assert!(app.surfaces.surfaces.tabs()[0].is_blank());
     assert_eq!(
         app.current_scene(),
-        crate::shell::surfaces::SceneKind::Home,
-        "an emptied strip is the empty desk"
+        crate::shell::surfaces::SceneKind::Blank,
+        "closing the last tab opens a Blank Tab"
     );
 }

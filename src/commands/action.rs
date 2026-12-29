@@ -1,6 +1,14 @@
 //! The server owns action discovery and validation. No plugin code runs here.
 use nuo::transport::extension_action;
 use nuo_protocol::plugin::bundle::{Binding, Operation, UiView};
+use nuo_protocol::plugin::management::{Change, ChangeReview, WorkflowChange};
+use nuo_protocol::plugin::setup::{SetupReview, WorkflowSetup};
+use nuo_protocol::workflow::Timestamp;
+
+#[cfg(test)]
+mod conformance;
+#[cfg(test)]
+mod management_tests;
 
 pub async fn run(args: Vec<String>, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (remote, words) = match args.as_slice() {
@@ -54,6 +62,7 @@ pub async fn run(args: Vec<String>, json: bool) -> Result<(), Box<dyn std::error
                 if let Some(runtime) = &b.runtime {
                     println!("{} · {}", b.schedule, runtime.summary());
                 }
+                println!("  {}", manifest.orchestration.execution().summary());
                 for a in b.available() {
                     let suffix = if a.operation == Operation::Trigger {
                         " EVENT_ID"
@@ -80,6 +89,9 @@ pub async fn run(args: Vec<String>, json: bool) -> Result<(), Box<dyn std::error
                 println!("{}", serde_json::to_string(b)?);
             } else {
                 println!("{} · {}", b.schedule, runtime.summary());
+                for line in b.revision.manifest.orchestration.execution().lines() {
+                    println!("{line}");
+                }
                 for line in runtime.details() {
                     println!("{line}");
                 }
@@ -131,10 +143,7 @@ pub async fn run(args: Vec<String>, json: bool) -> Result<(), Box<dyn std::error
 
 async fn setup(args: &[String], json: bool) -> Result<(), Box<dyn std::error::Error>> {
     use nuo::transport::owner_extension;
-    use nuo_protocol::{
-        ControlRequest, PluginInventory,
-        plugin::setup::{SetupReview, WorkflowSetup},
-    };
+    use nuo_protocol::{ControlRequest, PluginInventory};
     if args.is_empty() {
         let inventory: PluginInventory =
             serde_json::from_str(&owner_extension(ControlRequest::QueryPluginInventory).await?)?;
@@ -158,6 +167,9 @@ async fn setup(args: &[String], json: bool) -> Result<(), Box<dyn std::error::Er
                     r.manifest.name.replace(char::is_control, " "),
                     r.manifest.version
                 );
+                for line in r.manifest.orchestration.execution().lines() {
+                    println!("  {line}");
+                }
                 for (key, label) in
                     nuo_protocol::plugin::inputs::fields(&r.manifest.inputs, &r.input_defaults)
                 {
@@ -208,36 +220,66 @@ async fn setup(args: &[String], json: bool) -> Result<(), Box<dyn std::error::Er
             _ => return Err("invalid or duplicate setup option".into()),
         }
     }
-    let payload = owner_extension(ControlRequest::SetupWorkflow { request }).await?;
-    let review: SetupReview = serde_json::from_str(&payload)?;
-    if json {
-        println!("{payload}");
-    } else {
-        for line in review.lines() {
-            println!("{}", line.replace(char::is_control, " "));
-        }
-        if let Some(token) = review.confirm {
-            println!(
-                "Repeat with --apply {token} to create this plan and grant the listed agents server-wide."
-            );
-        }
-        if review.applied {
-            println!(
-                "Created. Check with nuo action --inspect {} before running.",
-                review.request.schedule
-            );
-        }
-    }
+    let payload = owner_extension(ControlRequest::SetupWorkflow {
+        request: request.clone(),
+    })
+    .await?;
+    println!(
+        "{}",
+        setup_output(&request, payload, json, Timestamp::now())?
+    );
     Ok(())
 }
 
+fn setup_output(
+    request: &WorkflowSetup,
+    payload: String,
+    json: bool,
+    now: Timestamp,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let review: SetupReview = serde_json::from_str(&payload)?;
+    if !review.matches_reply_at(request, now) {
+        return Err("workflow setup changed or expired, preview the plan again".into());
+    }
+    if json {
+        return Ok(payload);
+    }
+    let mut lines = review.execution.map(|e| e.lines()).unwrap_or_default();
+    lines.extend(
+        review
+            .lines()
+            .into_iter()
+            .map(|line| line.replace(char::is_control, " ")),
+    );
+    if let Some(token) = review.confirm {
+        lines.push(format!(
+            "Repeat with --apply {token} to create this plan and grant the listed agents server-wide."
+        ));
+    }
+    if review.applied {
+        lines.push(format!(
+            "Created. Check with nuo action --inspect {} before running.",
+            review.request.schedule
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
 async fn manage(args: &[String], json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    use nuo_protocol::{
-        ControlRequest,
-        plugin::management::{Change, ChangeReview, WorkflowChange},
-    };
+    let request = parse_change(args)?;
+    let payload = nuo::transport::owner_extension(nuo_protocol::ControlRequest::ManageWorkflow {
+        request: request.clone(),
+    })
+    .await?;
+    println!("{}", change_output(&request, payload, json)?);
+    Ok(())
+}
+
+fn parse_change(args: &[String]) -> Result<WorkflowChange, &'static str> {
     let [schedule, rest @ ..] = args else {
-        return Err("expected --manage PLAN [pause|edit|resume|archive]".into());
+        return Err(
+            "expected --manage PLAN [pause|edit|resume|archive|answer|submit-form|cancel-wait]",
+        );
     };
     let (operation, flags) = match rest.split_first() {
         None => (Change::View, rest),
@@ -247,7 +289,10 @@ async fn manage(args: &[String], json: bool) -> Result<(), Box<dyn std::error::E
                 "edit" => Change::Edit,
                 "resume" => Change::Resume,
                 "archive" => Change::Archive,
-                _ => return Err("unknown workflow operation".into()),
+                "answer" => Change::Answer,
+                "submit-form" => Change::SubmitForm,
+                "cancel-wait" => Change::CancelWait,
+                _ => return Err("unknown workflow operation"),
             },
             flags,
         ),
@@ -260,43 +305,136 @@ async fn manage(args: &[String], json: bool) -> Result<(), Box<dyn std::error::E
     };
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
-            return Err("missing option value".into());
+            return Err("missing option value");
         };
         match flag.as_str() {
-            "--set" if operation == Change::Edit => {
+            "--set" if operation == Change::Edit || operation.is_wait() => {
                 let (key, v) = value.split_once('=').ok_or("expected --set KEY=VALUE")?;
                 if key.is_empty()
                     || v.is_empty()
                     || request.values.insert(key.into(), v.into()).is_some()
                 {
-                    return Err("invalid or duplicate input".into());
+                    return Err("invalid or duplicate input");
                 }
             }
             "--apply"
-                if operation != Change::View && request.confirm.is_none() && !value.is_empty() =>
+                if operation != Change::View
+                    && request.confirm.is_none()
+                    && !value.trim().is_empty() =>
             {
                 request.confirm = Some(value.clone())
             }
-            _ => return Err("invalid workflow option".into()),
+            _ => return Err("invalid workflow option"),
         }
     }
-    let payload =
-        nuo::transport::owner_extension(ControlRequest::ManageWorkflow { request }).await?;
+    let has = |key| {
+        request
+            .values
+            .get(key)
+            .is_some_and(|v| !v.trim().is_empty())
+    };
+    match operation {
+        Change::Answer if request.values.len() != 2 || !has("wait") || !has("choice") => {
+            Err("answer requires --set wait=ID --set choice=LABEL")
+        }
+        Change::SubmitForm
+            if !has("wait")
+                || !(2..=9).contains(&request.values.len())
+                || request.values.iter().any(|(key, value)| {
+                    key != "wait"
+                        && (!key
+                            .strip_prefix("field.")
+                            .is_some_and(nuo_protocol::workflow::FormField::valid_key)
+                            || value.len() > 512
+                            || value.trim() != value
+                            || value.chars().any(char::is_control))
+                }) =>
+        {
+            Err("submit-form requires --set wait=ID and one --set field.KEY=VALUE per field")
+        }
+        Change::CancelWait if request.values.len() != 1 || !has("wait") => {
+            Err("cancel-wait requires only --set wait=ID")
+        }
+        _ => Ok(request),
+    }
+}
+
+fn change_output(
+    request: &WorkflowChange,
+    payload: String,
+    json: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
+    change_output_at(request, payload, json, Timestamp::now())
+}
+
+fn change_output_at(
+    request: &WorkflowChange,
+    payload: String,
+    json: bool,
+    now: Timestamp,
+) -> Result<String, Box<dyn std::error::Error>> {
     let review: ChangeReview = serde_json::from_str(&payload)?;
+    let operation = request.operation;
+    let schedule = &request.schedule;
+    if operation == Change::View
+        && (review.request != *request || review.confirm.is_some() || review.applied)
+    {
+        return Err("unexpected workflow status, inspect the plan again".into());
+    }
+    if (operation.is_wait() || review.request.operation.is_wait())
+        && !review.matches_wait_reply_at(request, now)
+    {
+        return Err("workflow wait changed, inspect the plan again before answering".into());
+    }
     if json {
-        println!("{payload}");
-    } else {
-        for line in review.lines() {
-            println!("{}", line.replace(char::is_control, " "));
-        }
-        if let Some(token) = review.confirm {
-            println!("Repeat with --apply {token} to confirm {operation:?}.");
-        }
-        if review.applied {
-            println!("{operation:?} applied to {schedule}.");
+        return Ok(payload);
+    }
+    let mut lines = review.lines();
+    if operation == Change::View
+        && let Some(wait) = review.wait.as_ref().filter(|w| w.validate().is_ok())
+    {
+        if !wait.is_open(now)
+            || review.runtime.state != nuo_protocol::plugin::runtime::WorkflowState::Waiting
+        {
+            let kind = if wait.is_form() { "form" } else { "question" };
+            lines.push(format!(
+                "This {kind} is no longer open. Refresh the workflow."
+            ));
+        } else {
+            if wait.is_form() {
+                lines.push("Review these values before submitting. The workflow will receive them and store them locally.".into());
+                let keys = wait
+                    .fields
+                    .iter()
+                    .map(|f| format!("--set field.{}=VALUE", f.key()))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                lines.push(format!(
+                    "Preview with submit-form --set wait={} {keys}",
+                    wait.id
+                ));
+            } else {
+                lines.push("Preview an answer with answer --set wait=ID --set choice=LABEL".into());
+            }
+            lines.push("Preview cancellation with cancel-wait --set wait=ID".into());
         }
     }
-    Ok(())
+    if !review.applied
+        && let Some(token) = &review.confirm
+    {
+        lines.extend(review.wait_notice());
+        lines.push(format!(
+            "Repeat with --apply {token} to confirm {operation:?}."
+        ));
+    }
+    if review.applied {
+        lines.push(format!("{operation:?} applied to {schedule}."));
+    }
+    Ok(lines
+        .into_iter()
+        .map(|line| line.replace(char::is_control, " "))
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 fn parse_status(raw: &str) -> Result<nuo_protocol::plugin::report::EvidenceStatus, String> {

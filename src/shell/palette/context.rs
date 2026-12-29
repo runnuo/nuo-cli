@@ -50,16 +50,11 @@ pub(crate) struct PaletteContext {
     // the registry commands, and neither set is re-derived by a consumer.
     /// The viewed thread has at least one entry to act on.
     pub has_messages: bool,
-    /// Unread diagnostic faults, i.e. the `[!N]` badge's own number.
-    pub unread_faults: usize,
     /// The composer has recalled prompt history to offer.
     pub has_input_history: bool,
     /// The active tab's scene history can step back / forward.
     pub can_scene_back: bool,
     pub can_scene_forward: bool,
-    /// The viewed thread's authentic title, when it has one (no UUID
-    /// tails in chrome, so this is the title or nothing).
-    pub thread_label: Option<String>,
 }
 
 impl PaletteContext {
@@ -92,6 +87,7 @@ impl PaletteContext {
                     TabKind::Dashboard => ("Dashboard".to_string(), "tab:dashboard".to_string()),
                     TabKind::Settings => ("Settings".to_string(), "tab:settings".to_string()),
                     TabKind::Help => ("Help".to_string(), "tab:help".to_string()),
+                    TabKind::Blank(id) => ("New Tab".to_string(), format!("tab:blank:{id}")),
                 };
                 TabRef {
                     index,
@@ -117,11 +113,7 @@ impl PaletteContext {
                 has_session: app.has_session(),
                 scene: app.current_scene(),
                 has_pending_interaction: app.surfaces.surfaces.live_overlays().any(|entry| {
-                    !matches!(
-                        entry.overlay,
-                        OverlaySurface::Dialog(DialogKind::Palette)
-                            | OverlaySurface::Dialog(DialogKind::Help)
-                    )
+                    !matches!(entry.overlay, OverlaySurface::Dialog(DialogKind::Palette))
                 }) || app.surfaces.surfaces.active_sheet().is_some()
                     || app.trust_review_open(),
             },
@@ -138,16 +130,10 @@ impl PaletteContext {
             global_keys: app.surfaces.key_overrides.clone(),
             surface_keys: app.surfaces.surface_overrides.clone(),
             has_messages: !app.focused_messages().is_empty(),
-            unread_faults: if app.has_unread_notice_fault() {
-                app.unread_notices()
-            } else {
-                0
-            },
             has_input_history: !app.composer.input_history.is_empty()
                 || !app.composer.session_history_backfill.is_empty(),
             can_scene_back: router.active_tab().is_some_and(|tab| tab.can_back()),
             can_scene_forward: router.active_tab().is_some_and(|tab| tab.can_forward()),
-            thread_label: app.viewed_thread_title(),
         }
     }
 

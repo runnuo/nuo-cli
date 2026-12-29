@@ -978,17 +978,88 @@ fn arrows_walk_soft_wrapped_rows_not_logical_lines() {
 }
 
 #[test]
-fn help_scene_owns_its_reading_scheme_and_does_not_reopen_the_card() {
+fn help_scene_owns_its_vim_reading_scheme_and_f1_toggles() {
     use crate::shell::surfaces::SceneKind;
     let cases = [
-        (KeyCode::Char('/'), InputAction::HelpFilterOpen),
-        (KeyCode::Tab, InputAction::HelpFacetNext),
-        (KeyCode::Esc, InputAction::CloseHelpScene),
-        (KeyCode::Char('a'), InputAction::HelpFilterChar('a')),
-        (KeyCode::Up, InputAction::HelpSelectPrev),
-        (KeyCode::Down, InputAction::HelpSelectNext),
-        (KeyCode::Enter, InputAction::HelpToggleDetail),
-        (KeyCode::F(1), InputAction::None),
+        (
+            KeyCode::Char('/'),
+            KeyModifiers::NONE,
+            InputAction::HelpSearchOpen,
+        ),
+        (KeyCode::Tab, KeyModifiers::NONE, InputAction::HelpLinkNext),
+        (
+            KeyCode::BackTab,
+            KeyModifiers::SHIFT,
+            InputAction::HelpLinkPrev,
+        ),
+        (
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+            InputAction::HelpFollowLink,
+        ),
+        (
+            KeyCode::Backspace,
+            KeyModifiers::NONE,
+            InputAction::HelpJumpBack,
+        ),
+        (
+            KeyCode::Char(']'),
+            KeyModifiers::NONE,
+            InputAction::HelpJumpForward,
+        ),
+        (
+            KeyCode::Char('n'),
+            KeyModifiers::NONE,
+            InputAction::HelpSearchNext,
+        ),
+        (
+            KeyCode::Char('N'),
+            KeyModifiers::SHIFT,
+            InputAction::HelpSearchPrev,
+        ),
+        (KeyCode::Up, KeyModifiers::NONE, InputAction::ScrollUp),
+        (KeyCode::Down, KeyModifiers::NONE, InputAction::ScrollDown),
+        (
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+            InputAction::CloseHelpScene,
+        ),
+        (KeyCode::F(1), KeyModifiers::NONE, InputAction::OpenHelp),
+    ];
+    for (code, mods, expected) in cases {
+        let mut input = String::new();
+        let mut cursor = 0;
+        let mut drag = SelectionDrag::default();
+        let action = route_event(
+            Event::Key(KeyEvent::new(code, mods)),
+            &mut input,
+            &mut cursor,
+            Dispatch {
+                scene: SceneKind::Help,
+                ..Default::default()
+            },
+            &ModalKeys::default(),
+            &SheetKeys::default(),
+            &SceneKeys::default(),
+            &mut drag,
+        );
+        assert_eq!(action, expected, "{code:?} {mods:?}");
+    }
+}
+
+#[test]
+fn blank_scene_routes_option_navigation_and_direct_number_keys() {
+    use crate::shell::surfaces::SceneKind;
+    let cases = [
+        (KeyCode::Up, InputAction::BlankSelectPrev),
+        (KeyCode::Char('k'), InputAction::BlankSelectPrev),
+        (KeyCode::Down, InputAction::BlankSelectNext),
+        (KeyCode::Char('j'), InputAction::BlankSelectNext),
+        (KeyCode::Enter, InputAction::BlankActivate),
+        (KeyCode::Char('1'), InputAction::BlankActivateIndex(0)),
+        (KeyCode::Char('2'), InputAction::BlankActivateIndex(1)),
+        (KeyCode::Char('3'), InputAction::BlankActivateIndex(2)),
+        (KeyCode::Char('4'), InputAction::BlankActivateIndex(3)),
     ];
     for (code, expected) in cases {
         let mut input = String::new();
@@ -999,7 +1070,7 @@ fn help_scene_owns_its_reading_scheme_and_does_not_reopen_the_card() {
             &mut input,
             &mut cursor,
             Dispatch {
-                scene: SceneKind::Help,
+                scene: SceneKind::Blank,
                 ..Default::default()
             },
             &ModalKeys::default(),
@@ -1035,5 +1106,5 @@ fn a_remap_can_retire_the_alt_h_help_alias() {
         &SceneKeys::default(),
         &mut drag,
     );
-    assert_eq!(action, InputAction::CreateNewSession);
+    assert_eq!(action, InputAction::OpenBlankTab);
 }

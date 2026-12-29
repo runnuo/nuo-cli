@@ -1,35 +1,35 @@
-//! The empty desk: what the client is when it holds no tab.
+//! Browser-style Blank Tab (`SceneKind::Blank` / `TabKind::Blank`) tests.
 //!
-//! The router tests pin the structural half (which scene, which tab, which
-//! container). These pin the App half — the answers that used to be derived
-//! from "are there tabs?" and now come from the scene capability: no composer,
-//! no caret, no thread subject, and a fleet summary read from the monitor
-//! projection instead of from tab pills that no longer exist.
+//! Verifies the browser New Tab lifecycle:
+//! - Closing the last workspace tab opens a fresh Blank Tab (never 0 tabs, never Exit);
+//! - `+` / `Alt-t` opens a new Blank Tab;
+//! - Choosing Settings / Help / Start conversation replaces the Blank Tab in-place;
+//! - Option 1 reuses the last conversation mode and binds the CLI startup workspace
+//!   only when that mode requires a workspace;
+//! - Blank Tab has no composer/caret/thread subject, reports fleet activity, and
+//!   mounts clickable `UiKey::BlankOption(0..4)` targets.
 
 use super::*;
 use crate::shell::event_loop::UiRuntime;
 use crate::shell::event_loop::render::{project_hero_subject, project_home_activity};
 use crate::shell::event_loop::sync::sync_request_surfaces;
 use crate::shell::input::InputAction;
-use crate::shell::surfaces::{ClientTab, SceneKind};
+use crate::shell::last_conversation::LastConversationMode;
+use crate::shell::surfaces::{ClientTab, DialogKind, SceneKind, TabKind};
 use nuo_view::landing::HeroSubject;
 
-/// Close every tab the app holds, landing on the desk through the production
-/// transition (a real close, not a bare scene assignment).
-fn empty_the_desk(app: &mut App) {
-    if app.surfaces.surfaces.tabs().is_empty() {
-        // The harness stands on a faked ambient thread with no tab; give it the
-        // tab it would have before emptying the strip.
-        app.open_tab(ClientTab::thread("t-desk", Some("Desk")));
-    }
+fn open_single_blank_tab(app: &mut App) {
     while !app.surfaces.surfaces.tabs().is_empty() {
         let _ = app.close_tab(0);
     }
-    assert_eq!(app.current_scene(), SceneKind::Home);
+    app.open_blank_tab();
+    assert_eq!(app.current_scene(), SceneKind::Blank);
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 1);
+    assert!(app.surfaces.surfaces.tabs()[0].is_blank());
 }
 
 #[tokio::test]
-async fn closing_the_last_view_lands_on_the_desk_not_on_an_exit() {
+async fn closing_the_last_thread_tab_opens_a_blank_tab_not_an_exit() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.open_tab(ClientTab::thread("t-a", Some("A")));
     let runtime = UiRuntime::minimal_for_test();
@@ -41,43 +41,212 @@ async fn closing_the_last_view_lands_on_the_desk_not_on_an_exit() {
     )
     .await;
 
-    // `[INV-HOME-02]`: closing a view is not leaving the client.
     assert_eq!(
         flow,
         crate::shell::event_loop::actions::ActionFlow::Handled,
-        "the last tab close must not return `Exit`"
+        "closing the last tab must not exit"
     );
-    assert!(app.surfaces.surfaces.tabs().is_empty());
-    assert_eq!(app.current_scene(), SceneKind::Home);
+    assert_eq!(
+        app.surfaces.surfaces.tabs().len(),
+        1,
+        "closing the last tab always leaves a Blank Tab"
+    );
+    assert!(app.surfaces.surfaces.tabs()[0].is_blank());
+    assert_eq!(app.current_scene(), SceneKind::Blank);
+
+    // Closing the sole Blank Tab keeps it open cleanly.
+    let flow2 = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::CloseTab,
+        "",
+    )
+    .await;
+    assert_eq!(
+        flow2,
+        crate::shell::event_loop::actions::ActionFlow::Handled
+    );
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 1);
+    assert!(app.surfaces.surfaces.tabs()[0].is_blank());
 }
 
-/// `[INV-HOME-03]`: the desk has no composer, so it has no caret, no focused
-/// composer line, and no typing. All three are answers of the same scene
-/// capability — stated here because they are three different consumers.
-#[test]
-fn the_desk_owns_no_caret_and_takes_no_typing() {
+#[tokio::test]
+async fn alt_t_opens_a_new_blank_tab_like_a_browser() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    empty_the_desk(&mut app);
+    app.open_tab(ClientTab::thread("t-a", Some("A")));
+    let runtime = UiRuntime::minimal_for_test();
 
-    assert_eq!(
-        app.caret_owner(),
-        crate::shell::CaretOwner::None,
-        "no composer behind the desk to anchor an IME over"
-    );
+    let flow = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::OpenBlankTab,
+        "t-a",
+    )
+    .await;
+    assert_eq!(flow, crate::shell::event_loop::actions::ActionFlow::Handled);
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 2);
+    assert!(app.surfaces.surfaces.active_tab().unwrap().is_blank());
+    assert_eq!(app.current_scene(), SceneKind::Blank);
+}
+
+#[tokio::test]
+async fn choosing_settings_or_help_on_blank_tab_replaces_it_in_place() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let runtime = UiRuntime::minimal_for_test();
+
+    open_single_blank_tab(&mut app);
+    // Option 3 (index 2): Settings replaces the blank tab in-place.
+    let _ = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::BlankActivateIndex(2),
+        "",
+    )
+    .await;
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 1);
+    assert_eq!(app.surfaces.surfaces.tabs()[0].kind, TabKind::Settings);
+    assert_eq!(app.current_scene(), SceneKind::Settings);
+
+    // Open a second Blank Tab and choose Help (index 3) -> replaces Blank Tab in-place.
+    app.open_blank_tab();
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 2);
+    let _ = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::BlankActivateIndex(3),
+        "",
+    )
+    .await;
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 2);
+    assert_eq!(app.surfaces.surfaces.tabs()[1].kind, TabKind::Help);
+    assert_eq!(app.current_scene(), SceneKind::Help);
+
+    // Open another Blank Tab and choose Settings again -> focuses existing Settings and drops the Blank Tab.
+    app.open_blank_tab();
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 3);
+    let _ = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::BlankActivateIndex(2),
+        "",
+    )
+    .await;
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 2);
+    assert_eq!(app.current_scene(), SceneKind::Settings);
+}
+
+#[tokio::test]
+async fn blank_tab_option_1_launches_with_last_conversation_mode_and_cli_workspace() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    app.link.tx = tx;
+    let runtime = UiRuntime::minimal_for_test();
+    let cli_ws = std::path::PathBuf::from("/tmp/cli-launch-workspace");
+    app.session.project_scope = Some(cli_ws.clone());
+
+    // Record a previous workspace-bound custom role with auto-approve.
+    app.session.last_conversation.record(LastConversationMode {
+        role: Some("ops".to_string()),
+        agent_name: Some("Ops".to_string()),
+        room: None,
+        unattended: true,
+        confined: true,
+        needs_workspace: true,
+    });
+    open_single_blank_tab(&mut app);
+    let blank_id = app.surfaces.surfaces.active_tab().unwrap().blank_id();
+
+    let _ = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::BlankActivateIndex(0),
+        "",
+    )
+    .await;
+
+    assert_eq!(app.session.replace_blank_tab, blank_id);
+    let outbound = rx.try_recv().expect("subscribe sent");
+    match outbound {
+        crate::shell::client::ClientOutbound::Subscribe { target, project } => {
+            assert_eq!(project, Some(cli_ws));
+            match target {
+                nuo_protocol::ThreadTarget::New { options } => {
+                    let opts = options.expect("non-default init options");
+                    assert_eq!(opts.role.as_deref(), Some("ops"));
+                    assert!(opts.unattended);
+                    assert!(opts.confined);
+                }
+                other => panic!("expected ThreadTarget::New, got {other:?}"),
+            }
+        }
+        other => panic!("expected Subscribe, got {other:?}"),
+    }
+
+    // Now test an unbound last conversation mode: CLI workspace must NOT be passed.
+    app.session.last_conversation.record(LastConversationMode {
+        role: Some("philosophist".to_string()),
+        agent_name: Some("Philosophist".to_string()),
+        room: None,
+        unattended: false,
+        confined: true,
+        needs_workspace: false,
+    });
+    let _ = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::BlankActivateIndex(0),
+        "",
+    )
+    .await;
+    let outbound = rx.try_recv().expect("unbound subscribe sent");
+    match outbound {
+        crate::shell::client::ClientOutbound::Subscribe { target, project } => {
+            assert_eq!(project, None, "unbound mode must not bind CLI workspace");
+            match target {
+                nuo_protocol::ThreadTarget::New { options } => {
+                    assert_eq!(
+                        options.and_then(|o| o.role).as_deref(),
+                        Some("philosophist")
+                    );
+                }
+                other => panic!("expected ThreadTarget::New, got {other:?}"),
+            }
+        }
+        other => panic!("expected Subscribe, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn blank_tab_option_2_opens_threads_picker() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let runtime = UiRuntime::minimal_for_test();
+    open_single_blank_tab(&mut app);
+
+    let _ = crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        InputAction::BlankActivateIndex(1),
+        "",
+    )
+    .await;
+    assert_eq!(app.active_dialog(), Some(DialogKind::Threads));
+}
+
+#[test]
+fn blank_tab_owns_no_caret_and_takes_no_composer_typing() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    open_single_blank_tab(&mut app);
+
+    assert_eq!(app.caret_owner(), crate::shell::CaretOwner::None);
     assert!(!app.caret_visible());
     assert!(!app.is_composer_focused());
     assert!(!app.has_composer_content());
 
-    // The same question the router asks before inserting a character.
-    assert!(
-        !crate::shell::modal_keys::modal_claims_composer_line(
-            None,
-            SceneKind::Home,
-            &crate::shell::modal_keys::ModalKeys::default(),
-        ),
-        "printable keys are spent on the desk"
-    );
-    // And the chat surfaces still claim it, so the check is not vacuous.
+    assert!(!crate::shell::modal_keys::modal_claims_composer_line(
+        None,
+        SceneKind::Blank,
+        &crate::shell::modal_keys::ModalKeys::default(),
+    ));
     assert!(crate::shell::modal_keys::modal_claims_composer_line(
         None,
         SceneKind::Thread,
@@ -85,12 +254,8 @@ fn the_desk_owns_no_caret_and_takes_no_typing() {
     ));
 }
 
-/// `[INV-HOME-03]` / `[INV-ASK-01]`: no thread subject on the desk, so a
-/// background thread's request can never take a composer slot that is not
-/// there — it keeps waiting on its own tab, exactly as it does behind another
-/// thread.
 #[test]
-fn the_desk_asks_for_no_thread_and_never_takes_a_request_slot() {
+fn blank_tab_asks_for_no_thread_and_never_takes_a_request_slot() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.session.current_session_id = "t-a".to_string();
     app.human.pending_permissions.push(
@@ -101,22 +266,13 @@ fn the_desk_asks_for_no_thread_and_never_takes_a_request_slot() {
             ..Default::default()
         },
     );
-    empty_the_desk(&mut app);
+    open_single_blank_tab(&mut app);
 
-    assert_eq!(app.ask_thread(), None, "the desk is not a thread subject");
+    assert_eq!(app.ask_thread(), None);
     sync_request_surfaces(&mut app);
-    assert_eq!(
-        app.active_sheet(),
-        None,
-        "a request belonging to a closed view waits for its tab"
-    );
-    assert!(
-        app.human.pending_permissions.count_for("t-a") == 1,
-        "and it is not dropped either"
-    );
+    assert_eq!(app.active_sheet(), None);
+    assert_eq!(app.human.pending_permissions.count_for("t-a"), 1);
 
-    // Opening that thread's tab presents it again: the request was parked, not
-    // lost.
     app.open_tab(ClientTab::thread("t-a", Some("A")));
     app.session.current_session_id = "t-a".to_string();
     app.activate_thread_workspace("t-a");
@@ -127,16 +283,10 @@ fn the_desk_asks_for_no_thread_and_never_takes_a_request_slot() {
     );
 }
 
-/// The desk's activity summary is the strip's replacement, and it counts the
-/// same three states the strip painted — nothing else. `Idle` and `Interrupted`
-/// are not something the operator has to act on.
 #[test]
-fn the_desk_counts_the_fleet_subset_that_needs_attention() {
+fn blank_tab_counts_fleet_subset_that_needs_attention() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    assert!(
-        project_home_activity(&app).is_quiet(),
-        "the harness reports no fleet"
-    );
+    assert!(project_home_activity(&app).is_quiet());
 
     app.session.host_sessions = vec![
         monitored("run-1", nuo_protocol::ThreadActivity::Running),
@@ -154,19 +304,15 @@ fn the_desk_counts_the_fleet_subset_that_needs_attention() {
     assert!(!activity.is_quiet());
 }
 
-/// The carousel advances the subject that is on screen: the desk's page set is
-/// not the thread's, so the same wall clock must resolve against the desk's
-/// pages while the desk is painted.
 #[test]
-fn the_carousel_subject_follows_the_scene() {
+fn hero_subject_follows_the_scene() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     assert_eq!(project_hero_subject(&app), HeroSubject::Thread);
 
-    empty_the_desk(&mut app);
+    open_single_blank_tab(&mut app);
     assert_eq!(
         project_hero_subject(&app),
         HeroSubject::Desk(project_home_activity(&app)),
-        "the desk rotates the desk's pages"
     );
 }
 
@@ -196,22 +342,16 @@ fn monitored(id: &str, status: nuo_protocol::ThreadActivity) -> nuo_protocol::Mo
     }
 }
 
-/// The desk paints through the **real** frame pipeline: the stage composes
-/// nothing behind it (no transcript pass, no composer pass), and the strip's
-/// pointer targets are mounted so `+` and the help portal stay clickable.
 #[test]
-fn the_desk_paints_through_the_real_frame_pipeline() {
+fn blank_tab_paints_through_real_frame_pipeline_and_mounts_four_options() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    empty_the_desk(&mut app);
-    // A running thread the desk must report on.
+    open_single_blank_tab(&mut app);
     app.session.host_sessions = vec![monitored("run-1", nuo_protocol::ThreadActivity::Running)];
 
     let mut terminal = graticule::TestTerminal::new(100, 30);
     terminal.draw(|f| {
         crate::shell::event_loop::render_frame(&mut app, f, "test-session");
     });
-    // The loop commits the frame after drawing it; the hit map only answers for
-    // a committed tree.
     app.viewport.ui.commit();
 
     let buffer = terminal.buffer();
@@ -223,19 +363,17 @@ fn the_desk_paints_through_the_real_frame_pipeline() {
         }
         screen.push('\n');
     }
-    assert!(screen.contains("home"), "the desk names itself: {screen}");
-    assert!(screen.contains("___"), "the wordmark is painted: {screen}");
     assert!(
-        screen.contains("1 running"),
-        "the fleet is reported: {screen}"
+        screen.contains("new tab"),
+        "blank tab pill and head painted: {screen}"
     );
-    assert!(
-        screen.contains('+'),
-        "creation stays reachable from the desk: {screen}"
-    );
+    assert!(screen.contains("___"), "wordmark painted: {screen}");
+    assert!(screen.contains("1 running"), "fleet reported: {screen}");
+    assert!(screen.contains("Start conversation"), "{screen}");
+    assert!(screen.contains("Threads"), "{screen}");
+    assert!(screen.contains("Settings"), "{screen}");
+    assert!(screen.contains("Help"), "{screen}");
 
-    // The strip mounted its pointer targets, and the composer mounted none:
-    // there is no composer instance on this page at all.
     assert!(
         app.viewport
             .ui
@@ -246,62 +384,21 @@ fn the_desk_paints_through_the_real_frame_pipeline() {
         app.viewport
             .ui
             .bounds(crate::shell::ui::UiKey::TabBarAdd)
-            .is_some(),
-        "the strip's creation affordance is a live pointer target"
+            .is_some()
     );
     assert!(
         app.viewport
             .ui
             .bounds(crate::shell::ui::UiKey::Composer)
-            .is_none(),
-        "the desk mounts no composer instance"
+            .is_none()
     );
-}
-
-/// The desk has no composer, so the scene-entering ritual must not park the
-/// thread's keyboard focus "in the composer" there.
-///
-/// Regression: the arm that parks focus in the composer plane for reading
-/// surfaces (Help, Diff, CommandLog, Subagent) also caught `Home`, so entering
-/// the desk asserted a fact about a surface that does not exist — and carried
-/// that focus into whichever thread was opened next ( `[INV-HOME-03]`).
-#[test]
-fn entering_the_desk_does_not_focus_a_composer() {
-    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    app.open_tab(ClientTab::thread("t-a", Some("A")));
-    // Start from a transcript that genuinely has the caret, so the assertion is
-    // about the desk clearing it rather than about never having had it.
-    app.threads.focus.enter_composer();
-    assert!(app.is_composer_focused(), "the thread owns the caret");
-
-    empty_the_desk(&mut app);
-
-    assert_eq!(app.current_scene(), SceneKind::Home);
-    assert!(
-        !app.is_composer_focused(),
-        "the desk has no composer line for the caret to live on"
-    );
-    assert_eq!(app.caret_owner(), crate::shell::CaretOwner::None);
-}
-
-/// Closing the last tab is a scene *transition*, not a bare field assignment:
-/// a stale transcript selection and an in-flight drag must not survive onto the
-/// desk, because neither has a surface there.
-#[test]
-fn closing_the_last_tab_clears_view_state_it_can_no_longer_show() {
-    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    app.open_tab(ClientTab::thread("t-a", Some("A")));
-    app.threads.selection = nuo_view::model::selection::SelectionState::Block {
-        message_idx: 3,
-        block_idx: 1,
-    };
-    app.viewport.drag = nuo_view::model::selection::SelectionDrag::default();
-
-    empty_the_desk(&mut app);
-
-    assert_eq!(
-        app.threads.selection,
-        nuo_view::model::selection::SelectionState::None,
-        "a selection with no transcript beneath it is a lie the user cannot see"
-    );
+    for i in 0..4 {
+        assert!(
+            app.viewport
+                .ui
+                .bounds(crate::shell::ui::UiKey::BlankOption(i))
+                .is_some(),
+            "BlankOption({i}) must be mounted as a clickable target"
+        );
+    }
 }

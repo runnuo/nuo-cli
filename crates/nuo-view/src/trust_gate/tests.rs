@@ -120,7 +120,11 @@ fn the_label_is_the_plain_asset_name() {
     ));
     assert_eq!(
         rows.iter().map(|r| r.label).collect::<Vec<_>>(),
-        vec![".nuo/mcp.json", ".nuo/skills/", "Project instructions"],
+        vec![
+            ".nuo/mcp.json",
+            ".nuo/skills/ and .agents/skills/",
+            "Project instructions"
+        ],
         "the label names the asset and nothing else"
     );
     // The row's status is a value on the view, not a substring to parse.

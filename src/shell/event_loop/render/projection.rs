@@ -220,7 +220,7 @@ pub(crate) fn project_home_activity(app: &App) -> nuo_view::landing::HomeActivit
 /// would show the wrong slide at the same wall-clock instant.
 pub(crate) fn project_hero_subject(app: &App) -> nuo_view::landing::HeroSubject {
     match app.current_scene() {
-        SceneKind::Home => nuo_view::landing::HeroSubject::Desk(project_home_activity(app)),
+        SceneKind::Blank => nuo_view::landing::HeroSubject::Desk(project_home_activity(app)),
         _ => nuo_view::landing::HeroSubject::Thread,
     }
 }
@@ -337,15 +337,12 @@ pub(crate) fn project_carousel_active(app: &App) -> bool {
     {
         return false;
     }
-    // The hero rotates on two subjects: a thread's first frame and
-    // the empty desk. Both are `Tour`-ready stages, so the wake timer is gated
-    // on the *hero*, not on one scene name — otherwise the desk's carousel
-    // would paint but never advance.
+    // Only a fresh thread's first frame rotates the capability carousel; the
+    // Blank Tab shows its four static interactive launch options instead.
     let hero_visible = match app.current_scene() {
         SceneKind::Thread => {
             app.focused_messages().is_empty() && app.threads.focus_stack.is_empty()
         }
-        SceneKind::Home => true,
         _ => false,
     };
     if !hero_visible || app.surfaces.surfaces.active_overlay().is_some() {
@@ -579,13 +576,9 @@ fn project_tab_item_with_ordinal(
         SceneKind::Dashboard => project_dashboard_scene_tab(),
         SceneKind::Settings => project_settings_scene_tab(),
         SceneKind::Help => project_help_scene_tab(),
-        // Unreachable by construction, and written so a reader can see that:
-        // `Home` is not a tab ( `[INV-HOME-01]`) — `ClientTab::accepts_scene`
-        // refuses it and the router refuses `switch_scene(Home)` while a tab is
-        // mounted. It is a label rather than a `panic!` because a reducer must stay
-        // total: a stray label is recoverable next frame, a panic in the render path
-        // is not. The label comes from the scene's own declaration, never a literal.
-        SceneKind::Home => TabBarItem::with_status(SceneKind::Home.scene_label(), TabStatus::Idle),
+        SceneKind::Blank => {
+            TabBarItem::with_status(SceneKind::Blank.scene_label(), TabStatus::Idle)
+        }
     }
 }
 
@@ -677,14 +670,22 @@ pub(super) fn mcp_connecting_status(app: &App) -> Option<String> {
     let connecting: Vec<&str> = snapshot
         .mcp
         .iter()
-        .filter(|s| !s.connected && !s.disabled && s.failure.is_none())
+        .filter(|s| s.state == nuo_protocol::McpServerState::Connecting)
         .map(|s| s.name.as_str())
         .collect();
     if connecting.is_empty() {
         return None;
     }
-    let total = snapshot.mcp.iter().filter(|s| !s.disabled).count();
-    let connected = snapshot.mcp.iter().filter(|s| s.connected).count();
+    let total = snapshot
+        .mcp
+        .iter()
+        .filter(|s| s.state != nuo_protocol::McpServerState::Disabled)
+        .count();
+    let connected = snapshot
+        .mcp
+        .iter()
+        .filter(|s| s.state == nuo_protocol::McpServerState::Connected)
+        .count();
     let names = connecting.join(", ");
     Some(format!("connecting MCP ({connected}/{total}: {names})…"))
 }

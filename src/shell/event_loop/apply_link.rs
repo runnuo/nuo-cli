@@ -29,6 +29,30 @@ pub(super) fn apply_thread_subscribed(
     app.session.initial_subscribe_in_flight = false;
     app.session.subscribed_threads.insert(thread_id.clone());
     app.threads.register(thread_id.clone(), 1, phase.clone());
+    if let Some(room_cmd) = app.session.pending_room_create.take() {
+        app.session
+            .pending_room_commands
+            .insert(thread_id.clone(), room_cmd);
+    }
+
+    // Browser New Tab replacement: when a Blank Tab initiated this subscribe
+    // (either via Option 1 or during an explicit CLI launch), replace that
+    // exact Blank Tab slot in-place with the arriving thread tab.
+    let mut replaced_blank = false;
+    if let Some(blank_id) = app.session.replace_blank_tab.take()
+        && let Some(pos) = app
+            .surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .position(|t| t.blank_id() == Some(blank_id))
+    {
+        let tab = crate::shell::surfaces::ClientTab::thread(&thread_id, None::<String>);
+        if app.replace_tab(pos, tab) {
+            app.surfaces.surfaces.select_tab(pos);
+            replaced_blank = true;
+        }
+    }
 
     // / a "start fresh" trigger fired from an empty thread parks
     // that thread's id here. The replacement now exists, so the empty one can be discarded
@@ -45,7 +69,7 @@ pub(super) fn apply_thread_subscribed(
         .take()
         .filter(|old| old != &thread_id)
         .filter(|old| still_recyclable(app, old));
-    let replaced = recycled.is_some();
+    let replaced = replaced_blank || recycled.is_some();
     if let Some(old) = recycled {
         // The thread is being discarded, so its parked draft goes with it: a
         // draft file under a deleted id can only ever be restored into a thread that no

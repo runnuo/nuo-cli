@@ -77,6 +77,7 @@ fn assert_scene_head(
 fn home_scene() {
     let theme = Theme::default();
     let keys = CarouselKeys::default();
+    let shortcuts = crate::shell::overlays::home_scene::BlankShortcuts::default();
     let items = [TabBarItem::new("TABMARK")];
     let mut terminal = graticule::TestTerminal::new(WIDTH, HEIGHT);
     let mut tab_bar_rect = None;
@@ -87,8 +88,12 @@ fn home_scene() {
                 logo: None,
                 guidance: LandingGuidance::Tour,
                 activity: HomeActivity::default(),
-                carousel_index: 0,
                 carousel_keys: &keys,
+                last_mode_summary: "Developer  ~/projects/nuo",
+                threads_detail: "Browse or resume saved threads",
+                shortcuts: &shortcuts,
+                selected: 0,
+                hovered: None,
                 context: Some("~/projects/nuo"),
                 lifecycle_status: None,
                 tab_bar: Some(tab_bar(&items)),
@@ -97,7 +102,7 @@ fn home_scene() {
         );
         tab_bar_rect = rects.tab_bar_rect;
     });
-    assert_scene_head("home", "home", &terminal, tab_bar_rect);
+    assert_scene_head("new tab", "new tab", &terminal, tab_bar_rect);
 }
 
 #[test]

@@ -678,7 +678,7 @@ fn project_carousel_active_gates_on_scene_overlay_and_guidance() {
     assert!(project_carousel_active(&app));
 
     // Open overlay → suppressed.
-    app.open_dialog(crate::shell::surfaces::DialogKind::Help);
+    app.open_dialog(crate::shell::surfaces::DialogKind::Models);
     assert!(!project_carousel_active(&app));
     app.dismiss_active_dialog();
     assert!(project_carousel_active(&app));

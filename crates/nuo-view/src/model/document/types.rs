@@ -105,8 +105,8 @@ pub enum UserPromptKind {
 /// distinction matters because the two steer outcomes render differently:
 ///
 /// ```text
-/// › steer   不要改协议层，只改 view 布局      14:21      ← InRound (one row)
-/// › round 4  follow-up                            14:22      ← RoundOpening (panel)
+/// › steer   Keep the protocol unchanged; adjust view layout only   14:21   ← InRound (one row)
+/// › round 4  follow-up                                             14:22   ← RoundOpening (panel)
 /// ```
 ///
 /// These tags are **render metadata, not dialogue**: they are never

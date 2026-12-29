@@ -5,6 +5,12 @@ Keep user tasks complete without contributor links. Teach through tutorials,
 solve tasks in how-to guides, describe interfaces in reference material and
 explain models in explanations. Create a section only when it has content.
 
+## Language
+
+This is an international project. Write all documentation and code comments in
+English. Only `README` files may have a Chinese companion file using the
+`.zh.md` suffix (`README.zh.md`).
+
 ## Engineering documentation
 
 Keep shared maps at the developer root. Route enforceable constraints to

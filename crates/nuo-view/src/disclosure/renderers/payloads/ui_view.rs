@@ -11,7 +11,7 @@ use graticule_canvas::{Color, Line, Modifier, Span, Style};
 use nuo_protocol::ToolOutput;
 use nuo_ui_primitives::Theme;
 use nuo_ui_primitives::syntax::Language;
-use nuo_ui_view::{PatchOp, StackDirection, UiKeyValue, UiNode, UiTone, UiTreeNode};
+use nuo_ui_view::{PatchOp, StackDirection, UiCanvasOp, UiKeyValue, UiNode, UiTone, UiTreeNode};
 use unicode_width::UnicodeWidthStr;
 
 use crate::disclosure::renderers::base::{RenderCtx, nonempty_wrapped};
@@ -540,6 +540,77 @@ fn render_node(
                 emit_spans_row(ctx, spans, indent);
             }
         }
+        UiNode::Canvas {
+            width,
+            height,
+            title,
+            description,
+            ops,
+            ..
+        } => {
+            let mut spans = vec![Span::styled(
+                format!("[canvas {width}×{height}]"),
+                Style::default()
+                    .bg(bg)
+                    .fg(ctx.theme.info())
+                    .add_modifier(Modifier::BOLD),
+            )];
+            if let Some(title) = title
+                && !title.is_empty()
+            {
+                spans.push(Span::styled(
+                    format!("  {title}"),
+                    Style::default()
+                        .bg(bg)
+                        .fg(ctx.theme.heading())
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+            spans.push(Span::styled(format!("  ({} ops)", ops.len()), muted));
+            emit_spans_row(ctx, spans, indent);
+            if let Some(desc) = description
+                && !desc.is_empty()
+            {
+                emit_styled_text(
+                    ctx,
+                    state,
+                    desc,
+                    muted,
+                    indent + 2,
+                    inner_w.saturating_sub(2),
+                );
+            }
+            let labels: Vec<&str> = ops
+                .iter()
+                .filter_map(|op| match op {
+                    UiCanvasOp::Label { text, .. } if !text.trim().is_empty() => {
+                        Some(text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            const MAX_SUMMARY_LABELS: usize = 8;
+            for label in labels.iter().take(MAX_SUMMARY_LABELS) {
+                emit_styled_text(
+                    ctx,
+                    state,
+                    &format!("• {label}"),
+                    base,
+                    indent + 2,
+                    inner_w.saturating_sub(2),
+                );
+            }
+            if labels.len() > MAX_SUMMARY_LABELS {
+                emit_styled_text(
+                    ctx,
+                    state,
+                    &format!("… +{} more labels", labels.len() - MAX_SUMMARY_LABELS),
+                    muted,
+                    indent + 2,
+                    inner_w.saturating_sub(2),
+                );
+            }
+        }
         UiNode::Unknown => {} // Entire view was checked before dispatch.
     }
 }
@@ -854,8 +925,44 @@ pub(super) mod tests {
                     joined.contains(&view.fallback),
                     "unknown node must degrade to fallback: {joined}"
                 );
+            } else {
+                assert!(
+                    joined.contains("[canvas 320×140]") && joined.contains("P99 38ms"),
+                    "canvas conformance fixture must render structured summary: {joined}"
+                );
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires NUO_TEST_CLIENT_EVIDENCE from an installed workflow"]
+    fn installed_workflow_report_is_readable_and_passive() {
+        let dir = std::env::var_os("NUO_TEST_CLIENT_EVIDENCE").expect("client evidence directory");
+        let file = std::path::PathBuf::from(dir).join("view.json");
+        let mut view: UiView = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert!(view.is_valid());
+        assert_eq!(view.fallback, "Draft retained");
+        let check = |view: &UiView, expected: &str| {
+            for width in [32, 80] {
+                let result = ToolOutput::view("model-only", view.clone());
+                let (lines, layout) = render_result(&result, width, 16, &Theme::default());
+                assert_eq!(lines.join("\n").trim(), expected);
+                assert!(
+                    layout
+                        .regions()
+                        .iter()
+                        .any(|region| region.is_text_region())
+                );
+                assert!(layout.interactive_targets().is_empty());
+                assert!((0..16).all(|y| (0..width).all(|x| layout.link_at(x, y).is_none())));
+            }
+        };
+        check(&view, "Draft retained");
+        // Distinguish the structured text from the host's identical fallback.
+        view.fallback = "Plain report".into();
+        check(&view, "Draft retained");
+        view.root = UiNode::Unknown;
+        check(&view, "Plain report");
     }
 
     #[test]

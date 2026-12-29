@@ -371,8 +371,7 @@ impl App {
                 | DialogKind::SessionTrace
                 | DialogKind::PortShare
                 | DialogKind::Palette
-                | DialogKind::ConnectionDetail
-                | DialogKind::Help => {}
+                | DialogKind::ConnectionDetail => {}
             }
         }
     }
@@ -436,11 +435,17 @@ impl App {
     pub(crate) fn switch_scene(&mut self, scene: SceneKind) {
         match scene {
             SceneKind::Dashboard => {
-                self.open_tab(crate::shell::surfaces::ClientTab::dashboard());
+                self.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::dashboard());
             }
             SceneKind::Settings => {
                 self.refresh_theme_files();
-                self.open_tab(crate::shell::surfaces::ClientTab::settings());
+                self.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::settings());
+            }
+            SceneKind::Help => {
+                self.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::help());
+            }
+            SceneKind::Blank => {
+                self.open_blank_tab();
             }
             // A log belongs to the thread tab it was read from, so it takes the
             // router's own scene-push path (like `Subagent`), never a workspace
@@ -455,43 +460,110 @@ impl App {
         }
     }
 
-    /// Whether opening the Help reference tab is safe: no sheet, no trust
-    /// review, and no dialog other than the Palette or the Help card is in
-    /// front. Opening a tab takes sheets and would otherwise discard
-    /// a pending decision.
+    /// Whether opening the Help manual tab is safe: no sheet, no trust review,
+    /// and no dialog other than the Palette is in front.
     pub(crate) fn can_open_help_reference(&self) -> bool {
         !self.surfaces.surfaces.live_overlays().any(|entry| {
             !matches!(
                 entry.overlay,
                 crate::shell::surfaces::OverlaySurface::Dialog(
                     crate::shell::surfaces::DialogKind::Palette
-                ) | crate::shell::surfaces::OverlaySurface::Dialog(
-                    crate::shell::surfaces::DialogKind::Help
                 )
             )
         }) && self.surfaces.surfaces.active_sheet().is_none()
             && !self.trust_review_open()
     }
 
-    /// Open or focus the Help reference tab, capturing the frame the reader
-    /// came from. Returns `false` when a pending interaction would
-    /// be discarded; the caller explains why.
+    /// Open or focus the Vim-style hyperlinked Help manual tab, capturing the
+    /// frame the reader came from so live keybindings stay accurate. If the
+    /// user is currently on a Blank Tab, navigates in-place (replacing it).
     pub(crate) fn open_help_reference(&mut self) -> bool {
         if !self.can_open_help_reference() {
             return false;
         }
-        self.surfaces.help_reference.snapshot =
-            Some(crate::shell::palette::PaletteContext::capture(self));
-        self.surfaces.help_reference.query.clear();
-        self.surfaces.help_reference.facet = crate::shell::app::state::HelpFacet::All;
-        self.surfaces.help_reference.scroll = 0;
-        self.surfaces.help_reference.filtering = false;
-        self.surfaces.help_reference.selected = 0;
-        self.surfaces.help_reference.expanded = false;
-        self.surfaces.help_reference.row_count = 0;
-        self.surfaces.help_reference.follow_selection = true;
-        self.open_tab(crate::shell::surfaces::ClientTab::help());
+        let already_open = self
+            .surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .any(|t| matches!(t.kind, crate::shell::surfaces::TabKind::Help));
+        // Only overwrite the captured context when entering from a non-Help
+        // scene so re-focusing Help preserves the live keybindings snapshot.
+        if self.current_scene() != SceneKind::Help {
+            self.surfaces.help_reference.snapshot =
+                Some(crate::shell::palette::PaletteContext::capture(self));
+        }
+        if !already_open {
+            self.surfaces.help_reference.scroll = 0;
+            self.surfaces.help_reference.focused_link = Some(0);
+            self.surfaces.help_reference.hover_link = None;
+            self.surfaces.help_reference.jump_back.clear();
+            self.surfaces.help_reference.jump_forward.clear();
+            self.surfaces.help_reference.query.clear();
+            self.surfaces.help_reference.searching = false;
+            self.surfaces.help_reference.search_matches.clear();
+            self.surfaces.help_reference.search_match_idx = 0;
+            self.surfaces.help_reference.current_tag = "nuo-help".to_string();
+            self.surfaces.help_reference.follow_focus = false;
+        }
+        self.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::help());
         true
+    }
+
+    /// Open a fresh browser-style Blank Tab, parking the departing thread's
+    /// draft and tearing down transient sheets.
+    pub(crate) fn open_blank_tab(&mut self) -> usize {
+        self.park_current_thread_draft();
+        let departing_thread_id = self
+            .surfaces
+            .surfaces
+            .active_tab()
+            .and_then(|t| t.thread_id())
+            .map(str::to_string);
+        if let Some(ref prev_id) = departing_thread_id {
+            self.threads.sync_foreground_id(prev_id);
+        }
+        let sheets = self.surfaces.surfaces.take_sheets();
+        let idx = self.surfaces.surfaces.open_blank_tab();
+        for s in sheets {
+            self.on_sheet_dismissed(s);
+        }
+        self.surfaces.blank_selected = 0;
+        self.surfaces.blank_hover = None;
+        self.hand_composer_to_current_thread();
+        idx
+    }
+
+    /// Open `tab`, replacing the active tab in-place when leaving a Blank Tab
+    /// (or focusing an existing singleton tab and discarding the Blank Tab).
+    pub(crate) fn open_or_replace_blank_tab(
+        &mut self,
+        tab: crate::shell::surfaces::ClientTab,
+    ) -> usize {
+        self.park_current_thread_draft();
+        let departing_thread_id = self
+            .surfaces
+            .surfaces
+            .active_tab()
+            .and_then(|t| t.thread_id())
+            .map(str::to_string);
+        if let Some(ref prev_id) = departing_thread_id {
+            self.threads.sync_foreground_id(prev_id);
+        }
+        let target_thread_id = tab.thread_id().map(str::to_string);
+        let sheets = self.surfaces.surfaces.take_sheets();
+        let idx = self.surfaces.surfaces.open_or_replace_blank_tab(tab);
+        for s in sheets {
+            self.on_sheet_dismissed(s);
+        }
+        if let Some(ref tid) = target_thread_id {
+            self.acknowledge_thread_outcome(tid);
+            if departing_thread_id.as_deref() != Some(tid.as_str()) {
+                self.threads.activate(tid);
+            }
+        }
+        self.hand_composer_to_current_thread();
+        idx
     }
 
     /// Open or focus a client tab, running each dropped sheet's teardown ( [INV-TAB-07]).
@@ -1214,9 +1286,10 @@ impl App {
             // and scope live on the scene state the router keeps, so leaving it
             // has nothing to tear down.
             SceneKind::CommandLog | SceneKind::Diff | SceneKind::Help => {}
-            // The empty desk owns nothing to tear down either: it is the
-            // *absence* of a workspace.
-            SceneKind::Home | SceneKind::Thread | SceneKind::Subagent => {}
+            SceneKind::Blank => {
+                self.surfaces.blank_hover = None;
+            }
+            SceneKind::Thread | SceneKind::Subagent => {}
         }
     }
 
@@ -1309,7 +1382,7 @@ impl App {
         // shows, and the empty desk is what remains when no tab shows anything
         //. Neither has a container above it, so "leave" is spent
         // rather than a silent promotion of the desk into a thread.
-        if matches!(leaving, SceneKind::Thread | SceneKind::Home) {
+        if matches!(leaving, SceneKind::Thread | SceneKind::Blank) {
             return false;
         }
         let sheets = self.surfaces.surfaces.take_sheets();

@@ -100,25 +100,18 @@ fn only_thread_readings_stand_on_a_thread() {
 }
 
 #[test]
-fn the_empty_desk_stands_on_no_tab() {
-    // `Home` is the client's empty desk, not a workspace. It is not a
-    // chat pane, it belongs to no tab, and — the part that matters — no tab
-    // container may host it, so a `Home` pill can never exist.
-    assert!(!SceneKind::Home.is_chat_pane());
-    assert!(!SceneKind::Home.belongs_to_thread());
-    assert!(!SceneKind::Home.has_thread_subject());
-    assert_eq!(
-        SceneKind::default(),
-        SceneKind::Home,
-        "a router that owns no tab owns no workspace"
-    );
+fn the_blank_tab_is_a_non_chat_launcher_scene() {
+    assert!(!SceneKind::Blank.is_chat_pane());
+    assert!(!SceneKind::Blank.belongs_to_thread());
+    assert!(!SceneKind::Blank.has_thread_subject());
+    assert_eq!(SceneKind::default(), SceneKind::Blank);
+    assert!(ClientTab::blank(1).is_blank());
+    assert_eq!(ClientTab::blank(1).blank_id(), Some(1));
+    assert!(ClientTab::blank(1).accepts_scene(SceneKind::Blank));
 }
 
 #[test]
-fn every_tab_container_rejects_the_empty_desk() {
-    // The container discipline is the enforcement point for
-    // `[INV-HOME-01]`: `accepts_scene` is what `push_scene` consults, and every
-    // `TabKind` must refuse `Home`.
+fn non_blank_tab_containers_reject_the_blank_scene() {
     for tab in [
         ClientTab::thread("t", Some("T")),
         ClientTab::dashboard(),
@@ -126,11 +119,15 @@ fn every_tab_container_rejects_the_empty_desk() {
         ClientTab::help(),
     ] {
         assert!(
-            !tab.accepts_scene(SceneKind::Home),
-            "{:?} must never host the empty desk",
+            !tab.accepts_scene(SceneKind::Blank),
+            "{:?} must never host the blank scene",
             tab.kind
         );
     }
+    assert!(
+        !ClientTab::blank(1).accepts_scene(SceneKind::Thread),
+        "a blank tab navigates by replacing the tab, not pushing Thread into it"
+    );
 }
 
 #[test]

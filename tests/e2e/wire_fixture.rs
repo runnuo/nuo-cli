@@ -248,7 +248,7 @@ fn serve_connection(mut stream: UnixStream, snapshot: &MonitorSnapshot) -> io::R
                 )?;
             }
             Wire::Request { thread_id, request } => match request {
-                AgentRequest::Prompt { .. } => {
+                AgentRequest::Prompt { text, .. } => {
                     write_response(
                         &mut stream,
                         &thread_id,
@@ -259,6 +259,31 @@ fn serve_connection(mut stream: UnixStream, snapshot: &MonitorSnapshot) -> io::R
                             },
                         },
                     )?;
+                    if text == "premature exit" {
+                        write_response(&mut stream, &thread_id, AgentResponse::Exit)?;
+                        continue;
+                    }
+                    if text == "superseded" {
+                        write_response(
+                            &mut stream,
+                            &thread_id,
+                            AgentResponse::Round {
+                                thread_id: thread_id.clone(),
+                                scope: RoundScope::Session {
+                                    event: RoundEvent::RoundInterrupted(
+                                        nuo_protocol::RoundInterrupt {
+                                            reason: nuo_protocol::RoundInterruptReason::Superseded,
+                                            at_ms: 42,
+                                            round: Some(1),
+                                            detail: None,
+                                        },
+                                    ),
+                                },
+                            },
+                        )?;
+                        // The next caller's completion must not turn this one
+                        // into a successful response.
+                    }
                     write_response(
                         &mut stream,
                         &thread_id,
@@ -387,6 +412,31 @@ fn management_build_rejects_headless_prompts() {
     let output = run_cli(bin, &fixture, &["--headless", "-p", "ping", "--json"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("interactive"));
+}
+
+#[cfg(feature = "interactive")]
+#[test]
+fn interrupted_headless_turn_cannot_claim_a_later_completion() {
+    let fixture = WireFixture::new().unwrap();
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_nuo"));
+    for prompt in ["superseded", "premature exit"] {
+        let output = run_cli(&bin, &fixture, &["--headless", "-p", prompt, "--json"]);
+        assert!(!output.status.success());
+        let events: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(events.iter().any(|e| e["delta"] == "pong"));
+        assert!(!events.iter().any(|e| e["type"] == "round_completed"));
+        if prompt == "superseded" {
+            let stop = events.last().unwrap();
+            assert_eq!(stop["type"], "round_interrupted");
+            assert_eq!(stop["reason"], "superseded");
+        } else {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("thread ended"));
+        }
+    }
 }
 
 #[cfg(feature = "interactive")]

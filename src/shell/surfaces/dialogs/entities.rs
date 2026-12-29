@@ -431,8 +431,6 @@ impl PortShareDialog {
     }
 }
 
-dialog_entity!(HelpDialog, Help, {});
-
 /// Scope filter active inside [`NoticesDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NoticesFilter {

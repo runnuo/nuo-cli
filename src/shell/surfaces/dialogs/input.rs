@@ -82,14 +82,6 @@ pub(super) fn input_dialog(
                 let visual_row = (*y - body_top) as usize;
                 return handle_dialog_click(view, visual_row, app, viewed_session_id);
             }
-            if view.kind() == DialogKind::Help
-                && *y >= modal_rect.y + modal_rect.height.saturating_sub(2)
-                && *y < modal_rect.y + modal_rect.height
-                && *x >= modal_rect.x
-                && *x < modal_rect.x + modal_rect.width
-            {
-                return DialogOutcome::Dismiss;
-            }
         }
         return DialogOutcome::Consumed;
     }
@@ -416,18 +408,6 @@ pub(super) fn input_dialog(
                 return DialogOutcome::Unhandled;
             }
             e.selected = rotate(e.selected, count, forward);
-            DialogOutcome::Consumed
-        }
-        DialogKind::Help => {
-            let e = view
-                .as_any_mut()
-                .downcast_mut::<HelpDialog>()
-                .expect("kind");
-            if forward {
-                e.scroll = e.scroll.saturating_add(1);
-            } else {
-                e.scroll = e.scroll.saturating_sub(1);
-            }
             DialogOutcome::Consumed
         }
         DialogKind::PortShare => DialogOutcome::Consumed,

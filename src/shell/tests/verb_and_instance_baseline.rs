@@ -17,7 +17,7 @@ use crate::shell::surfaces::ClientTab;
 enum Trigger {
     /// `actions::tabs::handle_add_tab` — the TabBar's `+`.
     TabBar,
-    /// `InputAction::CreateNewSession` — `Alt-t`.
+    /// `InputAction::OpenBlankTab` — `Alt-t`.
     AltT,
     /// `actions::palette::execute_command_by_id(..., CommandId::NewThread)`.
     Palette,
@@ -108,7 +108,7 @@ async fn drive(app: &mut App, trigger: Trigger, session_id: &str) -> Outcome {
             crate::shell::event_loop::actions::dispatch_action_for_test(
                 app,
                 &runtime,
-                crate::shell::input::InputAction::CreateNewSession,
+                crate::shell::input::InputAction::OpenBlankTab,
                 session_id,
             )
             .await;
@@ -189,11 +189,9 @@ fn report(outcomes: &[(Trigger, Outcome)]) -> String {
 #[tokio::test]
 async fn all_triggers_agree_on_a_non_empty_thread() {
     let outcomes = measure_all("verb-nonempty-target", true).await;
-    let expected = outcome(
-        &["Subscribe(New { options: None })"],
-        (1, 1),
-        Mechanism::Resident,
-    );
+    // Under the browser Blank Tab model, TabBar +, Alt-t, and Palette New Tab
+    // all open a Blank Tab without eagerly creating a server thread.
+    let expected = outcome(&[], (1, 1), Mechanism::Resident);
     for (trigger, actual) in &outcomes {
         assert_eq!(
             actual,
@@ -208,14 +206,7 @@ async fn all_triggers_agree_on_a_non_empty_thread() {
 #[tokio::test]
 async fn all_triggers_agree_on_an_empty_thread() {
     let outcomes = measure_all("verb-empty-target", false).await;
-    // the recycle is the client's, so every trigger sends the same frame and
-    // parks the same replacement. Before, three triggers reached the client's recycle path
-    // and the composer reached a *server* reset with different semantics.
-    let expected = outcome(
-        &["Subscribe(New { options: None })"],
-        (0, 0),
-        Mechanism::Resident,
-    );
+    let expected = outcome(&[], (0, 0), Mechanism::Resident);
     for (trigger, actual) in &outcomes {
         assert_eq!(
             actual,

@@ -63,10 +63,9 @@ async fn handle_chrome_press(
             true
         }
         Some(UiKey::ClientHelp) => {
-            // [INV-TAB-20] Clicking the client bar help action toggles
-            // the contextual Help card identically to `F1` / `Alt-h`,
-            // preserving container purity (`[INV-TAB-11]`).
-            super::navigation::toggle_help_card(app);
+            // [INV-TAB-20] Clicking the client bar help action opens or toggles
+            // the Vim-style Help manual tab identically to `F1` / `Alt-h`.
+            super::navigation::toggle_help_tab(app, runtime, viewed_session_id);
             app.viewport.drag.cancel();
             app.viewport.ui.runtime.release_pointer();
             true
@@ -305,6 +304,19 @@ pub(super) async fn handle_selection_start(
             {
                 super::handle_config_activate(app);
             }
+        }
+        Some(UiKey::BlankOption(index)) => {
+            super::tabs::activate_blank_option(app, index, runtime, viewed_session_id);
+            app.viewport.drag.cancel();
+            app.viewport.ui.runtime.release_pointer();
+            return;
+        }
+        Some(UiKey::HelpLink(link_index)) => {
+            app.surfaces.help_reference.focused_link = Some(link_index);
+            super::help::jump_to_help_link(app, link_index);
+            app.viewport.drag.cancel();
+            app.viewport.ui.runtime.release_pointer();
+            return;
         }
         Some(UiKey::Overlay(_overlay)) => {
             if let Some(cursor) =
@@ -758,6 +770,14 @@ pub(super) async fn handle_hover(app: &mut App, _runtime: &UiRuntime, x: u16, y:
     app.surfaces.config_hover_index = match app.viewport.ui.target(x, y) {
         Some(crate::shell::ui::UiKey::SettingsOption(index))
         | Some(crate::shell::ui::UiKey::SettingsRow(index)) => Some(index),
+        _ => None,
+    };
+    app.surfaces.blank_hover = match app.viewport.ui.target(x, y) {
+        Some(crate::shell::ui::UiKey::BlankOption(index)) => Some(index),
+        _ => None,
+    };
+    app.surfaces.help_reference.hover_link = match app.viewport.ui.target(x, y) {
+        Some(crate::shell::ui::UiKey::HelpLink(index)) => Some(index),
         _ => None,
     };
 

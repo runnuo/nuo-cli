@@ -13,6 +13,16 @@ Use `/agent` to list definitions, `/agent NAME` to switch in place, or
 `nuo thread open --agent NAME`. Thread filters also accept `--agent`.
 Older scripts can keep using `/role` and `--role`.
 
+## Packages
+
+Use `nuo package list` to browse the signed catalog and
+`nuo package install ID` to review an installation. For a local skill, run
+`nuo package skill install ./my-skill`. Both commands preview changes first.
+Review the destination, permissions and files before repeating the same
+command with `--apply PLAN`. See [packages and skills](docs/reference/commands.md#packages-and-skills)
+for scopes, bundle receipts and removal. Owner operations require a local
+Wire 54 daemon.
+
 ## Server plugin actions
 
 Use `nuo action list` to discover actions on the local daemon. Run
@@ -76,26 +86,45 @@ The default build runs both `--headless` prompts and the TUI. A build with `--no
 
 ## Wire integration test
 
-Run from this checkout with the daemon sources and their build dependencies alongside it. The server fixture starts a private daemon and runs this project's assertions.
+Run from the linked checkout with `../nuo-server-local` alongside it.
+The server fixture starts a private daemon and runs this project's assertions.
+From a primary checkout or a flat CI checkout, use `../nuo-server` instead.
 
 ```sh
 cargo build --locked --bin nuo
-(cd ../nuo-server && cargo build --locked --bin nuo-server)
-python3 ../nuo-server/scripts/check_wire.py --peer python3 scripts/check_wire.py
+(cd ../nuo-server-local && cargo build --locked --bin nuo-server)
+python3 ../nuo-server-local/scripts/check_wire.py --peer python3 scripts/check_wire.py
+```
+
+For the package round trip, use a trusted offline catalog fixture containing
+`release-review` and `scout-suite` with its object store. Set the pin to
+the reviewed SHA-256 of `catalog.json`. The test injects this fixture only
+in the test binary and exercises the local Wire 54 owner channel.
+
+```sh
+export NUO_TEST_PACKAGE_CATALOG=/absolute/path/to/catalog-directory
+export NUO_TEST_PACKAGE_PIN=REVIEWED_SHA256
+python3 ../nuo-server-local/scripts/check_wire.py --peer sh -c \
+  'cargo test --locked -p nuo-cli --bin nuo --no-default-features package_owner_round_trip -- --ignored'
 ```
 
 ## Linked development checkout
 
-Develop in `runnuo/nuo-cli` on branch `local`. Keep `main` in
-`runnuo-release/nuo-cli`. For the first setup, start in `runnuo-release/nuo-cli` with
-the sibling dependencies checked out in `runnuo/`.
+Use `runnuo/workspace/nuo-cli-local/` on branch `local` for development.
+The primary checkout is `runnuo/main/nuo-cli/` on `main`. Keep
+`nuo-lib` under `runnuo/workspace/`.
+
+Check `git worktree list` before creating a checkout. For a new branch,
+run these commands from `runnuo/main/nuo-cli/`. If `local` already exists
+without a checkout, use `git worktree add ../../workspace/nuo-cli-local local`
+for the second command.
 
 ```sh
 python3 scripts/dev.py setup
-git worktree add -b local ../../runnuo/nuo-cli main
+git worktree add -b local ../../workspace/nuo-cli-local main
 ```
 
-Skip creation for an existing linked checkout. In `runnuo/nuo-cli` run
+Skip creation for an existing checkout. From `runnuo/workspace/nuo-cli-local/` run
 
 ```sh
 git status --short --branch

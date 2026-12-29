@@ -54,6 +54,19 @@ pub struct SessionState {
     /// server refuses would then leave the operator with no thread at all — so the id is
     /// parked here and consumed by `apply_thread_subscribed`.
     pub replace_empty_thread: Option<String>,
+    /// The Blank Tab id waiting to be replaced in-place by the next incoming
+    /// `Wire::Subscribed` thread (browser New Tab navigation semantics).
+    pub replace_blank_tab: Option<u64>,
+    /// Pending `/room create …` command staged when launching a fresh thread
+    /// from a saved multi-agent Room conversation mode. Moved to
+    /// [`Self::pending_room_commands`] once `Wire::Subscribed` assigns a thread id.
+    pub pending_room_create: Option<String>,
+    /// Per-thread `/room create …` commands awaiting `ThreadPhase::Ready`
+    /// before dispatching on that thread's duplex.
+    pub pending_room_commands: std::collections::HashMap<String, String>,
+    /// Persisted record of the last conversation mode (agent/role, room,
+    /// posture, and whether it requires a workspace).
+    pub last_conversation: crate::shell::last_conversation::LastConversationStore,
     /// Sessions whose last interactive round is currently running.
     pub running_sessions: std::collections::HashSet<String>,
     /// Unseen terminal outcomes (`Succeeded` / `Failed`) recorded when a thread
@@ -356,75 +369,77 @@ pub struct HumanState {
     pub permission_max_scroll: usize,
 }
 
-/// Which slice of the Help reference is shown.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum HelpFacet {
-    #[default]
-    All,
-    Tabs,
-    Global,
-    Scene,
-    Dialogs,
-    Slash,
+/// One saved location on the Help tab's Vim-style jump stack (`Ctrl-o` / `Ctrl-i`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HelpJumpPoint {
+    /// Top visible document line when leaving this point.
+    pub scroll: usize,
+    /// Focused hyperlink index in the document, if any.
+    pub focused_link: Option<usize>,
+    /// Section tag active at this point (displayed in the SceneBar trail).
+    pub tag: String,
 }
 
-impl HelpFacet {
-    pub const ALL: [Self; 6] = [
-        Self::All,
-        Self::Tabs,
-        Self::Global,
-        Self::Scene,
-        Self::Dialogs,
-        Self::Slash,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Tabs => "Tabs",
-            Self::Global => "Global",
-            Self::Scene => "Scene",
-            Self::Dialogs => "Dialogs",
-            Self::Slash => "Slash",
-        }
-    }
-
-    pub const fn next(self) -> Self {
-        match self {
-            Self::All => Self::Tabs,
-            Self::Tabs => Self::Global,
-            Self::Global => Self::Scene,
-            Self::Scene => Self::Dialogs,
-            Self::Dialogs => Self::Slash,
-            Self::Slash => Self::All,
-        }
-    }
-}
-
-/// The Help reference tab's per-tab state.
+/// The Help manual tab's per-tab Vim-style hyperlinked reading state.
 ///
 /// `snapshot` is the frame captured when the tab was opened; once the Help
 /// scene is active the live `PaletteContext` describes Help, so a snapshot is
-/// the only honest source for "where you were".
+/// the only honest source for live keybinding projection.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HelpReferenceState {
     pub snapshot: Option<crate::shell::palette::PaletteContext>,
-    pub query: String,
-    pub facet: HelpFacet,
+    /// Top visible document line.
     pub scroll: usize,
-    pub filtering: bool,
-    /// Selected reference row (across the filtered sections).
-    pub selected: usize,
-    /// Whether the selected row's detail is expanded.
-    pub expanded: bool,
-    /// Number of selectable rows in the current filter, written by the renderer.
-    pub row_count: usize,
-    /// Whether the next paint should scroll the selected row into view. A wheel
-    /// scroll clears it so the reader can move away from the selection.
-    pub follow_selection: bool,
-    /// Painted body height, written by the renderer so PageUp/PageDown move by
-    /// one page without a second measurement.
+    /// Focused hyperlink index into `links` (`Enter` / `Ctrl-]` jumps here).
+    pub focused_link: Option<usize>,
+    /// Hovered hyperlink index under the mouse pointer, if any.
+    pub hover_link: Option<usize>,
+    /// Vim jump-back history stack (`Ctrl-o` / `Ctrl-t` / `Backspace` / `Alt-[`).
+    pub jump_back: Vec<HelpJumpPoint>,
+    /// Vim jump-forward history stack (`Ctrl-i` / `]` / `Alt-]`).
+    pub jump_forward: Vec<HelpJumpPoint>,
+    /// Active `/` search query.
+    pub query: String,
+    /// Whether the `/` search bar is currently capturing typed characters.
+    pub searching: bool,
+    /// Document line indices matching `query` (written by the renderer/index pass).
+    pub search_matches: Vec<usize>,
+    /// Current match index inside `search_matches` for `n` / `N` navigation.
+    pub search_match_idx: usize,
+    /// Tag name of the section currently at the top of the viewport.
+    pub current_tag: String,
+    /// Whether the next paint should scroll `focused_link` into view. A manual
+    /// scroll clears it so wheel/line reading never fights the focus cursor.
+    pub follow_focus: bool,
+    /// Painted body height, written by the renderer so PgUp/PgDn move by one page.
     pub body_height: u16,
+    /// Total rendered line count, written by the renderer.
+    pub total_lines: usize,
+    /// Total clickable/jumpable hyperlink count in the rendered document.
+    pub link_count: usize,
+    /// Flat hyperlink table `(line_idx, target_tag)` populated from the document.
+    pub links: Vec<(usize, String)>,
+    /// Tag definition map (`tag_name -> line_idx`) populated from the document.
+    pub tags: std::collections::HashMap<String, usize>,
+    /// Ordered section anchors `(line_idx, tag_name)` for live section tracking.
+    pub section_anchors: Vec<(usize, String)>,
+}
+
+impl HelpReferenceState {
+    /// Section tag that best names the current scroll position.
+    pub fn section_tag_at_scroll(&self) -> String {
+        if let Some((_, tag)) = self
+            .section_anchors
+            .iter()
+            .rfind(|(line, _)| *line <= self.scroll)
+        {
+            return tag.clone();
+        }
+        if !self.current_tag.is_empty() {
+            return self.current_tag.clone();
+        }
+        "nuo-help".to_string()
+    }
 }
 
 impl HumanState {
@@ -478,6 +493,10 @@ pub struct SurfacesState {
     pub config_hover_index: Option<usize>,
     /// Scroll offset for the `/config` detail pane body.
     pub config_detail_scroll: usize,
+    /// Selected option index on the Blank Tab (`0..4`).
+    pub blank_selected: usize,
+    /// Hovered option index on the Blank Tab (`0..4`), if the pointer rests on one.
+    pub blank_hover: Option<usize>,
     /// Active client packages, independent of server plugin configuration.
     pub cli_plugins: Vec<String>,
     pub extensions: nuo_host::extensions::Registry,

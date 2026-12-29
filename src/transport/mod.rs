@@ -99,11 +99,13 @@ where
 }
 
 mod attach;
+pub mod computer;
 mod control;
 mod lifecycle;
 
 mod ready;
 mod remote;
+pub mod voice;
 
 #[cfg(test)]
 mod tests;

@@ -41,6 +41,28 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match mode {
         Mode::Interactive(args) => run_interactive(args).await,
         Mode::Action(args, json) => commands::action::run(args, json).await,
+        Mode::Voice(options) => Ok(nuo::transport::voice::run(options).await?),
+        Mode::Computer(options) => {
+            println!("{}", nuo::transport::computer::run(options).await?);
+            Ok(())
+        }
+        Mode::Data(args) => {
+            let output = nuo_host::data::command(&args, |request| {
+                nuo::transport::owner_extension(nuo_protocol::ControlRequest::ManageKnowledge {
+                    request: Box::new(request),
+                })
+            })
+            .await?;
+            println!("{output}");
+            Ok(())
+        }
+        Mode::Package(command, json) => {
+            println!(
+                "{}",
+                commands::package::run(command, json, nuo::transport::owner_extension).await?
+            );
+            Ok(())
+        }
         Mode::Extension(args) => Ok(nuo_host::extensions::manage(
             &nuo_host::paths::for_app(nuo_host::paths::CLI_APP_NAME)
                 .config_dir

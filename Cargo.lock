@@ -1179,8 +1179,8 @@ dependencies = [
 
 [[package]]
 name = "netune"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "base64",
  "brotli",
@@ -1204,13 +1204,13 @@ dependencies = [
 
 [[package]]
 name = "netune-egress"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 
 [[package]]
 name = "netune-http1"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "bytes",
  "http",
@@ -1219,8 +1219,8 @@ dependencies = [
 
 [[package]]
 name = "netune-http2"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "bytes",
  "http",
@@ -1229,8 +1229,8 @@ dependencies = [
 
 [[package]]
 name = "netune-io"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "netune-trace",
  "tokio",
@@ -1238,8 +1238,8 @@ dependencies = [
 
 [[package]]
 name = "netune-tls"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys 0.45.0",
@@ -1254,16 +1254,16 @@ dependencies = [
 
 [[package]]
 name = "netune-trace"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "netune-ws"
-version = "0.1.4"
-source = "git+https://github.com/ming2k/netune.git?tag=v0.1.4#0c3baad06683444f0f31d7040d9f67650db19de6"
+version = "0.2.1"
+source = "git+https://github.com/ming2k/netune.git?tag=v0.2.1#9be5585d3a1af17d76653095b2464a601421989a"
 dependencies = [
  "base64",
  "bytes",
@@ -1326,8 +1326,8 @@ dependencies = [
 
 [[package]]
 name = "nuo-host"
-version = "0.0.2"
-source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.2#c9d625eba3b5364e9f54e625f306df34e6a88802"
+version = "0.0.3"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.3#33eeadd1b10c5f268ae0dfe2e8350d2bdd9664b6"
 dependencies = [
  "arboard",
  "base64",
@@ -1336,19 +1336,24 @@ dependencies = [
  "libc",
  "netune",
  "nuo-protocol",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
+ "toml",
  "tracing",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "nuo-protocol"
-version = "0.0.2"
-source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.2#c9d625eba3b5364e9f54e625f306df34e6a88802"
+version = "0.0.3"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.3#33eeadd1b10c5f268ae0dfe2e8350d2bdd9664b6"
 dependencies = [
  "async-trait",
  "base64",
@@ -1359,9 +1364,11 @@ dependencies = [
  "inventory",
  "jiff",
  "nuo-ui-view",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
+ "spdx",
  "thiserror 2.0.21",
  "tokio-util",
  "url",
@@ -1382,8 +1389,8 @@ dependencies = [
 
 [[package]]
 name = "nuo-ui-view"
-version = "0.0.2"
-source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.2#c9d625eba3b5364e9f54e625f306df34e6a88802"
+version = "0.0.3"
+source = "git+https://github.com/runnuo/nuo-lib.git?tag=v0.0.3#33eeadd1b10c5f268ae0dfe2e8350d2bdd9664b6"
 dependencies = [
  "serde",
 ]
@@ -1864,6 +1871,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2009,6 +2022,15 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spdx"
+version = "0.13.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25ee68a0bcb4ca2153e4ddaafe134777134e46913edbb2707e139ab5225959f6"
+dependencies = [
+ "smallvec",
 ]
 
 [[package]]

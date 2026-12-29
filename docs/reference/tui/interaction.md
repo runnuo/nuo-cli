@@ -129,7 +129,7 @@ and turn numbers and disclosure flags only. Tool cards and nested subagent views
 
 ### Unsent drafts
 
-A draft belongs to the **thread** it was typed into, not to the tab showing it. `ComposerState::draft_thread` records which thread currently owns the composer buffer, and `App::hand_composer_to_current_thread` is the one hand-off protocol: park the departing thread's draft in the per-thread ledger, install the arriving thread's. It runs on tab activation, tab replacement, tab close, scene entry, the viewed-session change hook, the boot hand-off, and the exit seal — so a switch, a re-attach, a fresh thread (`Alt-t`), or a process restart cannot lose it.
+A draft belongs to the **thread** it was typed into, not to the tab showing it. `ComposerState::draft_thread` records which thread currently owns the composer buffer, and `App::hand_composer_to_current_thread` is the one hand-off protocol: park the departing thread's draft in the per-thread ledger, install the arriving thread's. It runs on tab activation, tab replacement, tab close, scene entry, the viewed-session change hook, the boot hand-off, and the exit seal — so a switch, a re-attach, opening a Blank Tab (`Alt-t`), or a process restart cannot lose it.
 
 Parking is a **signal comparison**, not a copy: an unchanged draft (same text hash, caret, view offset, and attachment shape) is never cloned and never written. Transitions park synchronously; a one-second tick covers a crash mid-sentence. Drafts live under `$XDG_STATE_HOME/nuo-cli/drafts/`, one JSON file per thread, and a thread holding a draft is **not** empty, so a fresh-thread trigger or `/threads` cannot recycle it. While `↑`/`↓` recall, <kbd>Ctrl-R</kbd> search or a stdin prompt borrows the composer line, the thread's draft is the stash (`stashed_draft`), and a transition or the autosave tick parks that, never the borrowed row. Typed stdin, which may be a password, is never written to the draft ledger ( `[INV-ASK-02]`).
 
@@ -160,7 +160,7 @@ When a component, task, or agent turn is actively executing, user actions are st
 
 Each row shows the key that runs the same verb without the palette. That key reflects your `[keybindings]` remaps, and a test resolves every advertised key through the real router. The key column carries keys and nothing else: an entry that applies here but cannot run right now (*Interrupt* while idle, *Copy entry* with nothing highlighted) keeps its key, dimmed, so the chord is still learned, and states why once in the line under the list. Pressing <kbd>Enter</kbd> on it repeats the reason and leaves the palette open.
 
-A narrower group's heading carries its precondition for every row in it: **Entry** exists because those verbs need a highlighted transcript entry, so no row repeats that. The rule that decides which verbs belong together lives in `palette::verbs` (`VerbGroup`), beside the verbs themselves, and the help card reads the same groups.
+A narrower group's heading carries its precondition for every row in it: **Entry** exists because those verbs need a highlighted transcript entry, so no row repeats that. The rule that decides which verbs belong together lives in `palette::verbs` (`VerbGroup`), beside the verbs themselves, and the Help manual tab reads the same groups.
 
 The palette says each thing once. The sigil legend appears in the empty query field and nowhere else; the footer keeps only what the modal itself does (`↑↓` move, `Enter` run, `Esc` close). A danger word (`caution`, `danger`) sits in a fixed slot beside the key column, so those tokens stack down one column instead of trailing each title to wherever it happens to end. The key column is the last thing to lose a column: a long title elides first, and on a terminal too short for query, rule, and list the rule goes before the rows do.
 
@@ -176,7 +176,36 @@ Running an entry closes the palette and dispatches the exact action its key woul
 
 ---
 
-## 8. Further Reading
+## 8. Blank Tab & Vim-Style Help Tab
+
+### Blank Tab (`SceneKind::Blank`)
+
+Bare `nuo` launch, `+` / <kbd>Alt-t</kbd>, and closing the last tab (<kbd>Alt-w</kbd>) open a browser-style Blank Tab (`TabKind::Blank(u64)`). Beneath the wordmark sit four launch options mounted as `UiKey::BlankOption(0..4)`:
+
+1. **Start conversation**: launches a fresh thread reusing the last saved conversation mode (`$XDG_STATE_HOME/nuo-cli/last_conversation.json` — agent/role, multi-agent room config, `unattended`/`confined` posture, and workspace requirement). When the saved mode requires a workspace, it binds to the CLI startup workspace (`project_scope`); otherwise it launches unbound.
+2. **Threads**: opens the Threads picker (`DialogKind::Threads`), querying saved threads over the session-free control plane when no thread is subscribed yet.
+3. **Settings**: replaces the Blank Tab with (or focuses) `TabKind::Settings`.
+4. **Help**: replaces the Blank Tab with (or focuses) `TabKind::Help`.
+
+Navigate with `↑`/`↓` (`k`/`j`), activate with `Enter`/`Space` or `1`..`4`, or click any option row directly.
+
+### Vim-Style Hyperlinked Help Tab (`SceneKind::Help`)
+
+All Help entry points (<kbd>F1</kbd>, <kbd>Alt-h</kbd>, Blank Tab `Help`, bottom client bar `F1 Help`, and the command palette) unify on the single `TabKind::Help` tab. The manual parses inline Vim-style markup (`*tag*` anchors, `|link|` jumps, `` `code` `` spans) and projects live keybindings and slash commands directly from the registries so user remaps stay accurate.
+
+| Gesture | Effect |
+| :--- | :--- |
+| `Tab` / `l` / `→` and `Shift-Tab` / `h` / `←` | Move focus across `|link|` hyperlinks |
+| `Enter` / `Ctrl-]` / click (`UiKey::HelpLink`) | Jump to the target `*tag*` and push the current position onto the jump stack |
+| `Ctrl-o` / `Ctrl-t` / `Backspace` / `Alt-[` | Jump back through the tag history stack |
+| `]` / `Alt-]` | Jump forward through the tag history stack |
+| `j`/`k`, `↑`/`↓`, `PgUp`/`PgDn`, `Ctrl-u`/`Ctrl-d`, `g`/`G` | Scroll the manual |
+| `/` then query, `n` / `N` | Live case-insensitive search and match stepping |
+| `Esc` / `q` / `F1` | Clear active search, or close the Help tab and return to the previous tab |
+
+---
+
+## 9. Further Reading
 
 - [Terminal Shortcuts, Escape Sequences, and Host Conflicts](../../explanation/terminal-shortcuts-and-conflicts.md): Design trade-offs, POSIX collisions, and emulator setup.
 - [Layout Reference](layout.md): Viewport bands and design tokens.

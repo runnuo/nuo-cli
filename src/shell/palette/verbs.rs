@@ -525,55 +525,144 @@ const DASHBOARD: &[Verb] = &[
 
 const HELP: &[Verb] = &[
     verb(
-        "help.filter",
-        "Filter help",
-        "Narrow the reference by label, chord, owner or detail",
-        Key::plain('/'),
-        InputAction::HelpFilterOpen,
+        "help.follow",
+        "Follow link",
+        "Jump to the focused |tag| anchor in the Help manual",
+        Key::ENTER,
+        InputAction::HelpFollowLink,
     )
     .now()
+    .keywords("jump tag hyperlink"),
+    verb(
+        "help.next-link",
+        "Next link",
+        "Focus the next |tag| hyperlink in the manual",
+        Key::TAB,
+        InputAction::HelpLinkNext,
+    )
+    .now()
+    .keywords("hyperlink tag"),
+    verb(
+        "help.prev-link",
+        "Previous link",
+        "Focus the previous |tag| hyperlink in the manual",
+        Key::BACKTAB,
+        InputAction::HelpLinkPrev,
+    )
+    .keywords("hyperlink tag"),
+    verb(
+        "help.back",
+        "Jump back",
+        "Return to the previous location on the Vim tag stack",
+        Key::ctrl('o'),
+        InputAction::HelpJumpBack,
+    )
+    .now()
+    .keywords("history pop tag"),
+    verb(
+        "help.forward",
+        "Jump forward",
+        "Step forward in the Help jump stack",
+        Key::plain(']'),
+        InputAction::HelpJumpForward,
+    )
+    .keywords("history tag"),
+    verb(
+        "help.search",
+        "Search help",
+        "Find text or tags anywhere in the Help manual",
+        Key::plain('/'),
+        InputAction::HelpSearchOpen,
+    )
+    .now()
+    .keywords("find filter"),
+    verb(
+        "help.next-match",
+        "Next match",
+        "Jump to the next search match",
+        Key::plain('n'),
+        InputAction::HelpSearchNext,
+    )
     .keywords("search find"),
     verb(
-        "help.facet",
-        "Next section",
-        "Cycle All, Tabs, Global, Scene, Dialogs and Slash",
-        Key::TAB,
-        InputAction::HelpFacetNext,
+        "help.prev-match",
+        "Previous match",
+        "Jump to the previous search match",
+        Key::plain('N'),
+        InputAction::HelpSearchPrev,
     )
-    .now()
-    .keywords("section cycle"),
-    verb(
-        "help.details",
-        "Toggle details",
-        "Expand the selected row's description and precondition",
-        Key::ENTER,
-        InputAction::HelpToggleDetail,
-    )
-    .now()
-    .keywords("expand inspect"),
+    .keywords("search find"),
     verb(
         "help.top",
         "Jump to start",
-        "Move the selection to the first row",
+        "Scroll to the top (*nuo-help*)",
         Key::HOME,
-        InputAction::HelpSelectFirst,
+        InputAction::ScrollTop,
     ),
     verb(
         "help.bottom",
         "Jump to end",
-        "Move the selection to the last row",
+        "Scroll to the end of the manual",
         Key::END,
-        InputAction::HelpSelectLast,
+        InputAction::ScrollBottom,
     ),
     verb(
         "help.close",
         "Close help",
-        "Leave the reference and return to the previous tab",
+        "Clear search or close the Help tab",
         Key::ESC,
         InputAction::CloseHelpScene,
     )
     .now()
     .keywords("close leave"),
+];
+
+const BLANK: &[Verb] = &[
+    verb(
+        "blank.open",
+        "Open selected option",
+        "Activate the highlighted launch option on this Blank Tab",
+        Key::ENTER,
+        InputAction::BlankActivate,
+    )
+    .now()
+    .keywords("launch start"),
+    verb(
+        "blank.start-conversation",
+        "Start conversation",
+        "Open a fresh thread reusing your last conversation mode",
+        Key::plain('1'),
+        InputAction::BlankActivateIndex(0),
+    )
+    .now()
+    .keywords("new thread last mode"),
+    verb(
+        "blank.threads",
+        "Threads",
+        "Browse or resume saved threads",
+        Key::plain('2'),
+        InputAction::BlankActivateIndex(1),
+    )
+    .now()
+    .keywords("sessions history resume"),
+    verb(
+        "blank.settings",
+        "Settings",
+        "Open appearance, components and plugin settings",
+        Key::plain('3'),
+        InputAction::BlankActivateIndex(2),
+    )
+    .now()
+    .keywords("config theme"),
+    verb(
+        "blank.help",
+        "Help",
+        "Open the interactive Vim-style Help manual",
+        Key::plain('4'),
+        InputAction::BlankActivateIndex(3),
+    )
+    .now()
+    .keywords("manual reference"),
 ];
 
 const SETTINGS: &[Verb] = &[
@@ -629,6 +718,7 @@ pub(crate) fn scene_verbs(scene: SceneKind) -> &'static [VerbGroup] {
     static DASHBOARD_GROUPS: &[VerbGroup] = &[group(None, DASHBOARD)];
     static SETTINGS_GROUPS: &[VerbGroup] = &[group(None, SETTINGS)];
     static HELP_GROUPS: &[VerbGroup] = &[group(None, HELP)];
+    static BLANK_GROUPS: &[VerbGroup] = &[group(None, BLANK)];
     match scene {
         SceneKind::Thread => THREAD_GROUPS,
         SceneKind::Subagent => SUBAGENT_GROUPS,
@@ -637,12 +727,7 @@ pub(crate) fn scene_verbs(scene: SceneKind) -> &'static [VerbGroup] {
         SceneKind::Dashboard => DASHBOARD_GROUPS,
         SceneKind::Settings => SETTINGS_GROUPS,
         SceneKind::Help => HELP_GROUPS,
-        // The empty desk has no *scene-local* verbs ( `[INV-HOME-05]`):
-        // every key that does anything there is a global command — New Thread,
-        // Dashboard, Settings, Help, Palette, Quit — and the global registry
-        // already offers them in every scene. An arm listing them again would
-        // be a second source for the same keys.
-        SceneKind::Home => &[],
+        SceneKind::Blank => BLANK_GROUPS,
     }
 }
 
@@ -1109,7 +1194,7 @@ pub(crate) fn dialog_verbs(dialog: DialogKind) -> &'static [Verb] {
         DialogKind::HistorySearch => HISTORY,
         DialogKind::PortShare => PORT_SHARE,
         DialogKind::Notices => NOTICES,
-        DialogKind::UsageStats | DialogKind::SessionTree | DialogKind::Help => &[],
+        DialogKind::UsageStats | DialogKind::SessionTree => &[],
         DialogKind::Palette => &[],
     }
 }

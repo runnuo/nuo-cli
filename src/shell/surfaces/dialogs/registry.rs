@@ -46,7 +46,6 @@ pub struct Dialogs {
     pub session_tree: SessionTreeDialog,
     pub switcher: PaletteDialog,
     pub port_share: PortShareDialog,
-    pub help: HelpDialog,
     pub notices: NoticesDialog,
     /// Per-session archives of the session-scoped entities.
     session_archive: std::collections::HashMap<String, SessionSnapshot>,
@@ -143,7 +142,6 @@ impl Dialogs {
             DialogKind::SessionTree => &self.session_tree,
             DialogKind::Palette => &self.switcher,
             DialogKind::PortShare => &self.port_share,
-            DialogKind::Help => &self.help,
             DialogKind::Notices => &self.notices,
         }
     }
@@ -170,7 +168,6 @@ impl Dialogs {
             DialogKind::SessionTree => &mut self.session_tree,
             DialogKind::Palette => &mut self.switcher,
             DialogKind::PortShare => &mut self.port_share,
-            DialogKind::Help => &mut self.help,
             DialogKind::Notices => &mut self.notices,
         }
     }
@@ -204,7 +201,6 @@ impl Dialogs {
             DialogKind::SessionTree => Box::new(std::mem::take(&mut self.session_tree)),
             DialogKind::Palette => Box::new(std::mem::take(&mut self.switcher)),
             DialogKind::PortShare => Box::new(std::mem::take(&mut self.port_share)),
-            DialogKind::Help => Box::new(std::mem::take(&mut self.help)),
             DialogKind::Notices => Box::new(std::mem::take(&mut self.notices)),
         }
     }
@@ -298,9 +294,6 @@ impl Dialogs {
             DialogKind::PortShare => {
                 self.port_share = *view.into_any().downcast::<PortShareDialog>().expect("kind")
             }
-            DialogKind::Help => {
-                self.help = *view.into_any().downcast::<HelpDialog>().expect("kind")
-            }
             DialogKind::Notices => {
                 self.notices = *view.into_any().downcast::<NoticesDialog>().expect("kind")
             }
@@ -329,7 +322,6 @@ impl Dialogs {
             DialogKind::SessionTree => self.session_tree.index,
             DialogKind::Palette => self.switcher.selected,
             DialogKind::PortShare => 0,
-            DialogKind::Help => 0,
             DialogKind::Notices => self.notices.index,
         }
     }
@@ -356,7 +348,6 @@ impl Dialogs {
             DialogKind::SessionTree => self.session_tree.index = value,
             DialogKind::Palette => self.switcher.selected = value,
             DialogKind::PortShare => {}
-            DialogKind::Help => {}
             DialogKind::Notices => self.notices.index = value,
         }
     }
@@ -383,7 +374,6 @@ impl Dialogs {
             DialogKind::SessionTree => self.session_tree.follow,
             DialogKind::Palette => self.switcher.follow,
             DialogKind::PortShare => false,
-            DialogKind::Help => false,
             DialogKind::Notices => self.notices.follow,
         }
     }
@@ -410,7 +400,6 @@ impl Dialogs {
             DialogKind::SessionTree => self.session_tree.keys_open,
             DialogKind::Palette => self.switcher.keys_open,
             DialogKind::PortShare => false,
-            DialogKind::Help => false,
             DialogKind::Notices => self.notices.keys_open,
         }
     }
@@ -438,7 +427,6 @@ impl Dialogs {
             DialogKind::SessionTree => self.session_tree.keys_open = open,
             DialogKind::Palette => self.switcher.keys_open = open,
             DialogKind::PortShare => {}
-            DialogKind::Help => {}
             DialogKind::Notices => self.notices.keys_open = open,
         }
         if !open {
@@ -468,7 +456,6 @@ impl Dialogs {
             DialogKind::SessionTree => &mut self.session_tree.keys_scroll,
             DialogKind::Palette => &mut self.switcher.keys_scroll,
             DialogKind::PortShare => &mut self.port_share.scroll,
-            DialogKind::Help => &mut self.help.scroll,
             DialogKind::Notices => &mut self.notices.keys_scroll,
         }
     }

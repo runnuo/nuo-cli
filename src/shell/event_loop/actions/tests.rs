@@ -987,12 +987,13 @@ mod tab_lifecycle_tests {
     }
 
     /// `[INV-TAB-17]`: the add affordance arms the same new-tab
-    /// resolution the keyboard uses.
+    /// Clicking `+` opens a browser-style Blank Tab without eagerly creating a
+    /// server thread until the user chooses an option.
     #[tokio::test]
     async fn add_affordance_arms_a_new_tab() {
         let mut app = app_with_tabs();
         let runtime = UiRuntime::minimal_for_test();
-        // A non-empty thread: a fresh tab means detaching into a new attach.
+        let initial_tabs = app.surfaces.surfaces.tabs().len();
         app.threads
             .messages
             .push(nuo_view::model::document::TranscriptMessage::new(
@@ -1016,19 +1017,27 @@ mod tab_lifecycle_tests {
             !app.link
                 .should_quit
                 .load(std::sync::atomic::Ordering::SeqCst),
-            "creating a new tab subscribes over the live multiplexed connection without quitting"
+            "opening a Blank Tab never quits"
         );
-        assert!(matches!(
-            rx.try_recv(),
-            Ok(crate::shell::client::ClientOutbound::Subscribe {
-                target: nuo_protocol::ThreadTarget::New { .. },
-                ..
-            })
-        ));
+        assert_eq!(app.surfaces.surfaces.tabs().len(), initial_tabs + 1);
+        assert_eq!(
+            app.current_scene(),
+            crate::shell::surfaces::SceneKind::Blank
+        );
+        assert!(
+            app.surfaces
+                .surfaces
+                .active_tab()
+                .is_some_and(crate::shell::surfaces::ClientTab::is_blank)
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "opening a Blank Tab must not eagerly subscribe a server thread"
+        );
     }
 
-    /// The add affordance recycles an empty thread in place instead of leaving
-    /// it behind — one verb, one meaning, whichever surface fired it.
+    /// Clicking `+` from an empty thread also opens a Blank Tab without
+    /// eagerly creating or deleting a thread.
     #[tokio::test]
     async fn add_affordance_recycles_an_empty_thread_in_place() {
         let mut app = crate::shell::tests::new_app_for_relay_tests();
@@ -1057,18 +1066,14 @@ mod tab_lifecycle_tests {
                 .should_quit
                 .load(std::sync::atomic::Ordering::SeqCst)
         );
-        // the recycle is the client's, so an empty thread takes the same
-        // resident subscription as a non-empty one and parks its id for replacement.
-        assert_eq!(app.session.replace_empty_thread.as_deref(), Some(sid));
+        assert_eq!(app.surfaces.surfaces.tabs().len(), 2);
+        assert_eq!(
+            app.current_scene(),
+            crate::shell::surfaces::SceneKind::Blank
+        );
         assert!(
-            matches!(
-                rx.try_recv(),
-                Ok(crate::shell::client::ClientOutbound::Subscribe {
-                    target: nuo_protocol::ThreadTarget::New { .. },
-                    ..
-                })
-            ),
-            "the affordance recycles over the resident subscription, not a server reset"
+            rx.try_recv().is_err(),
+            "clicking + opens a Blank Tab without sending a Subscribe frame"
         );
     }
 
@@ -1122,12 +1127,12 @@ mod tab_lifecycle_tests {
         assert!(app.surfaces.tab_hover_since.is_none());
     }
 
-    /// `[INV-TAB-20]`: hovering the client bar help action lights
-    /// up `TabBarHover::Help`, and clicking it toggles `DialogKind::Help`
+    /// `[INV-TAB-20]`: hovering the client bar help action lights up
+    /// `TabBarHover::Help`, and clicking it opens/toggles the Vim-style Help tab
     /// identically to `F1` / `Alt-h`.
     #[tokio::test]
-    async fn clicking_tabbar_help_toggles_help_dialog() {
-        use crate::shell::surfaces::DialogKind;
+    async fn clicking_tabbar_help_toggles_help_tab() {
+        use crate::shell::surfaces::SceneKind;
         use nuo_view::view_header::TabBarHover;
 
         let mut app = app_with_tabs();
@@ -1149,18 +1154,74 @@ mod tab_lifecycle_tests {
 
         mouse::handle_selection_start(&mut app, &runtime, "sess-1", 74, 0).await;
         assert_eq!(
-            app.active_dialog(),
-            Some(DialogKind::Help),
-            "first click on ClientHelp opens the Help dialog"
+            app.current_scene(),
+            SceneKind::Help,
+            "first click on ClientHelp opens the Help tab"
         );
 
         mouse::handle_selection_start(&mut app, &runtime, "sess-1", 74, 0).await;
-        assert_eq!(
-            app.active_dialog(),
-            None,
-            "second click on ClientHelp dismisses the Help dialog"
+        assert_ne!(
+            app.current_scene(),
+            SceneKind::Help,
+            "second click on ClientHelp closes the Help tab back to MRU"
         );
     }
+}
+
+#[test]
+fn help_tab_vim_hyperlink_jump_and_back_forward_stack() {
+    use crate::shell::input::InputAction;
+    let mut app = crate::shell::tests::new_app_for_relay_tests();
+    let runtime = UiRuntime::minimal_for_test();
+    assert!(app.open_help_reference());
+    super::help::ensure_help_indexed(&mut app);
+
+    // Find the TOC hyperlink to `keybindings` and focus it.
+    let kb_link_idx = app
+        .surfaces
+        .help_reference
+        .links
+        .iter()
+        .position(|(_, tag)| tag == "keybindings")
+        .expect("keybindings link in TOC");
+    let expected_line = *app
+        .surfaces
+        .help_reference
+        .tags
+        .get("keybindings")
+        .expect("keybindings tag anchor");
+    assert!(expected_line > 0);
+
+    app.surfaces.help_reference.focused_link = Some(kb_link_idx);
+    assert!(super::help::handle_help_action(
+        &mut app,
+        &InputAction::HelpFollowLink,
+        &runtime,
+        ""
+    ));
+    assert_eq!(app.surfaces.help_reference.scroll, expected_line);
+    assert_eq!(app.surfaces.help_reference.jump_back.len(), 1);
+    assert!(app.surfaces.help_reference.jump_forward.is_empty());
+
+    // Jump back (Ctrl-o / Backspace).
+    assert!(super::help::handle_help_action(
+        &mut app,
+        &InputAction::HelpJumpBack,
+        &runtime,
+        ""
+    ));
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
+    assert_eq!(app.surfaces.help_reference.focused_link, Some(kb_link_idx));
+    assert_eq!(app.surfaces.help_reference.jump_forward.len(), 1);
+
+    // Jump forward (]).
+    assert!(super::help::handle_help_action(
+        &mut app,
+        &InputAction::HelpJumpForward,
+        &runtime,
+        ""
+    ));
+    assert_eq!(app.surfaces.help_reference.scroll, expected_line);
 }
 
 #[test]

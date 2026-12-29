@@ -17,9 +17,9 @@ splits the terminal itself.
 The skeleton starts the head band at the terminal's top edge — there is no
 top margin above the TabBar — and reserves the terminal's last row for the
 global client bar (`VIEWPORT_BOTTOM_MARGIN`), so a scene footer ends flush
-above that row. This holds whether or not the client holds any tab: the empty
-desk (`SceneKind::Home`) uses the same skeleton as a live thread, which is why
-an empty strip still paints its TabBar on row 0 and its SceneBar on row 1.
+above that row. This holds on every tab including the browser-style Blank Tab
+(`SceneKind::Blank`, `TabKind::Blank(u64)`), which renders a real `new tab` pill
+in the TabBar on row 0 and its SceneBar on row 1.
 `viewport_rect` (with its `VIEWPORT_TOP_MARGIN`) belongs to floating surfaces
 (modals, completion menus), never to a scene layout.
 
@@ -73,9 +73,9 @@ The head band carries two universal tiers. It is a sibling of the content body, 
 | **TabBar** | 1 | Client | `theme.tabbar_bg()` | Tabs, overflow navigation and new tab | Remaining space for tabs |
 | **SceneBar** | 1 | Scene | `theme.scenebar_bg()` (~3.5% dark / ~3.0% light offset) | **Thread**: staffed role token (`DEVELOPER` brand bold on chromatic surfaces, `[DEVELOPER]` on framed fallback `[INV-HEAD-11]`), silent-by-default posture tokens (`auto`, `open`), then anchor-stable title slot (silent while untitled, bold authentic `<title>` once present `[INV-HEAD-12]`). **Non-thread**: scene label + domain context | **Thread**: tilde-shortened workspace path, right-anchored and shrinkable. **Non-thread**: drill-in breadcrumb stack (`‹ thread › subagent #1 › diff`) |
 
-The TabBar is always present when a head exists; the SceneBar is universal across all scene kinds — including `Thread` (single-row consolidated governance + title + workspace) and **command log**, where it names `log` and then the invocation being read (`$ cargo build`), its scope (`full` / `hidden`) and its outcome when the process failed. The **empty desk** (`SceneKind::Home`) uses the same two tiers: it names `home` and the project the desk belongs to, because a client with no tab still has a place. Every scene shares the exact same 2-row head height, eliminating vertical layout jumps across tab switches.
+The TabBar is always present when a head exists; the SceneBar is universal across all scene kinds — including `Thread` (single-row consolidated governance + title + workspace), `Help` (which displays the active Vim `*tag*` jump trail), and **command log**, where it names `log` and then the invocation being read (`$ cargo build`), its scope (`full` / `hidden`) and its outcome when the process failed. The **Blank Tab** (`SceneKind::Blank`) uses the same two tiers: its TabBar shows a `new tab` pill and its SceneBar names `new tab` alongside the CLI startup workspace path. Every scene shares the exact same 2-row head height, eliminating vertical layout jumps across tab switches.
 
-Scene kinds are a closed set of peer workspaces (`Thread`, `Dashboard`, `Settings`, `Help`), one delegated chat scene (`Subagent`), one reading surface per transcript step (`CommandLog`), one viewer (`Diff`), and one **non-workspace** state (`Home`, the empty desk). `Help` is the read-only reference tab. `CommandLog` is a *reading* of one transcript step, so it belongs to the thread tab that owns the step and pushes onto that tab's own scene stack. `Home` belongs to no tab at all: it is what the client stands in when the tab set is empty, it declares `is_chat_pane() == false` and `belongs_to_thread() == false`, and no `TabKind` may host it.
+Scene kinds are a closed set of peer workspaces (`Thread`, `Blank`, `Dashboard`, `Settings`, `Help`), one delegated chat scene (`Subagent`), one reading surface per transcript step (`CommandLog`), and one viewer (`Diff`). `Help` is the unified Vim-style hyperlinked reference manual tab (`*tag*` anchors and `|link|` jumps). `CommandLog` is a *reading* of one transcript step, so it belongs to the thread tab that owns the step and pushes onto that tab's own scene stack. `Blank` follows the browser New Tab lifecycle: bare `nuo` launch, clicking `+` / pressing `Alt-t`, and closing the last tab (`Alt-w`) all land on a `TabKind::Blank(u64)` tab (the strip is never empty, and closing the sole Blank Tab keeps a clean Blank Tab instead of exiting). Choosing an option on a Blank Tab replaces it in-place (or focuses an existing singleton tab and closes the Blank Tab). `Blank` declares `is_chat_pane() == false` and `belongs_to_thread() == false`, so agent ask sheets and thread drafts never attach to it.
 
 On Monochrome and ANSI-16 profiles, background fills converge safely onto `theme.element_bg`.
 

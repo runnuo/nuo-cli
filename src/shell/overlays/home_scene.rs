@@ -1,60 +1,99 @@
-//! The empty desk.
+//! The browser-style Blank Tab (`SceneKind::Blank` / `TabKind::Blank(_)`).
 //!
-//! `SceneKind::Home` is what the client stands in when it holds no tab at all.
-//! It is not a workspace and not a tab: it has no thread, so it has no
-//! composer, no transcript, no caret, and no model bar — the same shape as
-//! `Dashboard`, `Settings`, and `Help`, which is a capability the scene declares
-//! (`SceneKind::is_chat_pane`) rather than a flag this module toggles.
+//! Cold bare launch, `+` / `Alt-t`, and closing the last tab all land on a
+//! Blank Tab so the client always holds a real tab pill in the Tier 1 strip.
+//! Beneath the wordmark sit four interactive launch options:
 //!
-//! The body is the project stage every full-screen scene shares: the same head
-//! band, the same wordmark source, and the same readiness ladder a fresh
-//! thread's first frame uses ([`nuo_view::landing`]). What differs is the
-//! **subject** — the desk teaches workspace verbs and reports the threads it is
-//! not showing, because closing the last tab also closed the tab strip, and the
-//! strip was the only surface on which a background thread could ask for a
-//! human (`[INV-HOME-05]`).
-//!
-//! There is deliberately no footer row of keycaps: the carousel is the desk's
-//! one chord-teaching surface, and every desk verb is a global command the
-//! palette already lists. A second, static copy would be the same fact printed
-//! twice — and would be the copy that goes stale first.
+//! 1. **Start conversation** — opens a fresh thread reusing the last
+//!    conversation mode (agent/role, room, safety posture, and workspace binding
+//!    using the CLI startup workspace when that mode requires one).
+//! 2. **Threads** — opens the saved threads picker (`Alt-s`).
+//! 3. **Settings** — replaces this blank tab with (or focuses) Settings (`Alt-,`).
+//! 4. **Help** — replaces this blank tab with (or focuses) the Vim-style
+//!    hyperlinked Help manual tab (`F1`).
 
 use graticule::{Frame, Rect};
 
 use crate::shell::render::Theme;
-use nuo_view::landing::{HeroProps, HeroSubject, LandingGuidance, draw_landing_hero};
+use nuo_ui_primitives::components::footer::{FooterHint, FooterPriority, footer_overflows};
+use nuo_ui_primitives::primitives::render_modal_footer;
+use nuo_view::landing::{
+    BlankLandingProps, BlankOption, CarouselKeys, HomeActivity, LandingGuidance, draw_blank_landing,
+};
 use nuo_view::scene_frame::{SceneHead, draw_scene_frame};
 use nuo_view::view_header::{SceneKind, TabBarNavRects, TabBarProps, ViewHints};
 
-/// Rects the scene reports so pointer targets can be mounted.
-///
-/// The body holds no interactive target: the desk's affordances are the strip's
-/// own `+` action, reported by [`TabBarNavRects`].
+/// The fixed number of launch options displayed beneath the wordmark.
+pub(crate) const BLANK_OPTION_COUNT: usize = 4;
+
+/// Which Blank Tab launch option an index selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlankAction {
+    StartConversation,
+    Threads,
+    Settings,
+    Help,
+}
+
+impl BlankAction {
+    pub(crate) fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::StartConversation),
+            1 => Some(Self::Threads),
+            2 => Some(Self::Settings),
+            3 => Some(Self::Help),
+            _ => None,
+        }
+    }
+}
+
+/// Rects the Blank Tab reports so pointer targets can be mounted.
 #[derive(Debug, Clone, Default)]
 pub struct HomeSceneRects {
     pub area: Rect,
     /// The painted strip row (a paint rect, not a hit target).
     pub tab_bar_rect: Option<Rect>,
-    /// Every hit target the strip placed, unflattened: a scene that paints the
-    /// strip forwards it verbatim rather than re-projecting ten fields.
+    /// Every hit target the strip placed, unflattened.
     pub tab_bar: TabBarNavRects,
+    /// Clickable rects for each visible launch option (`0..4`).
+    pub option_rects: Vec<(usize, Rect)>,
 }
 
-/// What the desk needs to paint itself.
+/// Live shortcut labels displayed on the Blank Tab options.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct BlankShortcuts {
+    pub threads: Option<String>,
+    pub settings: Option<String>,
+    pub help: Option<String>,
+}
+
+/// What the Blank Tab needs to paint itself.
 pub(crate) struct HomeSceneProps<'a> {
     pub logo: Option<&'a [String]>,
     pub guidance: LandingGuidance,
-    /// Counts of the threads the desk cannot show, from the monitor projection.
-    pub activity: nuo_view::landing::HomeActivity,
-    pub carousel_index: usize,
-    pub carousel_keys: &'a nuo_view::landing::CarouselKeys,
-    /// The project context for the scene bar: where this desk lives.
+    /// Counts of background threads needing attention / running / failed.
+    pub activity: HomeActivity,
+    pub carousel_keys: &'a CarouselKeys,
+    /// Summary of the last conversation mode shown on Option 1.
+    pub last_mode_summary: &'a str,
+    /// Detail line shown on Option 2 (Threads).
+    pub threads_detail: &'a str,
+    /// Live shortcut labels for options 2–4.
+    pub shortcuts: &'a BlankShortcuts,
+    /// Currently selected option index (`0..4`).
+    pub selected: usize,
+    /// Currently hovered option index (`0..4`), if any.
+    pub hovered: Option<usize>,
+    /// The startup workspace context shown in the SceneBar.
     pub context: Option<&'a str>,
     pub lifecycle_status: Option<&'a str>,
     pub tab_bar: Option<TabBarProps<'a>>,
 }
 
-/// Paint the empty desk and return the rects the caller mounts.
+/// The Blank Tab's footer band: one hint row above the global client bar.
+const BLANK_FOOTER_ROWS: u16 = 1;
+
+/// Paint the Blank Tab and return the rects the caller mounts.
 pub(crate) fn draw_home_scene(
     frame: &mut Frame,
     props: HomeSceneProps<'_>,
@@ -64,31 +103,26 @@ pub(crate) fn draw_home_scene(
         logo,
         guidance,
         activity,
-        carousel_index,
         carousel_keys,
+        last_mode_summary,
+        threads_detail,
+        shortcuts,
+        selected,
+        hovered,
         context,
         lifecycle_status,
         tab_bar,
     } = props;
 
-    // A degraded client or server outranks the project name: the desk's body
-    // already states readiness, and the scene bar repeats it in the head band so
-    // a desk whose server is draining or reloading never reads as a healthy,
-    // merely-empty workspace (the same rule `Settings` applies).
     let (scene_context, context_warn) = match lifecycle_status.map(str::trim) {
         Some(status) if !status.is_empty() => (Some(status), true),
         _ => (context, false),
     };
-    // The empty desk is a full-screen scene like any other: it shares the
-    // terminal's skeleton (head band from the top edge, no footer) with a
-    // live thread, so entering or leaving the desk never reflows the strip or
-    // shifts the body by a row.
     let head = SceneHead {
         tab_bar,
         hints: Some(ViewHints {
-            kind: SceneKind::Home,
+            kind: SceneKind::Blank,
             agent: None,
-            // The desk's context is the project it belongs to, not a thread.
             context: scene_context,
             context_warn,
             breadcrumbs: None,
@@ -97,41 +131,79 @@ pub(crate) fn draw_home_scene(
         }),
         thread_context: None,
     };
-    let skeleton = draw_scene_frame(frame, head, 0, theme);
+    let skeleton = draw_scene_frame(frame, head, BLANK_FOOTER_ROWS, theme);
 
-    // The hero centers itself inside the body; the desk gives it the whole body
-    // because there is no footer band to reserve.
-    draw_landing_hero(
+    let options = [
+        BlankOption {
+            key: "1",
+            title: "Start conversation",
+            detail: last_mode_summary,
+            shortcut: Some("Enter"),
+        },
+        BlankOption {
+            key: "2",
+            title: "Threads",
+            detail: threads_detail,
+            shortcut: shortcuts.threads.as_deref(),
+        },
+        BlankOption {
+            key: "3",
+            title: "Settings",
+            detail: "Theme, components and plugins",
+            shortcut: shortcuts.settings.as_deref(),
+        },
+        BlankOption {
+            key: "4",
+            title: "Help",
+            detail: "Interactive manual and shortcuts",
+            shortcut: shortcuts.help.as_deref(),
+        },
+    ];
+
+    let option_rects = draw_blank_landing(
         frame,
         skeleton.body,
-        HeroProps {
+        BlankLandingProps {
             logo,
-            subject: HeroSubject::Desk(activity),
             guidance,
-            carousel_index,
+            activity,
             carousel_keys,
+            options: &options,
+            selected: selected.min(BLANK_OPTION_COUNT - 1),
+            hovered,
         },
         theme,
     );
+
+    let mut hints = vec![
+        FooterHint::secondary("↑↓", "select"),
+        FooterHint::always("Enter", "open"),
+        FooterHint::secondary("1-4", "quick launch"),
+    ];
+    while hints.len() > 1 && footer_overflows(&hints, skeleton.footer.width as usize) {
+        let drop = hints
+            .iter()
+            .position(|h| h.priority == FooterPriority::Secondary)
+            .unwrap_or(0);
+        hints.remove(drop);
+    }
+    render_modal_footer(frame, skeleton.footer, &hints, theme);
 
     HomeSceneRects {
         area: skeleton.area,
         tab_bar_rect: skeleton.tab_bar,
         tab_bar: skeleton.tab_bar_nav,
+        option_rects,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    //! The painted-row assertions the `NOT_GALLERIED` ledger entry points at:
-    //! the desk's inputs are live projections (`LandingGuidance`, the resolved
-    //! keymap, the monitor's `HomeActivity`), so it is verified here rather than
-    //! by a synthesized gallery fixture.
-
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
     use nuo_view::landing::{CarouselKeys, HomeActivity};
+    use nuo_view::view_header::{TabBarItem, TabBarProps, TabStatus};
 
     fn screen(terminal: &graticule::TestTerminal) -> String {
         let buffer = terminal.buffer();
@@ -146,127 +218,87 @@ mod tests {
         out
     }
 
-    fn paint(width: u16, height: u16) -> String {
+    fn paint(width: u16, height: u16) -> (String, HomeSceneRects) {
         let mut terminal = graticule::TestTerminal::new(width, height);
         let keys = CarouselKeys::default();
+        let shortcuts = BlankShortcuts {
+            threads: Some("Alt-s".to_string()),
+            settings: Some("Alt-,".to_string()),
+            help: Some("F1".to_string()),
+        };
+        let tab_items = [TabBarItem::with_status("new tab", TabStatus::Idle)];
         let activity = HomeActivity {
             attention: 1,
             running: 0,
             failed: 0,
         };
+        let mut rects = HomeSceneRects::default();
         terminal.draw(|f| {
-            let _ = draw_home_scene(
+            rects = draw_home_scene(
                 f,
                 HomeSceneProps {
                     logo: None,
                     guidance: LandingGuidance::Tour,
                     activity,
-                    carousel_index: 0,
                     carousel_keys: &keys,
+                    last_mode_summary: "Developer  ~/projects/nuo",
+                    threads_detail: "Browse or resume saved threads",
+                    shortcuts: &shortcuts,
+                    selected: 0,
+                    hovered: None,
                     context: Some("~/projects/nuo"),
                     lifecycle_status: None,
-                    tab_bar: Some(nuo_view::view_header::TabBarProps::default()),
+                    tab_bar: Some(TabBarProps {
+                        items: &tab_items,
+                        active_tab: 0,
+                        ..Default::default()
+                    }),
                 },
                 &Theme::default(),
             );
         });
-        screen(&terminal)
+        (screen(&terminal), rects)
     }
 
-    /// The desk at the reference width: the scene head says where you are, the
-    /// hero carries the brand, and the one line the strip used to paint is here
-    /// instead.
     #[test]
-    fn the_desk_paints_its_head_its_brand_and_its_fleet() {
-        let text = paint(100, 30);
+    fn blank_tab_paints_tab_pill_logo_fleet_and_four_options() {
+        let (text, rects) = paint(100, 30);
+        let first_row = text.lines().next().unwrap_or("");
         assert!(
-            text.contains("home"),
-            "the scene bar names the desk: {text}"
+            first_row.contains("new tab") && first_row.contains('+'),
+            "blank tab pill and + sit in row 0: {first_row:?}"
         );
         assert!(
             text.contains("~/projects/nuo"),
-            "the desk names the project it belongs to: {text}"
+            "workspace context is painted: {text}"
         );
         assert!(text.contains("___"), "the brand is painted: {text}");
         assert!(text.contains("1 waiting on you"), "{text}");
+        assert!(text.contains("Start conversation"), "{text}");
+        assert!(text.contains("Threads"), "{text}");
+        assert!(text.contains("Settings"), "{text}");
+        assert!(text.contains("Help"), "{text}");
+        assert_eq!(rects.option_rects.len(), 4);
+        assert!(!text.contains('\u{00B7}'), "no banned separator: {text}");
     }
 
-    /// The empty strip offers creation and nothing else: no pills, no brand
-    /// label standing in for the wordmark the hero already carries
-    /// (`[INV-HOME-06]`).
     #[test]
-    fn the_desk_strip_is_empty_but_offers_creation() {
-        let text = paint(100, 30);
-        let lines: Vec<&str> = text.lines().collect();
-        // Every scene shares the same skeleton: the strip owns row 0 at the
-        // terminal's top edge, and the scene row sits directly beneath it.
-        let strip = lines.first().copied().unwrap_or("");
-        assert!(
-            strip.contains('+'),
-            "the creation affordance owns the first row: {text}"
-        );
-        assert!(
-            !strip.contains("nuo"),
-            "the strip must not repeat the wordmark: {strip:?}"
-        );
-        assert!(
-            lines
-                .get(1)
-                .is_some_and(|row| row.contains("home") && row.contains("~/projects/nuo")),
-            "the scene row sits directly below the strip: {text}"
-        );
-        assert!(
-            text.lines()
-                .take_while(|row| !row.contains("home"))
-                .all(|row| !row.contains("nuo")),
-            "no brand label on any strip row: {text}"
-        );
-    }
-
-    /// The desk has no composer: not a prompt, not a hint bar, not a caret. The
-    /// composer's absence is the scene capability's answer, so this asserts the
-    /// painted surface rather than re-deriving it.
-    #[test]
-    fn the_desk_paints_no_composer_and_no_hint_bar() {
-        let text = paint(100, 30);
-        assert!(!text.contains("> "), "the desk has no input prompt: {text}");
-        // The model bar / hint line is the footer row; the desk leaves the last
-        // usable row to the body instead.
-        let last = text.lines().rfind(|l| !l.trim().is_empty());
-        assert!(
-            last.is_some_and(|row| !row.contains("tokens") && !row.contains("model")),
-            "no model bar on the desk: {last:?}"
-        );
-    }
-
-    /// The scene renders at the project's minimum terminal without panicking or
-    /// painting outside its area.
-    #[test]
-    fn the_desk_paints_at_the_floor_geometry() {
+    fn blank_tab_paints_all_options_at_floor_geometry() {
         let width = nuo_ui_primitives::design::MIN_TERMINAL_COLS;
         let height = nuo_ui_primitives::design::MIN_TERMINAL_ROWS;
-        let text = paint(width, height);
-        assert!(
-            !text.contains('\u{00B7}'),
-            "no banned separator glyph: {text}"
-        );
+        let (text, rects) = paint(width, height);
         assert_eq!(text.lines().count() as u16, height);
+        assert_eq!(rects.option_rects.len(), 4);
+        assert!(text.contains("Start conversation"), "{text}");
+        assert!(text.contains("Help"), "{text}");
+        assert!(!text.contains('\u{00B7}'), "{text}");
     }
-}
-
-/// A degraded client or server outranks the project name on the desk's own head
-/// band: a desk whose server is draining must never read as a healthy workspace
-/// that merely has nothing in it (`[INV-HOME-04]`).
-#[cfg(test)]
-mod lifecycle_tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-    use super::*;
-    use nuo_view::landing::{CarouselKeys, HomeActivity};
 
     #[test]
-    fn a_degraded_client_names_its_state_instead_of_the_project() {
+    fn degraded_server_replaces_workspace_in_scene_bar() {
         let keys = CarouselKeys::default();
+        let shortcuts = BlankShortcuts::default();
+        let tab_items = [TabBarItem::with_status("new tab", TabStatus::Idle)];
         let mut terminal = graticule::TestTerminal::new(100, 30);
         terminal.draw(|f| {
             let _ = draw_home_scene(
@@ -277,31 +309,25 @@ mod lifecycle_tests {
                         reason: Some("SIGTERM".into()),
                     }),
                     activity: HomeActivity::default(),
-                    carousel_index: 0,
                     carousel_keys: &keys,
+                    last_mode_summary: "Developer",
+                    threads_detail: "Browse or resume saved threads",
+                    shortcuts: &shortcuts,
+                    selected: 0,
+                    hovered: None,
                     context: Some("~/projects/nuo"),
                     lifecycle_status: Some("server shutting down…"),
-                    tab_bar: Some(nuo_view::view_header::TabBarProps::default()),
+                    tab_bar: Some(TabBarProps {
+                        items: &tab_items,
+                        active_tab: 0,
+                        ..Default::default()
+                    }),
                 },
                 &Theme::default(),
             );
         });
-        let buffer = terminal.buffer();
-        let (w, h) = buffer.size();
-        let mut screen = String::new();
-        for y in 0..h {
-            for x in 0..w {
-                screen.push_str(buffer.get(x, y).unwrap().symbol.as_str());
-            }
-            screen.push('\n');
-        }
-        assert!(
-            screen.contains("server shutting down"),
-            "the degraded state is named: {screen}"
-        );
-        assert!(
-            !screen.contains("~/projects/nuo"),
-            "and it replaces the project name rather than sitting beside it: {screen}"
-        );
+        let text = screen(&terminal);
+        assert!(text.contains("server shutting down"), "{text}");
+        assert!(!text.contains("~/projects/nuo"), "{text}");
     }
 }

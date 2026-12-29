@@ -91,6 +91,10 @@ pub enum UiKey {
     /// A visible (non-cursor) Settings detail row that exists only as a pointer
     /// hover target so the row under the mouse can light up.
     SettingsRow(usize),
+    /// An interactive launch option row beneath the Blank Tab wordmark (`0..4`).
+    BlankOption(usize),
+    /// A clickable Vim-style `|link|` hyperlink inside the Help manual tab.
+    HelpLink(usize),
     /// Tier 1: Client Global TabBar container.
     TabBar,
     /// An interactive Tab Bar item at the top of the viewport.
@@ -385,7 +389,11 @@ impl ComponentTree {
                 InputPolicy::None,
                 false,
             ),
-            UiKey::SettingsCategory(_) | UiKey::SettingsOption(_) | UiKey::SettingsRow(_) => (
+            UiKey::SettingsCategory(_)
+            | UiKey::SettingsOption(_)
+            | UiKey::SettingsRow(_)
+            | UiKey::BlankOption(_)
+            | UiKey::HelpLink(_) => (
                 Some(UiKey::Root),
                 layer::SETTINGS_ITEM,
                 PointerPolicy::Target,

@@ -1116,5 +1116,304 @@ pub fn draw_landing_hero(
     rendered
 }
 
+/// One interactive launch option displayed beneath the wordmark on a Blank Tab.
+#[derive(Debug, Clone, Copy)]
+pub struct BlankOption<'a> {
+    /// Quick-select digit (`"1"`..=`"4"`).
+    pub key: &'a str,
+    /// Primary action label (`"Start conversation"`, `"Threads"`, `"Settings"`, `"Help"`).
+    pub title: &'a str,
+    /// Secondary peer description / dynamic last-mode summary.
+    pub detail: &'a str,
+    /// Right-aligned live shortcut hint (`"Enter"`, `"Alt-s"`, `"Alt-,"`, `"F1"`).
+    pub shortcut: Option<&'a str>,
+}
+
+/// Props for painting the browser-style Blank Tab body: wordmark, optional
+/// readiness/fleet status, and the centered interactive options list.
+pub struct BlankLandingProps<'a> {
+    pub logo: Option<&'a [String]>,
+    pub guidance: LandingGuidance,
+    pub activity: HomeActivity,
+    pub carousel_keys: &'a CarouselKeys,
+    pub options: &'a [BlankOption<'a>],
+    pub selected: usize,
+    pub hovered: Option<usize>,
+}
+
+/// Maximum column width of the Blank Tab's centered option list. Keeps the
+/// rows tight and scannable on ultrawide terminals while shrinking gracefully
+/// down to `MIN_TERMINAL_COLS`.
+const BLANK_MENU_MAX_WIDTH: usize = 68;
+
+/// Paint the Blank Tab landing body centered in `area` and return the exact
+/// `(option_index, Rect)` hit targets for every rendered menu row.
+pub fn draw_blank_landing(
+    frame: &mut Frame,
+    area: Rect,
+    props: BlankLandingProps<'_>,
+    theme: &Theme,
+) -> Vec<(usize, Rect)> {
+    let BlankLandingProps {
+        logo,
+        guidance,
+        activity,
+        carousel_keys,
+        options,
+        selected,
+        hovered,
+    } = props;
+    if area.width == 0 || area.height == 0 {
+        return Vec::new();
+    }
+
+    let user_clamped: Option<Vec<String>> =
+        logo.map(|lines| parse_logo(&lines.join("\n")).unwrap_or_default());
+    let logo_refs: Vec<&str> = if let Some(ref clamped) = user_clamped {
+        if !clamped.is_empty() {
+            clamped.iter().map(String::as_str).collect()
+        } else {
+            BUILTIN_LOGO.to_vec()
+        }
+    } else {
+        BUILTIN_LOGO.to_vec()
+    };
+
+    let max_width = area.width.saturating_sub(2) as usize;
+    let mut status_lines = readiness_section(
+        guidance,
+        carousel_keys.command_palette.as_deref(),
+        max_width,
+        theme,
+    );
+    if let Some(line) = activity_line(activity, carousel_keys, theme) {
+        if !status_lines.is_empty() {
+            status_lines.push(Line::raw(""));
+        }
+        status_lines.push(truncate_line_to_width(line, max_width));
+    }
+
+    let status_rows = status_lines.len();
+    let menu_rows = options.len();
+    let status_menu_gap = usize::from(status_rows > 0 && menu_rows > 0);
+    let below_logo_rows = status_rows + status_menu_gap + menu_rows;
+    let plan = plan_hero_rows(&logo_refs, area, below_logo_rows);
+
+    let total_rows = plan.total_rows();
+    if total_rows == 0 {
+        return Vec::new();
+    }
+    let slack = area.height.saturating_sub(total_rows as u16) / 2;
+    let mut y = area.y.saturating_add(slack);
+
+    let logo_style = Style::default()
+        .fg(theme.brand())
+        .add_modifier(Modifier::BOLD);
+    if plan.show_logo {
+        let logo_lines: Vec<Line> = logo_refs[..plan.logo_rows]
+            .iter()
+            .map(|row| Line::from(vec![Span::styled(*row, logo_style)]))
+            .collect();
+        let h = (plan.logo_rows as u16).min(area.bottom().saturating_sub(y));
+        if h > 0 {
+            let mut para = Paragraph::new(logo_lines).alignment(Alignment::Center);
+            frame.render_widget(&mut para, Rect::new(area.x, y, area.width, h));
+            y = y.saturating_add(h);
+        }
+        if below_logo_rows > 0 {
+            y = y.saturating_add(HERO_LOGO_GAP_ROWS as u16);
+        }
+    }
+
+    if !status_lines.is_empty() && y < area.bottom() {
+        let h = (status_lines.len() as u16).min(area.bottom().saturating_sub(y));
+        if h > 0 {
+            let mut para = Paragraph::new(status_lines).alignment(Alignment::Center);
+            frame.render_widget(&mut para, Rect::new(area.x, y, area.width, h));
+            y = y.saturating_add(h);
+        }
+        if menu_rows > 0 {
+            y = y.saturating_add(1);
+        }
+    }
+
+    if options.is_empty() || y >= area.bottom() {
+        return Vec::new();
+    }
+
+    let menu_w = max_width.clamp(1, BLANK_MENU_MAX_WIDTH);
+    let menu_x = area
+        .x
+        .saturating_add((area.width as usize).saturating_sub(menu_w) as u16 / 2);
+
+    // Measure column widths so all four options align vertically.
+    let key_col_w = options.iter().map(|opt| opt.key.width()).max().unwrap_or(1);
+    let title_col_w = options
+        .iter()
+        .map(|opt| opt.title.width())
+        .max()
+        .unwrap_or(0);
+    let shortcut_col_w = options
+        .iter()
+        .filter_map(|opt| opt.shortcut.map(UnicodeWidthStr::width))
+        .max()
+        .unwrap_or(0);
+
+    let gap = nuo_ui_primitives::design::JOIN_ENUMERATE_COLS;
+    // Left gutter: `" › "` (3 cols) or `"   "` (3 cols) plus trailing 1 col pad.
+    const LEAD_COLS: usize = 3;
+    const TRAIL_COLS: usize = 1;
+    let base_prefix = LEAD_COLS + key_col_w + gap + title_col_w;
+    let show_shortcut =
+        shortcut_col_w > 0 && base_prefix + gap + shortcut_col_w + TRAIL_COLS + 8 <= menu_w;
+    let right_reserve = if show_shortcut {
+        gap + shortcut_col_w + TRAIL_COLS
+    } else {
+        TRAIL_COLS
+    };
+    let detail_budget = menu_w.saturating_sub(base_prefix + gap + right_reserve);
+    let show_detail = detail_budget >= 6;
+    let chromatic = theme.elevation.is_chromatic();
+
+    let mut rects = Vec::with_capacity(options.len());
+    for (idx, opt) in options.iter().enumerate() {
+        if y >= area.bottom() {
+            break;
+        }
+        let is_selected = idx == selected;
+        let is_hovered = hovered == Some(idx) && !is_selected;
+        let row_bg = if !chromatic {
+            None
+        } else if is_selected {
+            Some(theme.selected_bg)
+        } else if is_hovered {
+            Some(theme.tabbar_hover_bg())
+        } else {
+            None
+        };
+        let mut fill = Style::default();
+        if let Some(bg) = row_bg {
+            fill = fill.bg(bg);
+        }
+        if !chromatic && is_selected {
+            fill = fill.add_modifier(Modifier::REVERSE);
+        }
+
+        let marker = if is_selected { " › " } else { "   " };
+        let marker_style = if is_selected {
+            fill.fg(theme.brand()).add_modifier(Modifier::BOLD)
+        } else {
+            fill.fg(theme.muted())
+        };
+        let key_style = if is_selected {
+            fill.fg(theme.keycap_accent()).add_modifier(Modifier::BOLD)
+        } else {
+            fill.fg(theme.keycap_accent())
+        };
+        let title_style = if is_selected {
+            fill.fg(theme.heading()).add_modifier(Modifier::BOLD)
+        } else if is_hovered {
+            fill.fg(theme.fg()).add_modifier(Modifier::BOLD)
+        } else {
+            fill.fg(theme.fg())
+        };
+        let detail_style = if is_selected {
+            fill.fg(theme.fg())
+        } else {
+            fill.fg(theme.muted())
+        };
+        let shortcut_style = if is_selected {
+            fill.fg(theme.keycap_accent())
+        } else {
+            fill.fg(theme.muted())
+        };
+
+        let mut spans: Vec<Span<'static>> = Vec::with_capacity(9);
+        let mut used = 0usize;
+
+        spans.push(Span::styled(marker.to_string(), marker_style));
+        used += LEAD_COLS;
+
+        let key_pad = key_col_w.saturating_sub(opt.key.width());
+        spans.push(Span::styled(
+            format!("{}{}", opt.key, " ".repeat(key_pad)),
+            key_style,
+        ));
+        used += key_col_w;
+
+        spans.push(Span::styled(" ".repeat(gap), fill));
+        used += gap;
+
+        let title_budget = menu_w.saturating_sub(used + TRAIL_COLS).max(1);
+        let fitted_title = fit_text_cols(opt.title, title_budget, theme.glyphs.ellipsis);
+        let fitted_title_w = fitted_title.width();
+        spans.push(Span::styled(fitted_title, title_style));
+        used += fitted_title_w;
+
+        if show_detail && !opt.detail.is_empty() {
+            let title_pad = title_col_w.saturating_sub(fitted_title_w);
+            if title_pad > 0 {
+                spans.push(Span::styled(" ".repeat(title_pad), fill));
+                used += title_pad;
+            }
+            spans.push(Span::styled(" ".repeat(gap), fill));
+            used += gap;
+            let fitted_detail = fit_text_cols(opt.detail, detail_budget, theme.glyphs.ellipsis);
+            let fitted_detail_w = fitted_detail.width();
+            spans.push(Span::styled(fitted_detail, detail_style));
+            used += fitted_detail_w;
+        }
+
+        if show_shortcut {
+            let sc = opt.shortcut.unwrap_or("");
+            let sc_w = sc.width();
+            let pad = menu_w.saturating_sub(used + sc_w + TRAIL_COLS);
+            if pad > 0 {
+                spans.push(Span::styled(" ".repeat(pad), fill));
+                used += pad;
+            }
+            if !sc.is_empty() {
+                spans.push(Span::styled(sc.to_string(), shortcut_style));
+                used += sc_w;
+            }
+        }
+
+        let tail = menu_w.saturating_sub(used);
+        if tail > 0 {
+            spans.push(Span::styled(" ".repeat(tail), fill));
+        }
+
+        let row_rect = Rect::new(menu_x, y, menu_w as u16, 1);
+        frame.render_widget(&mut Paragraph::new(Line::from(spans)).style(fill), row_rect);
+        rects.push((idx, row_rect));
+        y = y.saturating_add(1);
+    }
+
+    rects
+}
+
+fn fit_text_cols(text: &str, budget: usize, ellipsis: &str) -> String {
+    if text.width() <= budget {
+        return text.to_string();
+    }
+    let ell_w = ellipsis.width();
+    if budget <= ell_w {
+        return ellipsis.chars().take(budget).collect();
+    }
+    let limit = budget - ell_w;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let w = ch.width().unwrap_or(0);
+        if used + w > limit {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    let trimmed = out.trim_end();
+    format!("{trimmed}{ellipsis}")
+}
+
 #[cfg(test)]
 mod tests;

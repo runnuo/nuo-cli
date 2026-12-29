@@ -20,19 +20,78 @@ pub(crate) fn explain_refused_dialog(app: &mut App, id: crate::shell::surfaces::
     }
 }
 
-/// Toggle the contextual `F1` card: the one action behind the chord, the
-/// palette row, and the client bar help action.
-pub(crate) fn toggle_help_card(app: &mut App) {
-    use crate::shell::surfaces::DialogKind;
-    if app.active_dialog() == Some(DialogKind::Help) {
-        app.dismiss_surface();
-    } else {
-        // `open_dialog` reports a first open, not success: ask the router.
-        app.open_dialog(DialogKind::Help);
-        if app.active_dialog() != Some(DialogKind::Help) {
-            explain_refused_dialog(app, DialogKind::Help);
-        }
+/// Open or focus the Vim-style hyperlinked Help manual tab.
+pub(crate) fn open_help_tab(app: &mut App) {
+    if app.open_help_reference() {
+        return;
     }
+    show_local_toast(
+        app,
+        "Finish or dismiss the pending prompt before opening Help.",
+        false,
+        std::time::Duration::from_millis(2800),
+    );
+}
+
+/// Toggle the Help manual tab from `F1` / `Alt-h` / bottom client bar:
+/// opens or focuses the Help tab; when already standing in Help, closes it to
+/// return to the previous tab.
+pub(crate) fn toggle_help_tab(app: &mut App, runtime: &UiRuntime, viewed_session_id: &str) {
+    if app.current_scene() == crate::shell::surfaces::SceneKind::Help
+        && app.active_dialog().is_none()
+    {
+        let _ = super::tabs::handle_close_tab(app, runtime, viewed_session_id);
+        return;
+    }
+    open_help_tab(app);
+}
+
+/// Fetch saved threads over the session-free control plane when the client has
+/// no subscribed thread yet (e.g. opened `Threads` from a fresh Blank Tab).
+fn refresh_threads_via_control_plane(app: &App, runtime: &UiRuntime) {
+    let tx = app.link.tx.clone();
+    let mutations = runtime.mutations.clone();
+    let dirty = (runtime.dirty.clone(), runtime.dirty_notify.clone());
+    let workspace = app.session.project_scope.clone();
+    let active_id = app.session.current_session_id.clone();
+    tokio::spawn(async move {
+        let filter = nuo_protocol::ThreadFilter {
+            role: None,
+            workspace,
+        };
+        let outcome = crate::shell::client::send_control_over_link(
+            &tx,
+            crate::shell::client::ControlRequest::ListThreads { filter },
+        )
+        .await;
+        if let Ok(reply) = outcome
+            && let Some(payload) = reply.payload
+            && let Ok(rows) = serde_json::from_str::<Vec<nuo_protocol::MonitoredThread>>(&payload)
+        {
+            let overviews: Vec<nuo_protocol::ThreadOverview> = rows
+                .into_iter()
+                .map(|row| nuo_protocol::ThreadOverview {
+                    active: !active_id.is_empty() && row.id == active_id,
+                    id: row.id,
+                    title: row.title,
+                    overview: row.overview,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    message_count: row.message_count,
+                    parent_id: row.parent_id,
+                    origin: row.origin,
+                    digest: row.digest,
+                })
+                .collect();
+            mutations
+                .send(crate::shell::event_loop::AppMutation::SessionsOverview(
+                    overviews,
+                ))
+                .await;
+            dirty.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            dirty.1.notify_one();
+        }
+    });
 }
 
 pub(crate) fn enter_panel(
@@ -133,13 +192,21 @@ pub(crate) fn enter_panel(
             provider: None,
             force_refresh: false,
         }),
-        DialogKind::Threads => Some(AgentRequest::QueryThreadsOverview),
+        DialogKind::Threads => {
+            if app.has_session() {
+                Some(AgentRequest::QueryThreadsOverview)
+            } else {
+                refresh_threads_via_control_plane(app, runtime);
+                None
+            }
+        }
         // A thread dialog fetches its projection through the one path a
         // restored dialog also takes ( `[INV-SURFACE-12]`).
         _ => app.thread_dialog_refresh(id, viewed_session_id),
     };
     if let Some(request) = request
         && !app.send_intent(request)
+        && (app.has_session() || app.link.link_down)
     {
         show_local_toast(
             app,
@@ -170,10 +237,17 @@ pub(crate) fn enter_scene(
     }
     match scene {
         SceneKind::Dashboard => {
-            app.open_tab(crate::shell::surfaces::ClientTab::dashboard());
+            app.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::dashboard());
         }
         SceneKind::Settings => {
-            app.open_tab(crate::shell::surfaces::ClientTab::settings());
+            app.refresh_theme_files();
+            app.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::settings());
+        }
+        SceneKind::Help => {
+            app.open_or_replace_blank_tab(crate::shell::surfaces::ClientTab::help());
+        }
+        SceneKind::Blank => {
+            app.open_blank_tab();
         }
         _ => {
             app.switch_scene(scene);
@@ -181,15 +255,10 @@ pub(crate) fn enter_scene(
     }
     app.threads.selection = SelectionState::None;
     // Thread focus plane is owned by `ThreadInstance` and must survive
-    // leaving to Dashboard/Settings and returning to Thread without clobbering.
-    //
-    // The empty desk is excluded on purpose: it has no composer for the plane to
-    // describe, so parking the thread focus "in the composer" there would state a
-    // fact about a surface that does not exist — and carry it into whichever
-    // thread is opened next ( `[INV-HOME-03]`).
+    // leaving to Dashboard/Settings/Blank and returning to Thread without clobbering.
     if !matches!(
         scene,
-        SceneKind::Thread | SceneKind::Dashboard | SceneKind::Settings | SceneKind::Home
+        SceneKind::Thread | SceneKind::Dashboard | SceneKind::Settings | SceneKind::Blank
     ) {
         app.threads.focus.enter_composer();
     }
@@ -218,7 +287,7 @@ pub(crate) fn enter_scene(
             app.surfaces.config_scroll = 0;
             app.surfaces.config_detail_scroll = 0;
             app.surfaces.config_dropdown = None;
-            Some(AgentRequest::QueryPluginConfig)
+            app.has_session().then_some(AgentRequest::QueryPluginConfig)
         }
         SceneKind::Dashboard => {
             app.surfaces.host_modal_follow = true;
@@ -228,20 +297,16 @@ pub(crate) fn enter_scene(
             app.surfaces.host_kill_confirm_id = None;
             None
         }
-        // The log scene reads state the transcript already holds; entering it
-        // asks the backend for nothing. The empty desk asks for nothing either:
-        // it is the absence of a subject, and everything it shows
-        // (`host_sessions`, readiness) already streams in unconditionally
-        //.
         SceneKind::CommandLog
         | SceneKind::Diff
         | SceneKind::Help
-        | SceneKind::Home
+        | SceneKind::Blank
         | SceneKind::Thread
         | SceneKind::Subagent => None,
     };
     if let Some(request) = request
         && !app.send_intent(request)
+        && (app.has_session() || app.link.link_down)
     {
         show_local_toast(
             app,

@@ -20,7 +20,7 @@ fastrand = "2"
 jiff = { version = "1.0", features = ["serde"] }
 sha2 = "0.10"
 tracing = "0.1"
-netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.4" }
+netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.2.1" }
 
 # TUI stack
 graticule = "0.0.2"
@@ -37,9 +37,9 @@ tempfile = "3"
 # Client workspace crates (zero nuo-server / nuo-agent / nuo-persistence / nuo-tool-sdk dependencies)
 nuo-view = { version = "0.0.2", path = "crates/nuo-view" }
 nuo-ui-primitives = { version = "0.0.2", path = "crates/nuo-ui-primitives" }
-nuo-host = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.2" }
-nuo-protocol = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.2" }
-nuo-ui-view = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.2" }
+nuo-host = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.3" }
+nuo-protocol = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.3" }
+nuo-ui-view = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.3" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -123,7 +123,7 @@ required-features = ["interactive"]
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 nuo-protocol = { workspace = true, features = ["wire"] }
-nuo-host = { workspace = true, features = ["websocket", "update"] }
+nuo-host = { workspace = true, features = ["websocket", "update", "marketplace"] }
 nuo-ui-primitives = { workspace = true, optional = true }
 nuo-view = { workspace = true, optional = true }
 graticule = { workspace = true, optional = true }

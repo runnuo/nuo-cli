@@ -162,41 +162,7 @@ fn dialogs_autonomously_handle_scroll_actions_and_sub_views() {
         10
     );
 
-    // 6. HelpDialog: pure-scroll dialog, ScrollDown increments and ScrollUp decrements.
-    // The card lives in the scene layer, so it opens over the scene, not
-    // beneath the Connections list.
-    app.surfaces.surfaces.dismiss_all_overlays();
-    app.open_dialog(crate::shell::surfaces::DialogKind::Help);
-    app.surfaces
-        .surfaces
-        .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-        .scroll = 3;
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(&crate::shell::input::InputAction::ScrollDown, &mut app, "");
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-    assert_eq!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll,
-        4
-    );
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(&crate::shell::input::InputAction::ScrollUp, &mut app, "");
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-    assert_eq!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll,
-        3
-    );
-
-    // 7. Under [INV-SURFACE-06], modal_scroll_field returns None for dialogs
+    // 6. Under [INV-SURFACE-06], modal_scroll_field returns None for dialogs
     // (since they do not leak pointers), but continues to serve scenes/sheets.
     assert!(
         app.modal_scroll_field().is_none(),
@@ -210,125 +176,43 @@ fn dialogs_autonomously_handle_scroll_actions_and_sub_views() {
     *s = 7;
     assert_eq!(app.surfaces.config_scroll, 7);
 
-    app.reset_to_thread();
+    app.close_scene();
     assert!(app.modal_scroll_field().is_none());
 }
 
-#[test]
-fn help_dialog_scroll_and_footer_click_lifecycle() {
+#[tokio::test]
+async fn help_tab_vim_scroll_and_search_lifecycle() {
+    use crate::shell::event_loop::actions::dispatch_action_for_test;
+    use crate::shell::input::InputAction;
+
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    app.open_dialog(crate::shell::surfaces::DialogKind::Help);
+    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+    assert!(app.open_help_reference());
+    assert_eq!(app.current_scene(), crate::shell::surfaces::SceneKind::Help);
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
 
-    // Initial scroll is 0
-    assert_eq!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll,
-        0
-    );
+    // Line and page scrolling
+    dispatch_action_for_test(&mut app, &runtime, InputAction::ScrollDown, "").await;
+    assert_eq!(app.surfaces.help_reference.scroll, 1);
+    dispatch_action_for_test(&mut app, &runtime, InputAction::ScrollUp, "").await;
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
+    dispatch_action_for_test(&mut app, &runtime, InputAction::ScrollPageDown, "").await;
+    assert!(app.surfaces.help_reference.scroll > 0);
+    dispatch_action_for_test(&mut app, &runtime, InputAction::ScrollTop, "").await;
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
 
-    // ModalDown (arrow down) scrolls down
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(&crate::shell::input::InputAction::ModalDown, &mut app, "");
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-    assert_eq!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll,
-        1
-    );
-
-    // ModalUp (arrow up) scrolls up
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(&crate::shell::input::InputAction::ModalUp, &mut app, "");
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-    assert_eq!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll,
-        0
-    );
-
-    // Page scrolling
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(
-            &crate::shell::input::InputAction::ScrollPageDown,
-            &mut app,
-            "",
-        );
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
+    // Live `/` search finds matches and jumps to them
+    dispatch_action_for_test(&mut app, &runtime, InputAction::HelpSearchOpen, "").await;
+    assert!(app.surfaces.help_reference.searching);
+    for ch in "rooms".chars() {
+        dispatch_action_for_test(&mut app, &runtime, InputAction::HelpSearchChar(ch), "").await;
     }
     assert!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll
-            > 0
+        !app.surfaces.help_reference.search_matches.is_empty(),
+        "searching for 'rooms' must locate matches in the manual"
     );
-
-    // ScrollTop
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(&crate::shell::input::InputAction::ScrollTop, &mut app, "");
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-    assert_eq!(
-        app.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-            .scroll,
-        0
-    );
-
-    // Mount Help overlay on UI and test footer dismissal click
-    let modal_rect = graticule::layout::Rect::new(10, 5, 60, 20);
-    app.viewport.ui.begin(graticule::Rect::new(0, 0, 80, 24));
-    app.viewport.ui.mount(
-        crate::shell::ui::UiKey::Overlay(crate::shell::surfaces::OverlaySurface::Dialog(
-            crate::shell::surfaces::DialogKind::Help,
-        )),
-        modal_rect,
-    );
-    app.viewport.ui.commit();
-    let footer_y = modal_rect.y + modal_rect.height - 1;
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(
-            &crate::shell::input::InputAction::SelectionStart {
-                x: modal_rect.x + 5,
-                y: footer_y,
-            },
-            &mut app,
-            "",
-        );
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Dismiss);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-
-    // Clicking inside the Help body is inert (pure read-only reference card).
-    if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-        let outcome = ent.handle_input(
-            &crate::shell::input::InputAction::SelectionStart {
-                x: modal_rect.x + 5,
-                y: 9,
-            },
-            &mut app,
-            "",
-        );
-        assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-        app.surfaces.surfaces.put_active_view(ent);
-    }
-
-    // `→` opens the sovereign reference tab, which is a scene transition, not
-    // an in-dialog view flag. Dialog-internal input therefore has no
-    // `HelpSetAll` verb left to test here.
+    dispatch_action_for_test(&mut app, &runtime, InputAction::HelpSearchNext, "").await;
+    assert!(app.surfaces.help_reference.scroll > 0);
 }
 
 /// [INV-SURFACE-07]: DialogView entities autonomously handle spatial

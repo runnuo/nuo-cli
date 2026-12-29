@@ -92,7 +92,7 @@ fn node_category(root: &UiNode) -> Option<&'static str> {
         UiNode::List { .. } => Some("list"),
         UiNode::Tree { .. } => Some("tree"),
         UiNode::Table { .. } => Some("table"),
-        UiNode::Image { .. } => Some("image"),
+        UiNode::Image { .. } | UiNode::Canvas { .. } => Some("image"),
         UiNode::Markdown { .. } => Some("markdown"),
         UiNode::Stack { children, .. } | UiNode::Section { children, .. } => {
             let has_markdown = children

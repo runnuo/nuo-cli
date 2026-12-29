@@ -1435,6 +1435,7 @@ fn oauth_mouse_selection_during_verification_does_not_break_typing_in_name_edito
             focus: app.threads.focus.plane(),
             scene_blocked: false,
             transcript_searching: false,
+            help_searching: false,
         },
         &crate::shell::modal_keys::ModalKeys {
             custom_provider_field: Some(app.provider_editor.custom_field),
@@ -1771,24 +1772,20 @@ async fn active_connection_detail_refresh_queries_its_own_target() {
     }
 }
 
-/// `F1` while an app sheet is up cannot open the card beneath it; it says so
+/// `F1` while an app sheet is up cannot open Help beneath it; it says so
 /// instead of doing nothing ( `[INV-SURFACE-17]`).
 #[tokio::test]
-async fn the_help_card_refused_beneath_an_app_sheet_says_why() {
+async fn the_help_tab_refused_beneath_an_app_sheet_says_why() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.surfaces
         .surfaces
         .present_sheet(crate::shell::surfaces::SheetKind::ModelEditor);
-    crate::shell::event_loop::actions::navigation::toggle_help_card(&mut app);
-    assert!(
-        !app.surfaces
-            .surfaces
-            .contains_dialog(crate::shell::surfaces::DialogKind::Help)
-    );
+    crate::shell::event_loop::actions::navigation::open_help_tab(&mut app);
+    assert_ne!(app.current_scene(), crate::shell::surfaces::SceneKind::Help);
     assert!(
         app.surfaces
             .copy_toast_message
-            .contains("Close the open dialog")
+            .contains("Finish or dismiss the pending prompt")
     );
 }
 

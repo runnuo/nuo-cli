@@ -543,6 +543,8 @@ fn apply_harness_snapshot(
         inst.current_agent_name = Some(name);
     }
     inst.current_room = snapshot.room;
+    let has_workspace = snapshot.workspace.is_some();
+    let role_or_workspace_reported = has_workspace || inst.current_role.is_some();
     if let Some(ws) = snapshot.workspace {
         inst.current_workspace = nuo_view::chrome::tilde_home(std::path::Path::new(&ws));
     } else if inst.current_role.is_some() {
@@ -550,6 +552,20 @@ fn apply_harness_snapshot(
     }
     inst.workspace_security = snapshot.workspace_security;
     let review_changed = crate::shell::trust_review::reconcile::reconcile(inst);
+    let recorded_mode =
+        role_or_workspace_reported.then(|| crate::shell::last_conversation::LastConversationMode {
+            role: inst.current_role.clone(),
+            agent_name: inst.current_agent_name.clone(),
+            room: inst.current_room.clone(),
+            unattended: inst.unattended,
+            confined: inst.confined,
+            needs_workspace: !inst.current_workspace.is_empty(),
+        });
+    if let Some(mode) = recorded_mode
+        && is_fg
+    {
+        app.session.last_conversation.record(mode);
+    }
     // A review that appeared or retired on a background tab still changes what
     // its TabBar pill must say, so the frame is dirty either way.
     is_fg || review_changed
@@ -579,6 +595,9 @@ fn apply_session_phase(
         let outcome_changed =
             app.session.unseen_outcomes.get(&resolved_id).copied() != prev_outcome;
         if ready && let Some(tid) = thread_id {
+            if let Some(room_cmd) = app.session.pending_room_commands.remove(tid) {
+                let _ = app.send_intent_to(tid, nuo_protocol::AgentRequest::SlashCommand(room_cmd));
+            }
             let _ = app.send_intent_to(
                 tid,
                 nuo_protocol::AgentRequest::QueueSnapshot {
@@ -605,6 +624,13 @@ fn apply_session_phase(
     }
     if ready {
         app.session.switching_session = None;
+        let current_tid = app.session.current_session_id.clone();
+        if let Some(room_cmd) = app.session.pending_room_commands.remove(&current_tid) {
+            let _ = app.send_intent_to(
+                &current_tid,
+                nuo_protocol::AgentRequest::SlashCommand(room_cmd),
+            );
+        }
         let queued: Vec<_> = std::mem::take(&mut app.composer.pending_prompts);
         for request in queued {
             let _ = app.send_intent(request);

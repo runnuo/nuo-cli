@@ -13,28 +13,37 @@ pub enum OauthCopyTarget {
 pub enum InputAction {
     /// Nothing to do.
     None,
-    /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h).
+    /// Open or focus the Vim-style hyperlinked Help manual tab (F1 / Alt-h).
     OpenHelp,
-    /// Open or focus the sovereign Help reference tab.
-    OpenHelpReference,
-    /// Enter the reference tab's filter line.
-    HelpFilterOpen,
-    /// Toggle the selected row's detail, or leave the filter line.
-    HelpToggleDetail,
-    /// Move the reference selection.
-    HelpSelectPrev,
-    HelpSelectNext,
-    HelpSelectPagePrev,
-    HelpSelectPageNext,
-    HelpSelectFirst,
-    HelpSelectLast,
-    /// Append one character to the reference filter.
-    HelpFilterChar(char),
-    /// Delete the last character of the reference filter.
-    HelpFilterBackspace,
-    /// Cycle the reference tab's facet.
-    HelpFacetNext,
-    /// Close the reference tab and return via tab MRU.
+    /// Open a fresh browser-style Blank Tab (`Alt-t` / `+`).
+    OpenBlankTab,
+    /// Move selection up / down on the Blank Tab options menu.
+    BlankSelectPrev,
+    BlankSelectNext,
+    /// Activate the highlighted Blank Tab launch option (`Enter` / `Space`).
+    BlankActivate,
+    /// Directly activate Blank Tab option `0..4` (`1`..`4` / mouse click).
+    BlankActivateIndex(usize),
+    /// Focus the next / previous `|link|` hyperlink in the Help manual (`Tab` / `Shift-Tab`).
+    HelpLinkNext,
+    HelpLinkPrev,
+    /// Follow the focused `|link|` to its `*tag*` anchor (`Enter` / `Ctrl-]`),
+    /// or confirm an active `/` search query.
+    HelpFollowLink,
+    /// Pop the Help manual's Vim jump-back stack (`Ctrl-o` / `Ctrl-t` / `Backspace`).
+    HelpJumpBack,
+    /// Step forward in the Help manual's jump history (`]` / `Alt-]`).
+    HelpJumpForward,
+    /// Open live `/` search in the Help manual.
+    HelpSearchOpen,
+    /// Append one character to the Help search query.
+    HelpSearchChar(char),
+    /// Delete the last character of the Help search query (or jump back when not searching).
+    HelpSearchBackspace,
+    /// Jump to the next / previous `/` search match in the Help manual (`n` / `N`).
+    HelpSearchNext,
+    HelpSearchPrev,
+    /// Clear active Help search or close the Help tab (`Esc` / `q`).
     CloseHelpScene,
     /// Jump to tab by 0-based ordinal index (Alt+1..9 [INV-KEY-01]).
     SelectTab(usize),

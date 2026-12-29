@@ -159,5 +159,5 @@ in the owning workflow.
 - `crates/nuo-view` — pure, zero-IO agent presentation projections
   (`f(Props, State, Theme) -> Frame`).
 - `src/` — `nuo` binary, CLI parser, headless runner, and interactive TUI shell.
-- `../nuo-lib/crates/nuo-protocol` and `nuo-host` supply Wire contracts and host
+- `nuo-protocol` and `nuo-host` from `nuo-lib` supply Wire contracts and host
   capabilities. The terminal connection lives in `src/transport`.

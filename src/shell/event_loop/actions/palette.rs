@@ -71,10 +71,7 @@ fn handle_tab_command(
             ActionFlow::Exit
         }
         CommandId::CloseTab => handle_close_tab(app, runtime, viewed_session_id),
-        CommandId::NewThread => {
-            super::tabs::start_fresh_thread_bare(app);
-            ActionFlow::Handled
-        }
+        CommandId::NewThread => super::tabs::handle_open_blank_tab(app, runtime),
         _ => unreachable!("handle_tab_command is only called for tab commands"),
     }
 }
@@ -361,21 +358,7 @@ pub(crate) async fn execute_command_by_id(
                 std::time::Duration::from_millis(1000),
             );
         }
-        // The palette is another entrance to the card the `F1` chord opens, so
-        // selecting the row must do what the chord does instead of falling into
-        // the no-op arm.
-        CommandId::OpenHelp => super::navigation::toggle_help_card(app),
-        CommandId::OpenHelpReference => {
-            if app.open_help_reference() {
-                return ActionFlow::Handled;
-            }
-            show_local_toast(
-                app,
-                "Finish or dismiss the pending prompt before opening the reference.",
-                true,
-                std::time::Duration::from_millis(2800),
-            );
-        }
+        CommandId::OpenHelp => super::navigation::open_help_tab(app),
         _ => {}
     }
     ActionFlow::Handled

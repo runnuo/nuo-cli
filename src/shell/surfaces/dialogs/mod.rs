@@ -207,7 +207,6 @@ pub fn modal_spec_for(kind: DialogKind) -> ModalSpec {
             ContentModalSpec::PERMISSIONS.modal_spec()
         }
         DialogKind::Skills => ContentModalSpec::SKILLS.modal_spec(),
-        DialogKind::Help => ContentModalSpec::HELP.modal_spec(),
         // The history panel is a composer-anchored dropdown and the switcher
         // is a command palette: neither uses a centered modal footprint.
         DialogKind::HistorySearch

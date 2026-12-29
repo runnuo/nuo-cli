@@ -34,7 +34,11 @@ pub enum Mode {
     /// `nuo update …` — the self-updating client.
     Update(UpdateAction),
     Extension(Vec<String>),
+    Package(crate::commands::package::Command, bool),
     Action(Vec<String>, bool),
+    Data(Vec<String>),
+    Voice(nuo::transport::voice::Options),
+    Computer(nuo::transport::computer::Options),
     /// `nuo init [dir]` — scaffold project instructions and `.nuo/skills/`.
     ///
     /// A workspace mutation, so it lives here rather than in the composer's slash
@@ -278,6 +282,26 @@ const COMMANDS: &[Spec] = &[
         about: "list or invoke actions on configured server plugins",
     },
     Spec {
+        name: "data",
+        names: &["data"],
+        about: "manage knowledge, memory, artifacts and media jobs over owner IPC",
+    },
+    Spec {
+        name: "voice",
+        names: &["voice"],
+        about: "stream raw mono PCM to a voice provider over owner IPC",
+    },
+    Spec {
+        name: "computer",
+        names: &["computer"],
+        about: "review provider actions on an isolated character form",
+    },
+    Spec {
+        name: "package",
+        names: &["package"],
+        about: "browse signed packages and review local skill or bundle installations",
+    },
+    Spec {
         name: "extension",
         names: &["extension"],
         about: "manage local CLI display extensions",
@@ -390,6 +414,101 @@ fn parse_table_flags(args: &[String], diagnostic: bool) -> Result<TableFlags, Fl
         }
     }
     Ok(flags)
+}
+
+fn parse_computer(args: &[String]) -> Result<Mode, String> {
+    let Some((provider, flags)) = args.split_first() else {
+        return Err("computer requires a provider".into());
+    };
+    let mut consent = false;
+    let mut surface = None;
+    let mut observe = Vec::new();
+    let mut operate = Vec::new();
+    let mut iter = flags.iter();
+    while let Some(arg) = iter.next() {
+        let (name, inline) = split_flag(arg);
+        if name == "--consent" && inline.is_none() && !consent {
+            consent = true;
+            continue;
+        }
+        if !matches!(name, "--surface" | "--observe" | "--operate") {
+            return Err("unknown or repeated computer option".into());
+        }
+        let value = flag_value(name, inline, &mut iter)?;
+        if value.is_empty() || value.starts_with('-') {
+            return Err(format!("computer requires a value for {name}"));
+        }
+        match name {
+            "--surface" if surface.is_none() => surface = Some(PathBuf::from(value)),
+            "--observe" => observe.push(value),
+            "--operate" => operate.push(value),
+            _ => return Err("computer requires a single surface".into()),
+        }
+    }
+    let options = nuo::transport::computer::Options {
+        provider: provider.clone(),
+        consent,
+        surface: surface.ok_or("computer requires --surface FILE")?,
+        observe,
+        operate,
+    };
+    options.validate()?;
+    Ok(Mode::Computer(options))
+}
+
+fn parse_voice(args: &[String]) -> Result<Mode, String> {
+    use nuo_protocol::voice::Format;
+
+    let Some((provider, flags)) = args.split_first() else {
+        return Err("voice requires a provider".into());
+    };
+    let mut consent = false;
+    let mut rate = None;
+    let mut input = None;
+    let mut output = None;
+    let mut interrupt_after = None;
+    let mut iter = flags.iter();
+    while let Some(arg) = iter.next() {
+        let (name, inline) = split_flag(arg);
+        let target = match name {
+            "--consent" if inline.is_none() && !consent => {
+                consent = true;
+                continue;
+            }
+            "--rate" => &mut rate,
+            "--input" => &mut input,
+            "--output" => &mut output,
+            "--interrupt-after" => &mut interrupt_after,
+            _ => return Err(format!("unexpected voice option '{name}'")),
+        };
+        let value = flag_value(name, inline, &mut iter)?;
+        if value.is_empty()
+            || (value.starts_with('-') && value != "-")
+            || target.replace(value).is_some()
+        {
+            return Err(format!("voice requires one value for {name}"));
+        }
+    }
+    let options = nuo::transport::voice::Options {
+        provider: provider.clone(),
+        consent,
+        format: match rate.as_deref().unwrap_or("16000") {
+            "16000" => Format::Pcm16Khz,
+            "24000" => Format::Pcm24Khz,
+            _ => return Err("voice --rate must be 16000 or 24000".into()),
+        },
+        input: input.unwrap_or_else(|| "-".into()).into(),
+        output: output.unwrap_or_else(|| "-".into()).into(),
+        interrupt_after: interrupt_after
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| "voice --interrupt-after needs a positive frame count")
+            })
+            .transpose()?,
+    };
+    options.validate()?;
+    Ok(Mode::Voice(options))
 }
 
 fn parse_status(args: &[String], mut json: bool) -> Result<Mode, String> {
@@ -724,6 +843,19 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
             }
         }
         "action" => Mode::Action(extra, json),
+        "data" => Mode::Data(extra),
+        "voice" if json || project.is_some() => {
+            return Err("voice does not accept --json or --project".into());
+        }
+        "voice" => parse_voice(&extra)?,
+        "computer" if json || project.is_some() => {
+            return Err("computer does not accept --json or --project".into());
+        }
+        "computer" => parse_computer(&extra)?,
+        "package" => Mode::Package(
+            crate::commands::package::parse(&extra, project.as_deref())?,
+            json,
+        ),
         "extension" => Mode::Extension(extra),
         "update" => {
             let mut check = false;
@@ -836,6 +968,37 @@ fn levenshtein(a: &str, b: &str) -> usize {
 /// completion share them.
 fn command_flags(cmd: &str) -> &'static [(&'static str, &'static str)] {
     match cmd {
+        "computer" => &[
+            (
+                "--consent",
+                "allow observation by this provider for this session",
+            ),
+            ("--surface <FILE>", "local JSON form, up to 16 KiB"),
+            (
+                "--observe <ID>",
+                "share a control with the provider (repeatable)",
+            ),
+            (
+                "--operate <ID>",
+                "allow proposed changes to a shared control (repeatable)",
+            ),
+        ],
+        "voice" => &[
+            (
+                "--consent",
+                "allow sending this input to the chosen provider for this call",
+            ),
+            ("--rate <Hz>", "16000 (default) or 24000"),
+            (
+                "--input <file|->",
+                "raw 20 ms signed 16-bit LE mono frames (default stdin)",
+            ),
+            ("--output <file|->", "new raw PCM file (default stdout)"),
+            (
+                "--interrupt-after <frames>",
+                "stop after writing this many reply frames",
+            ),
+        ],
         "status" => &[
             (
                 "--check",
@@ -933,7 +1096,13 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
             let spec = resolve(topic, COMMANDS)?;
             out.push_str(&format!("nuo {} — {}\n\n", spec.name, spec.about));
             out.push_str(&format!("Usage: nuo {}", spec.name));
-            if let Some(subs) = subs_of(spec.name) {
+            if spec.name == "voice" {
+                out.push_str(" PROVIDER --consent [OPTIONS]\n");
+            } else if spec.name == "computer" {
+                out.push_str(
+                    " PROVIDER --consent --surface FILE --observe ID [--operate ID ...]\n",
+                );
+            } else if let Some(subs) = subs_of(spec.name) {
                 out.push_str(" [COMMAND]\n\nCommands:\n");
                 let width = subs.iter().map(|s| s.name.len()).max().unwrap_or(0);
                 for sub in subs {
@@ -957,8 +1126,26 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
             }
             if spec.name == "action" {
                 out.push_str(
-                    "  nuo action [--remote ADDR] list [--json]\n  nuo action --setup [DIGEST PLAN SESSION [--prompt TEXT] [--set KEY=VALUE]... [--apply REVIEW_ID]] [--json]\n  nuo action --manage PLAN [pause|edit|resume|archive] [--set KEY=VALUE]... [--apply REVIEW_ID] [--json]\n  nuo action --inspect PLAN [--json]\n  nuo action [--remote ADDR] PLAN ACTION [EVENT_ID] [--json]\n",
+                    "  nuo action [--remote ADDR] list [--json]\n  nuo action --setup [DIGEST PLAN SESSION [--prompt TEXT] [--set KEY=VALUE]... [--apply REVIEW_ID]] [--json]\n  nuo action --manage PLAN [pause|edit|resume|archive] [--set KEY=VALUE]... [--apply REVIEW_ID] [--json]\n  nuo action --manage PLAN answer --set wait=ID --set choice=LABEL [--apply REVIEW_ID] [--json]\n  nuo action --manage PLAN submit-form --set wait=ID --set field.KEY=VALUE... [--apply REVIEW_ID] [--json]\n  nuo action --manage PLAN cancel-wait --set wait=ID [--apply REVIEW_ID] [--json]\n  nuo action --inspect PLAN [--json]\n  nuo action [--remote ADDR] PLAN ACTION [EVENT_ID] [--json]\n",
                 );
+            }
+            if spec.name == "data" {
+                out.push_str(nuo_host::data::USAGE);
+                out.push('\n');
+            }
+            if spec.name == "voice" {
+                out.push_str(
+                    "\nUse regular files or Unix pipes. Ctrl+C cancels capture and playback.\n",
+                );
+            }
+            if spec.name == "computer" {
+                out.push_str(
+                    "\nUse approve TICKET to accept the displayed action, takeover for manual control,\n\
+                     or finish to return the final JSON. Ctrl+C or EOF disconnects. Local IPC only.\n",
+                );
+            }
+            if spec.name == "package" {
+                out.push_str(crate::commands::package::USAGE);
             }
             if spec.name == "extension" {
                 out.push_str(nuo_host::extensions::USAGE);
@@ -1150,6 +1337,118 @@ mod surface_tests {
                 .map(|token| token.to_string())
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn computer_command_requires_consent_and_explicit_scope() {
+        let base = ["computer", "studio-computer", "--surface", "form.json"];
+        for flags in [
+            vec!["--observe", "note"],
+            vec!["--consent"],
+            vec!["--consent=false", "--observe", "note"],
+            vec!["--consent", "--observe", "note", "--consent"],
+            vec!["--consent", "--observe", "note", "--surface", "other"],
+            vec!["--consent", "--observe", "note", "--observe", "note"],
+            vec!["--consent", "--observe", "note", "--operate", "hidden"],
+            vec!["--consent", "--observe", "note", "--remote", "example"],
+            vec!["--consent", "--observe", "note", "--auto-approve"],
+            vec!["--consent", "--observe", "note", "--json"],
+        ] {
+            assert!(parse(&[&base[..], &flags].concat()).is_err());
+        }
+        let mut args = base.to_vec();
+        args.extend(["--consent", "--observe", "note", "--observe=ready"]);
+        // Leading interactive options must never turn a form command into a prompt.
+        #[cfg(feature = "interactive")]
+        assert!(parse(&[&["--remote", ":9810"][..], &args].concat()).is_err());
+        let Mode::Computer(readonly) = parse(&args).unwrap().mode else {
+            panic!("expected computer command")
+        };
+        assert!(readonly.operate.is_empty());
+        args.extend(["--operate=ready", "--operate", "note"]);
+        let Mode::Computer(options) = parse(&args).unwrap().mode else {
+            panic!("expected computer command")
+        };
+        assert_eq!(options.observe, ["note", "ready"]);
+        assert_eq!(options.operate, ["ready", "note"]);
+        assert!(help_text(Some("computer")).unwrap().contains("takeover"));
+    }
+
+    #[test]
+    fn voice_command_requires_explicit_consent_and_a_supported_rate() {
+        for flags in [
+            vec!["voice", "studio-voice"],
+            vec!["voice", "studio-voice", "--consent=false"],
+            vec!["voice", "studio-voice", "--consent", "--rate", "8000"],
+            vec![
+                "voice",
+                "studio-voice",
+                "--consent",
+                "--interrupt-after",
+                "0",
+            ],
+            vec!["voice", "studio-voice", "--consent", "--remote", "host"],
+            vec!["voice", "studio-voice", "--consent", "--json"],
+            vec!["voice", "studio-voice", "--consent", "--consent"],
+        ] {
+            assert!(parse(&flags).is_err());
+        }
+        let Mode::Voice(options) = parse(&[
+            "voice",
+            "studio-voice",
+            "--consent",
+            "--input",
+            "-",
+            "--output",
+            "out.pcm",
+            "--rate=24000",
+            "--interrupt-after",
+            "3",
+        ])
+        .unwrap()
+        .mode
+        else {
+            panic!("expected voice")
+        };
+        assert_eq!(options.format.rate(), 24_000);
+        assert_eq!(options.interrupt_after.unwrap().get(), 3);
+        assert_eq!(options.output, PathBuf::from("out.pcm"));
+        assert!(
+            help_text(Some("voice"))
+                .unwrap()
+                .contains("PROVIDER --consent")
+        );
+    }
+
+    #[test]
+    fn data_command_preserves_stdin_and_literal_queries() {
+        for args in [
+            vec!["request", "-"],
+            vec!["search", "manual", "退款 校验"],
+            vec!["download", "id", "out"],
+            vec![
+                "media",
+                "submit",
+                "studio-media",
+                "image",
+                "id",
+                "海边 日出",
+            ],
+            vec!["media", "download", "id", "preview.png"],
+        ] {
+            let mut tokens = vec!["data"];
+            tokens.extend_from_slice(&args);
+            assert_eq!(
+                parse(&tokens).unwrap().mode,
+                Mode::Data(args.into_iter().map(String::from).collect())
+            );
+        }
+        assert!(help_text(Some("data")).unwrap().contains("data upload"));
+        assert!(
+            help_text(Some("data"))
+                .unwrap()
+                .contains("data media submit")
+        );
     }
 
     #[test]

@@ -89,7 +89,21 @@ pub(super) async fn handle_session_action(
                     ),
                 );
                 app.set_active_index(app.active_index().min(new_rows.len().saturating_sub(1)));
-                app.send_intent(AgentRequest::DeleteThread { id });
+                if app.has_session() {
+                    app.send_intent(AgentRequest::DeleteThread { id });
+                } else {
+                    let tx = app.link.tx.clone();
+                    tokio::spawn(async move {
+                        let _ = crate::shell::client::send_control_over_link(
+                            &tx,
+                            crate::shell::client::ControlRequest::PurgeThreads {
+                                filter: None,
+                                ids: vec![id],
+                            },
+                        )
+                        .await;
+                    });
+                }
             }
             Some(ActionFlow::Handled)
         }
@@ -267,8 +281,15 @@ fn switch_to_thread(app: &mut App, viewed_session_id: &str, id: &str, title: Opt
     app.session.switching_session = Some(crate::shell::session::short_session_id(id));
 
     let is_empty = app.is_current_thread_empty();
+    let is_blank = app
+        .surfaces
+        .surfaces
+        .active_tab()
+        .is_some_and(|t| t.is_blank());
     let tab = crate::shell::surfaces::ClientTab::thread(id, title);
-    if is_empty {
+    if is_blank {
+        app.open_or_replace_blank_tab(tab);
+    } else if is_empty {
         // The thread itself is being discarded, so its parked draft goes too: a
         // draft file under a deleted id can only ever be restored into a thread that no
         // longer exists.

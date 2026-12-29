@@ -136,7 +136,7 @@ const COMMANDS: &[Spec] = &[
 ];
 
 const CORE_COMMANDS: &[&str] = &[
-    "server", "session", "config", "auth", "mcp", "skill", "doctor",
+    "server", "session", "config", "auth", "mcp", "skill", "doctor", "computer",
 ];
 
 fn command_index() -> BTreeMap<&'static str, &'static str> {

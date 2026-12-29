@@ -18,18 +18,19 @@ pub enum SceneKind {
     CommandLog,
     /// Fullscreen diff viewer for session file changes.
     Diff,
-    /// The sovereign, read-only Help reference page. The contextual
-    /// `F1` card remains a `DialogKind::Help`; this scene is the complete
-    /// catalog the card's `→ full help` opens.
+    /// The sovereign, read-only Help manual tab with Vim-style hyperlinks.
+    /// Every Help entry point (`F1`, `Alt-h`, Blank Tab, client bar) opens or
+    /// focuses this tab directly.
     Help,
-    /// The empty desk: the client stands here when it holds no tab at all
+    /// A browser-style blank / new tab (`TabKind::Blank(_)`).
     ///
-    /// Not a workspace and not a tab: it has no thread, so it has no composer,
-    /// no transcript, and no caret. It exists so that "the client has no view"
-    /// is a state with a surface instead of an exit — and it is the client's
-    /// `Default`, because a router that owns no tab owns no workspace.
+    /// Shown on cold bare launch, when clicking `+` / `Alt-t`, and whenever
+    /// the last tab is closed so the client always holds at least one tab.
+    /// Presents the wordmark and interactive launch options (start with last
+    /// conversation mode, threads, settings, help); picking an option replaces
+    /// the blank tab in-place.
     #[default]
-    Home,
+    Blank,
 }
 
 impl SceneKind {
@@ -46,7 +47,7 @@ impl SceneKind {
         Self::CommandLog,
         Self::Diff,
         Self::Help,
-        Self::Home,
+        Self::Blank,
     ];
 
     /// Human label: palette section titles and context headers.
@@ -59,7 +60,7 @@ impl SceneKind {
             Self::CommandLog => "Command log",
             Self::Diff => "Diff viewer",
             Self::Help => "Help",
-            Self::Home => "Empty desk",
+            Self::Blank => "New Tab",
         }
     }
 
@@ -73,7 +74,7 @@ impl SceneKind {
             Self::CommandLog => "log",
             Self::Diff => "diff",
             Self::Help => "help",
-            Self::Home => "home",
+            Self::Blank => "new tab",
         }
     }
 
@@ -128,11 +129,10 @@ impl SceneKind {
     pub fn belongs_to_thread(self) -> bool {
         match self {
             Self::Thread | Self::Subagent | Self::CommandLog | Self::Diff => true,
-            // A workspace scene belongs to a workspace tab. `Help` is the newest member:
-            // the reference is a singleton peer of Dashboard and Settings, so a
-            // thread tab must never host it. `Home` is not a tab scene at all: the desk
-            // that stands on no tab cannot be pushed into one.
-            Self::Dashboard | Self::Settings | Self::Help | Self::Home => false,
+            // Workspace and launcher scenes live in their own tab containers
+            // (`Dashboard`, `Settings`, `Help`, `Blank`), never pushed onto a
+            // thread tab's drill-in stack.
+            Self::Dashboard | Self::Settings | Self::Help | Self::Blank => false,
         }
     }
 }
@@ -143,8 +143,11 @@ pub enum TabKind {
     Thread(String),
     Dashboard,
     Settings,
-    /// The singleton Help reference page.
+    /// The singleton Help manual tab.
     Help,
+    /// A browser-style blank / new tab identified by a monotonic client id so
+    /// multiple blank tabs can coexist cleanly.
+    Blank(u64),
 }
 
 /// One client-owned tab in the viewport strip ( `[INV-TAB-01]`).
@@ -191,12 +194,22 @@ impl ClientTab {
         }
     }
 
-    /// The sovereign Help reference tab.
+    /// The sovereign Help manual tab.
     pub fn help() -> Self {
         Self {
             kind: TabKind::Help,
             title: Some("Help".to_string()),
             history: vec![SceneKind::Help],
+            cursor: 0,
+        }
+    }
+
+    /// A browser-style blank / new tab container.
+    pub fn blank(id: u64) -> Self {
+        Self {
+            kind: TabKind::Blank(id),
+            title: Some("New Tab".to_string()),
+            history: vec![SceneKind::Blank],
             cursor: 0,
         }
     }
@@ -207,6 +220,7 @@ impl ClientTab {
             TabKind::Dashboard => "Dashboard",
             TabKind::Settings => "Settings",
             TabKind::Help => "Help",
+            TabKind::Blank(_) => "New Tab",
         }
     }
 
@@ -217,11 +231,23 @@ impl ClientTab {
             TabKind::Dashboard => Some("dashboard"),
             TabKind::Settings => Some("settings"),
             TabKind::Help => Some("help"),
+            TabKind::Blank(_) => Some("new tab"),
         }
     }
 
     pub fn is_thread(&self) -> bool {
         matches!(self.kind, TabKind::Thread(_))
+    }
+
+    pub fn is_blank(&self) -> bool {
+        matches!(self.kind, TabKind::Blank(_))
+    }
+
+    pub fn blank_id(&self) -> Option<u64> {
+        match self.kind {
+            TabKind::Blank(id) => Some(id),
+            _ => None,
+        }
     }
 
     pub fn thread_id(&self) -> Option<&str> {
@@ -240,6 +266,7 @@ impl ClientTab {
                 TabKind::Dashboard => SceneKind::Dashboard,
                 TabKind::Settings => SceneKind::Settings,
                 TabKind::Help => SceneKind::Help,
+                TabKind::Blank(_) => SceneKind::Blank,
             })
     }
 
@@ -258,6 +285,7 @@ impl ClientTab {
             TabKind::Dashboard => matches!(scene, SceneKind::Dashboard),
             TabKind::Settings => matches!(scene, SceneKind::Settings),
             TabKind::Help => matches!(scene, SceneKind::Help),
+            TabKind::Blank(_) => matches!(scene, SceneKind::Blank),
         }
     }
 

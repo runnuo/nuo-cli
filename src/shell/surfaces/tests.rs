@@ -11,7 +11,6 @@ fn scope_matrix_assigns_exactly_one_domain_per_dialog() {
     ] {
         assert_eq!(id.scope(), DialogScope::Scene(SceneKind::Thread), "{id:?}");
     }
-    assert_eq!(DialogKind::Help.scope(), DialogScope::CurrentScene);
     for id in [
         DialogKind::Palette,
         DialogKind::Threads,
@@ -63,10 +62,8 @@ fn retention_policies_follow_scope() {
         DialogKind::Palette.retention_policy(),
         RetentionPolicy::Ephemeral
     );
-    // Help is a always-fresh reference card: it re-opens on `Now` every time,
-    // never remembering an expanded `All` view or a stale scroll offset.
     assert_eq!(
-        DialogKind::Help.retention_policy(),
+        DialogKind::PortShare.retention_policy(),
         RetentionPolicy::Ephemeral
     );
     assert_eq!(
@@ -128,17 +125,14 @@ fn ephemeral_switcher_resets_on_pop() {
     assert!(router.dlg::<PaletteDialog>().query.is_empty());
 }
 
-/// Progressively disclosed Help must never reopen on the expanded view a user
-/// left behind: `F1` is the always-reachable safety net, so it opens on the
-/// contextual card every single time.
 #[test]
-fn help_reopens_on_the_contextual_now_card() {
+fn ephemeral_connection_detail_resets_on_pop() {
     let mut router = SurfaceRouter::new();
-    router.present_dialog(DialogKind::Help);
-    router.dlg_mut::<HelpDialog>().scroll = 6;
+    router.present_dialog(DialogKind::ConnectionDetail);
+    router.dlg_mut::<ConnectionDetailDialog>().scroll = 6;
     router.pop_overlay();
-    router.present_dialog(DialogKind::Help);
-    assert_eq!(router.dlg::<HelpDialog>().scroll, 0);
+    router.present_dialog(DialogKind::ConnectionDetail);
+    assert_eq!(router.dlg::<ConnectionDetailDialog>().scroll, 0);
 }
 
 #[test]
@@ -561,23 +555,14 @@ fn a_scene_dialog_ends_with_its_tab_instead_of_parking() {
     assert!(router.active_overlay().is_none(), "nothing comes back");
 }
 
-/// The F1 card is about whatever is in view, so any change of view ends it,
-/// including one between two tabs that show no thread.
+/// Scene-scoped dialogs end on a scene change.
 #[test]
-fn a_current_scene_dialog_ends_on_every_change_of_view() {
+fn a_scene_dialog_ends_on_scene_change() {
     let mut router = two_thread_router();
-    router.present_dialog(DialogKind::Help);
-    assert_eq!(router.active_dialog(), Some(DialogKind::Help));
+    router.present_dialog(DialogKind::Queue);
+    assert_eq!(router.active_dialog(), Some(DialogKind::Queue));
     router.switch_scene(SceneKind::Diff);
     assert!(router.active_overlay().is_none(), "a scene push ends it");
-
-    router.select_tab(2);
-    router.present_dialog(DialogKind::Help);
-    router.switch_scene(SceneKind::Settings);
-    assert!(
-        router.active_overlay().is_none(),
-        "Dashboard to Settings is a change of view with no thread on either side"
-    );
 }
 
 /// A dialog is never presented beneath a higher layer, where it would be
@@ -586,7 +571,7 @@ fn a_current_scene_dialog_ends_on_every_change_of_view() {
 fn a_lower_layer_dialog_never_opens_beneath_a_higher_one() {
     let mut router = two_thread_router();
     router.present_dialog(DialogKind::Models);
-    assert!(!router.presents_on_top(DialogKind::Help));
+    assert!(!router.presents_on_top(DialogKind::Queue));
     assert!(!router.presents_on_top(DialogKind::Tools));
     assert!(router.presents_on_top(DialogKind::Connections));
     router.pop_overlay();
@@ -713,15 +698,9 @@ fn a_taken_entity_returns_to_its_own_entry_after_the_tab_changed() {
 #[test]
 fn tab_history_steps_end_the_scene_being_left() {
     let mut router = two_thread_router();
-    router.switch_scene(SceneKind::Diff);
-    router.present_dialog(DialogKind::Help);
-    assert!(router.tab_history_back());
-    assert_eq!(router.active_scene(), SceneKind::Thread);
-    assert!(router.active_overlay().is_none(), "back ends the F1 card");
-
     router.present_dialog(DialogKind::Queue);
     router.present_dialog(DialogKind::Tools);
-    assert!(router.tab_history_forward());
+    router.switch_scene(SceneKind::Diff);
     assert_eq!(router.active_scene(), SceneKind::Diff);
     assert_eq!(
         router.active_dialog(),
@@ -732,6 +711,10 @@ fn tab_history_steps_end_the_scene_being_left() {
         !router.contains_dialog(DialogKind::Queue),
         "the chat-scene editor ends"
     );
+    assert!(router.tab_history_back());
+    assert_eq!(router.active_scene(), SceneKind::Thread);
+    assert!(router.tab_history_forward());
+    assert_eq!(router.active_scene(), SceneKind::Diff);
 }
 
 /// A thread whose identity changed under its tab takes its scene readings with
@@ -746,85 +729,61 @@ fn unwinding_a_thread_unwinds_its_scene_layer() {
 }
 
 // ---------------------------------------------------------------------------
-// The empty desk
+// Browser-style Blank Tab
 // ---------------------------------------------------------------------------
 
-/// `[INV-HOME-01]`: `Home` and the empty tab set are the same fact, in both
-/// directions. A router that owns no tab owns no workspace, and a router with a
-/// tab always stands in that tab's workspace.
 #[test]
-fn the_empty_desk_and_the_empty_tab_set_are_the_same_fact() {
+fn blank_tab_allocates_distinct_tabs_and_navigates_in_place() {
     let mut router = SurfaceRouter::new();
-    assert!(router.tabs().is_empty());
-    assert_eq!(
-        router.active_scene(),
-        SceneKind::Home,
-        "a router with no tab stands in the empty desk"
-    );
+    assert_eq!(router.active_scene(), SceneKind::Blank);
 
-    router.open_tab(ClientTab::thread("conv-1", Some("Refactor DB")));
-    assert_eq!(router.active_scene(), SceneKind::Thread);
+    let first = router.open_blank_tab();
+    assert_eq!(first, 0);
+    assert_eq!(router.tabs().len(), 1);
+    assert!(router.tabs()[0].is_blank());
+    assert_eq!(router.active_scene(), SceneKind::Blank);
 
-    let closed = router.close_tab(0);
-    assert!(closed.is_some());
-    assert!(router.tabs().is_empty());
-    assert_eq!(
-        router.active_scene(),
-        SceneKind::Home,
-        "closing the last tab returns to the desk, never to a tabless thread"
-    );
+    let second = router.open_blank_tab();
+    assert_eq!(second, 1);
+    assert_eq!(router.tabs().len(), 2);
+    assert_ne!(router.tabs()[0].blank_id(), router.tabs()[1].blank_id());
+
+    // Opening Settings from a Blank Tab replaces it in-place.
+    router.open_or_replace_blank_tab(ClientTab::settings());
+    assert_eq!(router.tabs().len(), 2);
+    assert_eq!(router.tabs()[1].kind, TabKind::Settings);
+    assert_eq!(router.active_scene(), SceneKind::Settings);
+
+    // Selecting the first Blank Tab and opening Settings again closes the
+    // Blank Tab and focuses the existing Settings tab.
+    router.select_tab(0);
+    assert_eq!(router.active_scene(), SceneKind::Blank);
+    router.open_or_replace_blank_tab(ClientTab::settings());
+    assert_eq!(router.tabs().len(), 1);
+    assert_eq!(router.tabs()[0].kind, TabKind::Settings);
 }
 
-/// `[INV-HOME-02]`: `Home` is not a destination a tab can navigate to, so
-/// entering it is refused while a tab is mounted — a `Home` behind a live tab
-/// would be a scene the user can neither see nor leave.
 #[test]
-fn the_desk_is_unreachable_while_a_tab_is_mounted() {
-    let mut router = SurfaceRouter::new();
-    router.open_tab(ClientTab::thread("conv-1", Some("Refactor DB")));
-    assert_eq!(router.active_scene(), SceneKind::Thread);
-
-    router.switch_scene(SceneKind::Home);
-    assert_eq!(
-        router.active_scene(),
-        SceneKind::Thread,
-        "a workspace tab always shows a workspace"
-    );
-
-    // And it is reachable exactly when the strip empties.
-    router.close_tab(0);
-    router.switch_scene(SceneKind::Home);
-    assert_eq!(router.active_scene(), SceneKind::Home);
-}
-
-/// A boot request for a scene that stands on a thread normalises to the desk:
-/// `with_scene` must not be a second way to build a tabless `Thread`.
-#[test]
-fn booting_a_thread_scene_without_a_thread_lands_on_the_desk() {
+fn booting_a_thread_scene_without_a_thread_lands_on_blank() {
     for scene in [
         SceneKind::Thread,
         SceneKind::Subagent,
         SceneKind::CommandLog,
         SceneKind::Diff,
-        SceneKind::Home,
     ] {
         let router = SurfaceRouter::with_scene(scene);
         assert!(
             router.tabs().is_empty(),
             "{scene:?} mounts no tab of its own"
         );
-        assert_eq!(
-            router.active_scene(),
-            SceneKind::Home,
-            "a tabless {scene:?} request is the empty desk"
-        );
+        assert_eq!(router.active_scene(), SceneKind::Blank);
     }
 
-    // The scenes that *do* own a tab still boot into themselves.
     for (scene, kind) in [
         (SceneKind::Dashboard, TabKind::Dashboard),
         (SceneKind::Settings, TabKind::Settings),
         (SceneKind::Help, TabKind::Help),
+        (SceneKind::Blank, TabKind::Blank(1)),
     ] {
         let router = SurfaceRouter::with_scene(scene);
         assert_eq!(router.active_scene(), scene);
@@ -833,13 +792,11 @@ fn booting_a_thread_scene_without_a_thread_lands_on_the_desk() {
     }
 }
 
-/// Resetting the view to "the thread home" needs a thread: on the desk it keeps
-/// the desk instead of promoting it into a `Thread` nobody asked for.
 #[test]
-fn resetting_to_the_thread_home_keeps_the_desk_when_there_is_no_thread() {
-    let mut router = SurfaceRouter::new();
+fn resetting_to_the_thread_home_keeps_blank_when_there_is_no_thread() {
+    let mut router = SurfaceRouter::with_scene(SceneKind::Blank);
     router.reset_to_thread();
-    assert_eq!(router.active_scene(), SceneKind::Home);
+    assert_eq!(router.active_scene(), SceneKind::Blank);
 
     router.open_tab(ClientTab::thread("conv-1", Some("Refactor DB")));
     router.switch_scene(SceneKind::Diff);
@@ -849,5 +806,5 @@ fn resetting_to_the_thread_home_keeps_the_desk_when_there_is_no_thread() {
         SceneKind::Thread,
         "with a thread tab the reset is a real thread home"
     );
-    assert_eq!(router.tabs()[0].breadcrumbs(), &[SceneKind::Thread]);
+    assert_eq!(router.tabs()[1].breadcrumbs(), &[SceneKind::Thread]);
 }

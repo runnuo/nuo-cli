@@ -1861,34 +1861,64 @@ fn draw_scene(
                 &app.surfaces.theme,
             );
             mount_tab_bar(app, ui, rects.tab_bar_rect, &rects.tab_bar);
+            for (link_idx, link_rect) in rects.link_rects {
+                ui.mount(UiKey::HelpLink(link_idx), link_rect);
+            }
             Some(rects.area)
         }
-        SceneKind::Home => {
-            // The empty desk. It shares the project stage with a
-            // fresh thread's first frame, but stands on a *workspace* subject:
-            // no composer verbs, and one line reporting the threads it is not
-            // showing — which is the job the tab strip used to do.
+        SceneKind::Blank => {
+            // The browser-style Blank Tab: wordmark, optional readiness/fleet
+            // status, and four interactive launch options.
             let activity = project_home_activity(app);
             let carousel_keys =
                 project_carousel_keys(&app.surfaces.key_overrides, &app.surfaces.surface_overrides);
-            let carousel_index = nuo_view::landing::HeroSubject::Desk(activity).page_for(
-                app.viewport.carousel_epoch.elapsed().as_millis(),
-                &carousel_keys,
-            );
             let context = app
                 .session
                 .project_scope
                 .as_deref()
                 .map(nuo_view::chrome::tilde_home);
             let guidance = project_landing_guidance(app);
+            let last_mode = app
+                .session
+                .last_conversation
+                .effective(&app.session.initial_init_options);
+            let last_mode_summary = last_mode.summary_label(app.session.project_scope.as_deref());
+            let threads_detail = if app.session.host_sessions.is_empty() {
+                "Browse or resume saved threads".to_string()
+            } else {
+                let total = app.session.host_sessions.len();
+                let word = if total == 1 { "thread" } else { "threads" };
+                format!("Browse or resume ({total} hosted {word})")
+            };
+            let shortcuts = crate::shell::overlays::home_scene::BlankShortcuts {
+                threads: app
+                    .surfaces
+                    .key_overrides
+                    .effective_binding(crate::shell::keymap::CommandId::OpenSessions)
+                    .map(|k| k.display().to_string()),
+                settings: app
+                    .surfaces
+                    .key_overrides
+                    .effective_binding(crate::shell::keymap::CommandId::NavigateSettings)
+                    .map(|k| k.display().to_string()),
+                help: app
+                    .surfaces
+                    .key_overrides
+                    .effective_binding(crate::shell::keymap::CommandId::OpenHelp)
+                    .map(|k| k.display().to_string()),
+            };
             let rects = crate::shell::overlays::home_scene::draw_home_scene(
                 f,
                 crate::shell::overlays::home_scene::HomeSceneProps {
                     logo: app.surfaces.logo.as_deref(),
                     guidance,
                     activity,
-                    carousel_index,
                     carousel_keys: &carousel_keys,
+                    last_mode_summary: &last_mode_summary,
+                    threads_detail: &threads_detail,
+                    shortcuts: &shortcuts,
+                    selected: app.surfaces.blank_selected,
+                    hovered: app.surfaces.blank_hover,
                     context: context.as_deref(),
                     lifecycle_status: server_lifecycle.as_deref(),
                     tab_bar: Some(render::TabBarProps {
@@ -1900,6 +1930,9 @@ fn draw_scene(
                 &app.surfaces.theme,
             );
             mount_tab_bar(app, ui, rects.tab_bar_rect, &rects.tab_bar);
+            for (opt_idx, opt_rect) in rects.option_rects {
+                ui.mount(UiKey::BlankOption(opt_idx), opt_rect);
+            }
             Some(rects.area)
         }
         SceneKind::Thread | SceneKind::Subagent => None,

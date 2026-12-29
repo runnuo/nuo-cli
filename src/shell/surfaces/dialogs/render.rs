@@ -465,22 +465,6 @@ pub(super) fn render_dialog(
                 ctx.theme,
             ))
         }
-        DialogKind::Help => {
-            let d = view
-                .as_any_mut()
-                .downcast_mut::<HelpDialog>()
-                .expect("kind");
-            // One projection, shared with the palette and the in-dialog key
-            // reference, so no two discovery surfaces can disagree about what
-            // the frame contains (`[INV-HELP-05]`).
-            let help_ctx = crate::shell::palette::PaletteContext::capture(app);
-            Some(crate::shell::overlays::draw_help_modal(
-                frame,
-                &help_ctx,
-                &mut d.scroll,
-                ctx.theme,
-            ))
-        }
         DialogKind::Notices => {
             let d = view
                 .as_any_mut()

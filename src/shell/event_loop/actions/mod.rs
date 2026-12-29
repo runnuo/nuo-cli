@@ -25,7 +25,7 @@ use super::sync::show_local_toast;
 pub(crate) mod commands;
 mod composer;
 pub(crate) mod config;
-mod help;
+pub(crate) mod help;
 mod host;
 mod modals;
 pub(crate) mod mouse;
@@ -121,7 +121,8 @@ pub(super) async fn dispatch_action<W: std::io::Write>(
         return palette::run_selected(app, terminal, ctx).await;
     }
     if app.current_scene() == SceneKind::Help
-        && (help::apply_help_scroll(app, &action) || help::handle_help_action(app, &action))
+        && (help::apply_help_scroll(app, &action)
+            || help::handle_help_action(app, &action, ctx.runtime, ctx.viewed_session_id))
     {
         return ActionFlow::Handled;
     }
@@ -261,20 +262,23 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::NextTab
         | input::InputAction::PrevTab
         | input::InputAction::CloseTab
+        | input::InputAction::OpenBlankTab
+        | input::InputAction::BlankSelectPrev
+        | input::InputAction::BlankSelectNext
+        | input::InputAction::BlankActivate
+        | input::InputAction::BlankActivateIndex(_)
         | input::InputAction::TabHistoryBack
         | input::InputAction::TabHistoryForward
-        | input::InputAction::OpenHelpReference
-        | input::InputAction::HelpFilterOpen
-        | input::InputAction::HelpToggleDetail
-        | input::InputAction::HelpSelectPrev
-        | input::InputAction::HelpSelectNext
-        | input::InputAction::HelpSelectPagePrev
-        | input::InputAction::HelpSelectPageNext
-        | input::InputAction::HelpSelectFirst
-        | input::InputAction::HelpSelectLast
-        | input::InputAction::HelpFilterChar(_)
-        | input::InputAction::HelpFilterBackspace
-        | input::InputAction::HelpFacetNext
+        | input::InputAction::HelpLinkNext
+        | input::InputAction::HelpLinkPrev
+        | input::InputAction::HelpFollowLink
+        | input::InputAction::HelpJumpBack
+        | input::InputAction::HelpJumpForward
+        | input::InputAction::HelpSearchOpen
+        | input::InputAction::HelpSearchChar(_)
+        | input::InputAction::HelpSearchBackspace
+        | input::InputAction::HelpSearchNext
+        | input::InputAction::HelpSearchPrev
         | input::InputAction::CloseHelpScene
         | input::InputAction::QueueClear
         | input::InputAction::RedrawScreen => ActionFamily::Terminal,
@@ -531,6 +535,22 @@ fn handle_terminal_tab_action<W: std::io::Write>(
             } else if !modals::quit_standalone_scene_at_startup(app) {
                 return handle_close_tab(app, runtime, viewed_session_id);
             }
+        }
+        input::InputAction::OpenBlankTab => {
+            return tabs::handle_open_blank_tab(app, runtime);
+        }
+        input::InputAction::BlankSelectPrev => {
+            tabs::move_blank_selection(app, false);
+        }
+        input::InputAction::BlankSelectNext => {
+            tabs::move_blank_selection(app, true);
+        }
+        input::InputAction::BlankActivate => {
+            let idx = app.surfaces.blank_selected;
+            return tabs::activate_blank_option(app, idx, runtime, viewed_session_id);
+        }
+        input::InputAction::BlankActivateIndex(idx) => {
+            return tabs::activate_blank_option(app, idx, runtime, viewed_session_id);
         }
         input::InputAction::TabHistoryBack => {
             app.tab_history_back();
@@ -852,7 +872,7 @@ fn handle_provider_config_action(
             {
                 app.send_intent(AgentRequest::ToggleMcpServer {
                     name: server.name.clone(),
-                    enabled: server.disabled,
+                    enabled: server.state == nuo_protocol::McpServerState::Disabled,
                 });
             }
         }
@@ -1299,19 +1319,8 @@ async fn handle_overlay_modal_action(
         input::InputAction::CloseModal => {
             modals::handle_close_modal(app, viewed_session_id);
         }
-        input::InputAction::OpenHelp => navigation::toggle_help_card(app),
-        input::InputAction::OpenHelpReference => {
-            // Drop the card first so the captured snapshot describes the frame
-            // the reader came from, not Help itself.
-            app.dismiss_surface();
-            if !app.open_help_reference() {
-                show_local_toast(
-                    app,
-                    "Finish or dismiss the pending prompt before opening the reference.",
-                    true,
-                    std::time::Duration::from_millis(2800),
-                );
-            }
+        input::InputAction::OpenHelp => {
+            navigation::toggle_help_tab(app, runtime, viewed_session_id);
         }
         input::InputAction::ToggleDialogKeys => {
             let open = !app.dialog_keys();

@@ -1361,6 +1361,8 @@ async fn process_one_event<W: io::Write>(
                 )
             ),
             transcript_searching: app.threads.search.active,
+            help_searching: current_scene == crate::shell::surfaces::SceneKind::Help
+                && app.surfaces.help_reference.searching,
         };
         let modal_keys = crate::shell::modal_keys::ModalKeys {
             model_searching,

@@ -271,10 +271,14 @@ async fn test_close_tab_accurately_closes_tab_on_thread_and_subagent() {
     )
     .await;
 
-    // The last view closed; the client stays, on the empty desk.
+    // The last view closed; under the browser tab model, a Blank Tab remains.
     assert_eq!(flow, crate::shell::event_loop::actions::ActionFlow::Handled);
-    assert!(app.surfaces.surfaces.tabs().is_empty());
-    assert_eq!(app.current_scene(), crate::shell::surfaces::SceneKind::Home);
+    assert_eq!(app.surfaces.surfaces.tabs().len(), 1);
+    assert!(app.surfaces.surfaces.tabs()[0].is_blank());
+    assert_eq!(
+        app.current_scene(),
+        crate::shell::surfaces::SceneKind::Blank
+    );
 }
 
 #[tokio::test]

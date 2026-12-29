@@ -366,7 +366,7 @@
       ],
       "examples": [
         {
-          "command": "/memory pin language 默认用中文",
+          "command": "/memory pin language English",
           "description": "Save a response preference"
         }
       ],

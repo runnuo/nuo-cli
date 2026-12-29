@@ -152,7 +152,7 @@ fn here(id: CommandId) -> Option<SceneKind> {
         CommandId::NavigateThread => Some(SceneKind::Thread),
         CommandId::NavigateDashboard => Some(SceneKind::Dashboard),
         CommandId::NavigateSettings => Some(SceneKind::Settings),
-        CommandId::OpenHelpReference => Some(SceneKind::Help),
+        CommandId::OpenHelp => Some(SceneKind::Help),
         _ => None,
     }
 }

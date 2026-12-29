@@ -661,10 +661,11 @@ pub(crate) fn handle_modal_up(app: &mut App, viewed_session_id: &str) {
                 app.surfaces.help_reference.scroll =
                     app.surfaces.help_reference.scroll.saturating_sub(1);
             }
-            // The desk has no list to walk: its three lines are not a cursor
-            //. ↑/↓ are spent, exactly as they are in a thread whose
-            // transcript has no entries.
-            SceneKind::Home | SceneKind::Thread | SceneKind::Subagent => {}
+            // The desk has no list to walk: ↑/↓ select options on a Blank Tab.
+            SceneKind::Blank => {
+                super::tabs::move_blank_selection(app, false);
+            }
+            SceneKind::Thread | SceneKind::Subagent => {}
         }
     }
 }
@@ -723,7 +724,10 @@ pub(crate) fn handle_modal_down(app: &mut App, viewed_session_id: &str) {
                 app.surfaces.help_reference.scroll =
                     app.surfaces.help_reference.scroll.saturating_add(1);
             }
-            SceneKind::Home | SceneKind::Thread | SceneKind::Subagent => {}
+            SceneKind::Blank => {
+                super::tabs::move_blank_selection(app, true);
+            }
+            SceneKind::Thread | SceneKind::Subagent => {}
         }
     }
 }

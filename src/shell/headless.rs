@@ -93,7 +93,36 @@ pub async fn run_headless(
     let is_tty = io::stderr().is_terminal();
     let mut accumulated_text = String::new();
 
-    while let Some(resp) = rx.recv().await {
+    // Dropping the link only detaches a client. Ask the host to stop the
+    // round, then wait for its terminal event even if the model has gone quiet.
+    let interrupt = tokio::signal::ctrl_c();
+    tokio::pin!(interrupt);
+    let mut cancel_deadline = None;
+    loop {
+        let response = if let Some(deadline) = cancel_deadline {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Err("server did not confirm the headless interruption".into());
+                }
+                response = rx.recv() => response,
+            }
+        } else {
+            tokio::select! {
+                biased;
+                signal = &mut interrupt => {
+                    signal?;
+                    if !prompt_sent {
+                        return Err("interrupted before sending the prompt".into());
+                    }
+                    send_intent(&tx, AgentRequest::Interrupt)?;
+                    cancel_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
+                    continue;
+                }
+                response = next_response(&tx, &mut rx, unattended, is_tty) => response?,
+            }
+        };
+        let Some(resp) = response else { break };
         match &resp {
             AgentResponse::ThreadSnapshot(snapshot) => {
                 provider = snapshot.provider.clone();
@@ -253,12 +282,6 @@ pub async fn run_headless(
                         io::stderr().flush()?;
                     }
                 }
-                RoundEvent::PermissionRequest(req) => {
-                    handle_permission_request(&tx, req, unattended, is_tty).await?;
-                }
-                RoundEvent::UserQuestionRequest(req) => {
-                    handle_user_question_request(&tx, req, is_tty).await?;
-                }
                 RoundEvent::RoundCompleted(summary) => {
                     if json {
                         let event_obj = serde_json::json!({
@@ -300,26 +323,31 @@ pub async fn run_headless(
                     }
                 }
                 RoundEvent::RoundInterrupted(record) => {
-                    // C11: the round stopped before completing. Machine
-                    // readers get the typed reason + timestamp; humans get a
-                    // one-line notice.
+                    // The generic user label describes the TUI key binding.
+                    let user = record.reason == nuo_protocol::RoundInterruptReason::User;
+                    let label = if user && cancel_deadline.is_some() {
+                        "Ctrl+C"
+                    } else {
+                        record.label()
+                    };
                     if json {
                         let event_obj = serde_json::json!({
                             "type": "round_interrupted",
                             "reason": record.reason,
-                            "reason_label": record.label(),
+                            "reason_label": label,
                             "at_ms": record.at_ms,
                             "round": record.round,
                         });
                         println!("{}", serde_json::to_string(&event_obj)?);
                         io::stdout().flush()?;
-                    } else if is_tty {
-                        eprintln!("\n\x1b[33m[Interrupted — {}]\x1b[0m", record.label());
-                        io::stderr().flush()?;
-                    } else {
-                        eprintln!("\n[Interrupted — {}]", record.label());
-                        io::stderr().flush()?;
+                    } else if !accumulated_text.ends_with('\n') {
+                        println!();
                     }
+                    // A superseding round belongs to a different caller.
+                    if user {
+                        declare_session_end(&tx, &mut rx).await;
+                    }
+                    return Err(format!("round interrupted: {label}").into());
                 }
                 RoundEvent::RetryScheduled {
                     attempt,
@@ -402,7 +430,7 @@ pub async fn run_headless(
                 return Err(err.into());
             }
             AgentResponse::Exit => {
-                return Ok(());
+                return Err("thread ended before the headless round completed".into());
             }
             _ => {}
         }
@@ -420,6 +448,42 @@ pub async fn run_headless(
         .map(|loss| loss.detail().to_string())
         .unwrap_or_else(|| "the server closed the connection before completing".to_string());
     Err(format!("server link lost before the run completed: {reason}").into())
+}
+
+// Keep prompts inside the cancellable wait. Once interrupted, the caller
+// reads only host events and will never approve a queued tool request.
+async fn next_response(
+    tx: &tokio::sync::mpsc::Sender<client::ClientOutbound>,
+    rx: &mut tokio::sync::mpsc::Receiver<AgentResponse>,
+    unattended: bool,
+    is_tty: bool,
+) -> Result<Option<AgentResponse>, Box<dyn std::error::Error>> {
+    while let Some(response) = rx.recv().await {
+        if let AgentResponse::Round { scope, .. } = &response {
+            match scope.event() {
+                RoundEvent::PermissionRequest(req) => {
+                    handle_permission_request(tx, req, unattended, is_tty).await?;
+                    continue;
+                }
+                RoundEvent::UserQuestionRequest(req) => {
+                    handle_user_question_request(tx, req, is_tty).await?;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        return Ok(Some(response));
+    }
+    Ok(None)
+}
+
+async fn read_answer() -> io::Result<String> {
+    tokio::task::spawn_blocking(|| {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        Ok(line)
+    })
+    .await?
 }
 
 /// Tell the server the headless run's session is over and wait
@@ -448,7 +512,7 @@ async fn declare_session_end(
 
 async fn handle_permission_request(
     tx: &tokio::sync::mpsc::Sender<client::ClientOutbound>,
-    req: PermissionRequest,
+    req: &PermissionRequest,
     unattended: bool,
     is_tty: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -456,7 +520,7 @@ async fn handle_permission_request(
         send_intent(
             tx,
             AgentRequest::PermissionReply {
-                request_id: req.id,
+                request_id: req.id.clone(),
                 decision: PermissionDecision::Once,
                 parent_call_id: None,
             },
@@ -472,7 +536,7 @@ async fn handle_permission_request(
         send_intent(
             tx,
             AgentRequest::PermissionReply {
-                request_id: req.id,
+                request_id: req.id.clone(),
                 decision: PermissionDecision::Reject,
                 parent_call_id: None,
             },
@@ -507,8 +571,7 @@ async fn handle_permission_request(
     }
     io::stderr().flush()?;
 
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
+    let line = read_answer().await?;
     let answer = line.trim().to_lowercase();
 
     let decision = match answer.as_str() {
@@ -522,7 +585,7 @@ async fn handle_permission_request(
     send_intent(
         tx,
         AgentRequest::PermissionReply {
-            request_id: req.id,
+            request_id: req.id.clone(),
             decision,
             parent_call_id: None,
         },
@@ -532,7 +595,7 @@ async fn handle_permission_request(
 
 async fn handle_user_question_request(
     tx: &tokio::sync::mpsc::Sender<client::ClientOutbound>,
-    req: UserQuestionRequest,
+    req: &UserQuestionRequest,
     is_tty: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut all_answers = Vec::new();
@@ -574,8 +637,7 @@ async fn handle_user_question_request(
         eprint!("Your choice (number or write-in): ");
         io::stderr().flush()?;
 
-        let mut line = String::new();
-        io::stdin().read_line(&mut line)?;
+        let line = read_answer().await?;
         let choice = line.trim();
 
         if let Ok(idx) = choice.parse::<usize>()
@@ -591,7 +653,7 @@ async fn handle_user_question_request(
     send_intent(
         tx,
         AgentRequest::UserQuestionReply {
-            request_id: req.id,
+            request_id: req.id.clone(),
             answers: all_answers,
             parent_call_id: None,
         },
