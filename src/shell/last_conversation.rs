@@ -8,7 +8,7 @@
 //! starts unbound as well.
 //!
 //! Stored at `$XDG_STATE_HOME/nuo-cli/last_conversation.json`. Unit tests use
-//! [`LastConversationStore::in_memory`] so tests never touch user state on disk.
+//! an in-memory store to keep the user's saved state untouched.
 
 use std::path::{Path, PathBuf};
 

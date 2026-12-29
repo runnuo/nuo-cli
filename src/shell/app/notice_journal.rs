@@ -5,7 +5,7 @@
 //! frees the inbox without destroying the durable audit trail on disk.
 //!
 //! - Lives in the client's XDG state log directory alongside `client.log`.
-//! - Append-only JSONL, rotated once it reaches [`MAX_JOURNAL_BYTES`]
+//! - Append-only JSONL, rotated once it reaches 2 MiB
 //!   (`notices.jsonl` → `notices.jsonl.1`).
 //! - Fails soft: a disk I/O failure never interrupts the TUI or drops a notice
 //!   from the in-memory inbox.

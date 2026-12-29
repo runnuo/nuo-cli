@@ -8,7 +8,7 @@
 //!   conversations, focus planes, agents & rooms, dashboard, settings, and tools;
 //! - Live-projected reference sections (`*keybindings*` and `*slash-commands*`)
 //!   read directly from [`crate::shell::keymap::COMMAND_REGISTRY`],
-//!   [`crate::shell::palette::verbs`], and [`crate::shell::slash_catalog`] so
+//!   the command palette, and [`crate::shell::slash_catalog`] so
 //!   user remaps and new commands are always reflected verbatim without drift;
 //! - Inline Vim-style markup (`*anchor*` definitions, `|target|` hyperlinks,
 //!   and `` `code` `` spans) produces exact per-link screen column spans and a
