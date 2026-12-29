@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -35,8 +35,8 @@ mockito = "1"
 tempfile = "3"
 
 # Client workspace crates (zero nuo-server / nuo-agent / nuo-persistence / nuo-tool-sdk dependencies)
-nuo-view = { version = "0.0.2", path = "crates/nuo-view" }
-nuo-ui-primitives = { version = "0.0.2", path = "crates/nuo-ui-primitives" }
+nuo-view = { version = "0.0.3", path = "crates/nuo-view" }
+nuo-ui-primitives = { version = "0.0.3", path = "crates/nuo-ui-primitives" }
 nuo-host = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.3" }
 nuo-protocol = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.3" }
 nuo-ui-view = { git = "https://github.com/runnuo/nuo-lib.git", tag = "v0.0.3" }
