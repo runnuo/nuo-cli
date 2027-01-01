@@ -161,3 +161,12 @@ in the owning workflow.
 - `src/` — `nuo` binary, CLI parser, headless runner, and interactive TUI shell.
 - `nuo-protocol` and `nuo-host` from `nuo-lib` supply Wire contracts and host
   capabilities. The terminal connection lives in `src/transport`.
+
+## Linked development checkout
+
+Keep machine-specific paths in `.cargo/config.toml` in the linked
+worktree. The shared `.cargo/local.toml.example` is a setup template.
+When upgrading, preserve any edits to the old template in the ignored
+copy before pulling. Check `git check-ignore -v .cargo/config.toml`
+and review `git diff --cached -- .cargo Cargo.lock` before promoting changes
+to `main`.
